@@ -11,6 +11,7 @@ Flow per book:
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -52,10 +53,29 @@ class DownloadResult:
     error: Optional[str] = None
 
 
-def _dest_filename(item: dict) -> str:
+def _dest_filename(item: dict, with_asin: bool = False) -> str:
+    """``Author - Title.m4b``, or ``Author - Title_ASIN.m4b`` when two
+    editions of a book would otherwise share a name (the ``_ASIN`` suffix is
+    the form ``utils.ASIN_IN_NAME`` reads back)."""
     author = sanitize((item.get("authors") or [{}])[0].get("name") or "Unknown Author", 60)
     title = sanitize(item.get("title") or item["asin"], 90)
-    return f"{author} - {title}.m4b"
+    suffix = f"_{item['asin']}" if with_asin else ""
+    return f"{author} - {title}{suffix}.m4b"
+
+
+def dest_filenames(items: list[dict]) -> dict[str, str]:
+    """ASIN -> output filename for a batch: books whose plain names collide
+    (abridged + unabridged, two narrators) each get the ``_ASIN`` form."""
+    counts: dict[str, int] = {}
+    for it in items:
+        counts[_dest_filename(it).lower()] = counts.get(_dest_filename(it).lower(), 0) + 1
+    return {it["asin"]: _dest_filename(it, with_asin=counts[_dest_filename(it).lower()] > 1) for it in items}
+
+
+def _existing_asin(path: Path) -> Optional[str]:
+    from .organizer import file_asin
+
+    return file_asin(path)
 
 
 class _Truncated(Exception):
@@ -154,12 +174,29 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
             raise DownloadError("AAX download but no activation_bytes resolved")
         _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), "-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
     else:
-        # DRM-free fallback: normalize into an m4b container, re-encoding
-        # only if the source audio codec isn't already AAC/ALAC.
-        try:
-            _run_ffmpeg(["-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
-        except DownloadError:
-            _run_ffmpeg(["-i", str(raw_path), "-c:a", "aac", "-b:a", "128k", "-f", "mp4", str(out_path)])
+        # DRM-free fallback: normalize into an m4b container. MP4 accepts an
+        # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
+        # MP3-in-M4B, which many audiobook players reject: copy only AAC/ALAC.
+        if _audio_codec(raw_path) in ("aac", "alac"):
+            try:
+                _run_ffmpeg(["-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+                return
+            except DownloadError:
+                pass
+        _run_ffmpeg(["-i", str(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", str(out_path)])
+
+
+def _audio_codec(path: Path) -> Optional[str]:
+    """The first audio stream's codec name, or None if ffprobe can't tell."""
+    try:
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
+             "-of", "default=nw=1:nk=1", str(path)],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    return proc.stdout.strip().lower() or None
 
 
 def _has_titled_chapters(path: Path) -> bool:
@@ -249,18 +286,32 @@ def download_one(
     quality: str = "high",
     fix_chapters: bool = True,
     on_progress: Optional[Callable[[int, int], None]] = None,
+    filename: Optional[str] = None,
+    force: bool = False,
 ) -> DownloadResult:
+    """Download, decrypt and remux one book into ``dest_dir``.
+
+    An existing file at the output name counts as already downloaded unless
+    ``force`` is set, or its ASIN tag names a *different* book, in which case
+    this one is written as ``Author - Title_ASIN.m4b`` instead. Work happens
+    in a hidden temp folder inside ``dest_dir`` and is renamed into place, so
+    an interrupted run never leaves a partial file under the final name (and
+    the scratch space is on the destination drive, not a small /tmp)."""
     asin = item["asin"]
     title = item.get("title", asin)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    out_path = dest_dir / _dest_filename(item)
+    out_path = dest_dir / (filename or _dest_filename(item))
 
     if out_path.exists() and out_path.stat().st_size > 0:
+        other = _existing_asin(out_path)
+        if other and other != asin:
+            out_path = dest_dir / _dest_filename(item, with_asin=True)
+    if not force and out_path.exists() and out_path.stat().st_size > 0:
         return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded")
 
     try:
         target = api.resolve_download(auth, client, asin, quality=quality)
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=dest_dir, prefix=".stacks-") as td:
             raw_ext = ".aaxc" if target.codec.upper() == "AAXC" else ".aax"
             raw_path = Path(td) / f"{asin}{raw_ext}"
             _stream_to_file(target.url, raw_path, on_progress=on_progress)
@@ -274,7 +325,7 @@ def download_one(
                 except Exception:  # noqa: BLE001
                     pass  # untitled/no chapters beats a failed download
 
-            shutil.move(str(tmp_out), str(out_path))
+            os.replace(tmp_out, out_path)  # same filesystem: atomic
         return DownloadResult(asin=asin, title=title, path=out_path, ok=True)
     except Exception as e:  # noqa: BLE001
         return DownloadResult(asin=asin, title=title, path=None, ok=False, error=str(e)[:300])
@@ -290,17 +341,22 @@ def download_many(
     fix_chapters: bool = True,
     on_task_progress: Optional[Callable[[str, int, int], None]] = None,
     on_task_done: Optional[Callable[[DownloadResult], None]] = None,
+    force: bool = False,
 ) -> list[DownloadResult]:
     """Download several books concurrently. `on_task_progress(asin, done, total)`
     and `on_task_done(result)` are called from worker threads — keep them
     fast and thread-safe (a rich Progress object is fine)."""
     require_ffmpeg()
     results: list[DownloadResult] = []
+    # one task per ASIN: a book queued twice would race two workers onto one file
+    items = list({it["asin"]: it for it in items}.values())
+    names = dest_filenames(items)
 
     def _work(item: dict) -> DownloadResult:
         asin = item["asin"]
         cb = (lambda done, total: on_task_progress(asin, done, total)) if on_task_progress else None
-        return download_one(auth, client, item, dest_dir, quality=quality, fix_chapters=fix_chapters, on_progress=cb)
+        return download_one(auth, client, item, dest_dir, quality=quality, fix_chapters=fix_chapters,
+                            on_progress=cb, filename=names[asin], force=force)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         futures = {ex.submit(_work, item): item for item in items}

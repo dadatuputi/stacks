@@ -100,3 +100,9 @@ def test_flat_file_in_dest_still_goes_through_download(tmp_path, monkeypatch):
     # the downloader's own file passes through; the renamed flat file and the
     # nested one are skipped
     assert [i["asin"] for i in called["items"]] == ["B000000001"]
+
+
+def test_scratch_and_hidden_dirs_are_ignored(tmp_path):
+    _touch(tmp_path / ".stacks-abc123" / "Someone - Busy_B000000009.m4b")
+    _touch(tmp_path / "A" / ".hidden" / "x_B000000008.m4b")
+    assert organizer.asins_on_disk([tmp_path]) == {}
