@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from stacks import auth as auth_mod
