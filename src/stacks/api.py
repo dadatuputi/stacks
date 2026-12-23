@@ -222,18 +222,23 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
         return False, "no pdf_url for this title"
 
     domain = getattr(auth.locale, "domain", "com")
-    cookies = {k: v.replace('"', "") for k, v in (auth.website_cookies or {}).items()}
+    # Scope the website session cookies to Audible's own domain: a bare dict
+    # would make httpx send them to every host, including the public pdf_url
+    # CDN and wherever a redirect leads.
+    cookies = httpx.Cookies()
+    for k, v in (auth.website_cookies or {}).items():
+        cookies.set(k, v.replace('"', ""), domain=f".audible.{domain}")
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/pdf,application/octet-stream,*/*"}
 
     candidates = []
-    if cookies:
-        candidates.append(f"https://www.audible.{domain}/companion-file/{item['asin']}")
-    candidates.append(pdf_url)
+    if auth.website_cookies:
+        candidates.append((f"https://www.audible.{domain}/companion-file/{item['asin']}", cookies))
+    candidates.append((pdf_url, None))
 
     last_err = "no candidates worked"
-    for url in candidates:
+    for url, jar in candidates:
         try:
-            with httpx.Client(cookies=cookies, headers=headers, follow_redirects=True, timeout=60) as c:
+            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60) as c:
                 r = c.get(url)
                 r.raise_for_status()
                 if not r.content.startswith(b"%PDF-"):
