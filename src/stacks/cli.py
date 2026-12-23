@@ -37,7 +37,10 @@ def root(ctx: typer.Context, profile: str = _profile_option):
     ctx.obj = {"profile": profile}
     from . import config as _config
 
-    _config.set_profile(profile)
+    try:
+        _config.set_profile(profile)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--profile")
     if ctx.invoked_subcommand is None:
         from . import interactive
 
@@ -475,7 +478,13 @@ def doctor(
 
 
 def main() -> None:
-    app()
+    try:
+        app(standalone_mode=True)
+    except auth_mod.AuthError as e:
+        # e.g. a mistyped auth-file password inside open_session: a message,
+        # not a traceback
+        error(str(e))
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

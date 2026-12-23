@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -42,8 +43,13 @@ _active_profile = "default"
 
 
 def set_profile(profile: str) -> None:
+    """Select the account. The name becomes part of file paths, so it must
+    be a plain name: no path separators or ``..``."""
     global _active_profile
-    _active_profile = profile or "default"
+    profile = profile or "default"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", profile) or ".." in profile:
+        raise ValueError(f"invalid profile name {profile!r}: use letters, digits, '.', '_' or '-'")
+    _active_profile = profile
 
 
 def account_cache_dir() -> Path:

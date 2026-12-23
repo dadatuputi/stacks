@@ -82,3 +82,43 @@ def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch):
     assert any(c.startswith("cover-kept") for c in changed)
     tagger.stamp(book, item, tagger.TagOptions(force_covers=True))
     assert bytes(MP4(book).tags["covr"][0]).endswith(b"audible")
+
+
+@pytest.mark.parametrize("bad", ["a/../../x", "../up", "x\\y", "", ".hidden", "a b"])
+def test_profile_names_cannot_escape_the_home(bad, home):
+    if bad == "":
+        config.set_profile(bad)  # empty means default
+        assert config.library_cache_file() == home / "cache" / "library.json"
+        return
+    with pytest.raises(ValueError):
+        config.set_profile(bad)
+
+
+def test_cli_rejects_a_path_like_profile(home):
+    from typer.testing import CliRunner
+
+    result = CliRunner().invoke(cli.app, ["--profile", "../x", "library", "list"])
+    assert result.exit_code == 2 and "invalid profile name" in result.output
+
+
+def test_autherror_from_a_command_is_a_message(monkeypatch, capsys):
+    import sys
+
+    def boom(*a, **k):
+        raise auth_mod.AuthError("couldn't open auth-default.json (wrong password?)")
+
+    monkeypatch.setattr(cli, "app", boom)
+    monkeypatch.setattr(sys, "argv", ["stacks"])
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    assert ei.value.code == 1
+
+
+def test_menu_run_selects_the_profile(home, monkeypatch):
+    from stacks import interactive
+
+    monkeypatch.setattr(interactive, "banner", lambda: None)
+    monkeypatch.setattr(interactive.console, "clear", lambda: None)
+    monkeypatch.setattr(auth_mod, "status", lambda profile: {"locked": True, "path": "x", "error": "e"})
+    interactive.run("spouse")
+    assert "profile-spouse" in str(config.library_cache_file())
