@@ -21,10 +21,13 @@ KNOWN = [
 
 
 def _ffprobe(p: Path) -> dict:
-    r = subprocess.run(
-        ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
-        capture_output=True, text=True,
-    )
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
+            capture_output=True, text=True,
+        )
+    except OSError as e:  # ffprobe not installed
+        return {"_error": f"ffprobe unavailable: {e.strerror or e}"}
     if r.returncode:
         return {"_error": r.stderr.strip()[:200]}
     return json.loads(r.stdout)

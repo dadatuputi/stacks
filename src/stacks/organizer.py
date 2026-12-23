@@ -120,6 +120,28 @@ def _only_book_in(folder: Path) -> bool:
     return sum(1 for p in folder.glob("*.m4b") if not p.name.startswith(".")) == 1
 
 
+def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]], list[Path], list[Path]]:
+    """Which folders under ``root`` can take Audiobookshelf sidecars.
+
+    Returns ``(targets, unmatched, mixed)``: ``(folder, item)`` pairs for
+    folders whose .m4b files are all one known book; .m4b files with no ASIN
+    match; and folders holding several different books, where one folder-wide
+    ``metadata.json`` would describe only whichever book was written last."""
+    by_folder: dict[Path, set] = defaultdict(set)
+    unmatched: list[Path] = []
+    for m4b in sorted(Path(root).rglob("*.m4b")):
+        if any(part.startswith(".") for part in m4b.relative_to(root).parts):
+            continue
+        asin = file_asin(m4b)
+        if asin and asin in by_asin:
+            by_folder[m4b.parent].add(asin)
+        else:
+            unmatched.append(m4b)
+    targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items()) if len(a) == 1]
+    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1]
+    return targets, unmatched, mixed
+
+
 @dataclass
 class PlanEntry:
     src: Path
@@ -206,8 +228,15 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
     log: list[str] = []
     for e in entries:
         d = out_root / e.dir
-        d.mkdir(parents=True, exist_ok=True)
         dest = d / e.m4b_name
+        if dest.exists() and file_asin(dest) not in (None, e.asin):
+            # The folder already holds a *different* edition (the plan only
+            # sees this batch): fall to the ASIN rung rather than overwrite
+            # that book's sidecars with this one's metadata.
+            e.book, e.why = f"{e.base} [{e.asin}]", "asin (folder taken)"
+            d = out_root / e.dir
+            dest = d / e.m4b_name
+        d.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             # Still refresh the sidecars: this is what migrates a folder laid
             # out by an older stacks, whose metadata.json was a raw Audible
