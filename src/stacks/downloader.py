@@ -104,7 +104,8 @@ def _stream_to_file(
     for attempt in range(attempts):
         if attempt:
             time.sleep(backoff * (2 ** (attempt - 1)))
-        headers = {"User-Agent": AUDIBLE_UA}
+        # identity: Content-Length must count the same bytes we write
+        headers = {"User-Agent": AUDIBLE_UA, "Accept-Encoding": "identity"}
         if done:
             headers["Range"] = f"bytes={done}-"
         try:
@@ -122,6 +123,7 @@ def _stream_to_file(
             if total and done < total:
                 raise _Truncated(f"connection closed at {done:,} of {total:,} bytes")
             if total and done > total:
+                tmp.unlink(missing_ok=True)
                 raise DownloadError(f"received {done:,} bytes, more than the {total:,} announced")
             tmp.replace(dest)
             return

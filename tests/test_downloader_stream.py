@@ -98,3 +98,18 @@ def test_connection_error_is_retried(tmp_path, monkeypatch):
     _install(monkeypatch, handler)
     downloader._stream_to_file("https://x.invalid/a", tmp_path / "a.aaxc", backoff=0)
     assert (tmp_path / "a.aaxc").read_bytes() == BODY
+
+
+def test_more_bytes_than_announced_fails_and_cleans_up(tmp_path, monkeypatch):
+    _install(monkeypatch, lambda req, n: httpx.Response(
+        200, headers={"content-length": "10"}, stream=httpx.ByteStream(BODY)))
+    with pytest.raises(downloader.DownloadError, match="more than"):
+        downloader._stream_to_file("https://x.invalid/a", tmp_path / "a.aaxc", backoff=0)
+    assert not (tmp_path / "a.aaxc.part").exists()
+
+
+def test_no_content_length_accepts_what_arrives(tmp_path, monkeypatch):
+    calls = _install(monkeypatch, lambda req, n: httpx.Response(200, stream=httpx.ByteStream(BODY)))
+    downloader._stream_to_file("https://x.invalid/a", tmp_path / "a.aaxc", backoff=0)
+    assert (tmp_path / "a.aaxc").read_bytes() == BODY
+    assert calls[0].headers["accept-encoding"] == "identity"
