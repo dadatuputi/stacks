@@ -103,6 +103,10 @@ def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = No
         f"1.0/content/{asin}/metadata",
         response_groups="chapter_info, content_reference, always-returned",
         quality="High",
+        # Flat, not the nested Tree default: a flat list maps one-to-one onto
+        # container chapters, with no parent "Part" entry overlapping its
+        # children.
+        chapter_titles_type="Flat",
     )
     data = r.get("content_metadata", {})
     cache[asin] = data

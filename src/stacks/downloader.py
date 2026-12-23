@@ -111,32 +111,56 @@ def _has_titled_chapters(path: Path) -> bool:
         return True  # don't block on a probe failure
 
 
-def _chapter_field(ch: dict, *names: str, default=None):
-    for n in names:
-        if n in ch and ch[n] is not None:
-            return ch[n]
-    return default
+def _ffmeta_escape(text: str) -> str:
+    """Escape a value for ffmpeg's FFMETADATA1 format: ``=``, ``;``, ``#``,
+    ``\\`` and newlines are special and must be backslash-escaped."""
+    out = []
+    for ch in text:
+        if ch in "=;#\\\n":
+            out.append("\\")
+        out.append(ch)
+    return "".join(out)
 
 
-def _inject_chapters(path: Path, chapter_info: dict) -> bool:
+def chapters_ffmetadata(chapter_payload) -> Optional[str]:
+    """Render Audible's chapter payload as an FFMETADATA1 document, or None
+    when it holds no usable chapters.
+
+    ``api.fetch_chapters`` returns the ``content_metadata`` dict, whose
+    chapters live under ``chapter_info.chapters`` (and may nest sub-chapters
+    under ``chapters``). The parsing is shared with the Audiobookshelf
+    sidecar code, which already handles every shape."""
+    from .absmeta import chapters_from_audible
+
+    chapters = chapters_from_audible(chapter_payload)
+    if not chapters:
+        return None
+    lines = [";FFMETADATA1"]
+    for ch in chapters:
+        start_ms = int(round(ch["start"] * 1000))
+        end_ms = int(round(ch["end"] * 1000))
+        if end_ms <= start_ms:
+            continue
+        lines += [
+            "[CHAPTER]", "TIMEBASE=1/1000", f"START={start_ms}", f"END={end_ms}",
+            f"title={_ffmeta_escape(ch['title'])}",
+        ]
+    if len(lines) == 1:
+        return None
+    return "\n".join(lines) + "\n"
+
+
+def _inject_chapters(path: Path, chapter_payload: dict) -> bool:
     """Best-effort: if the remuxed file has no titled chapters, pull titles
     from Audible's chapter API and mux them in. Never raises — a missing or
-    oddly-shaped chapter payload just means we leave the file as-is."""
+    oddly-shaped chapter payload just means we leave the file as-is.
+
+    Only the chapters come from the metadata file: the book's own tags and
+    every stream (audio and cover art) are kept from the original."""
     try:
-        chapters = (chapter_info or {}).get("chapters") or []
-        if not chapters:
+        meta_text = chapters_ffmetadata(chapter_payload)
+        if not meta_text:
             return False
-        lines = [";FFMETADATA1"]
-        for ch in chapters:
-            start_ms = _chapter_field(ch, "start_offset_ms", "start_ms", default=0)
-            length_ms = _chapter_field(ch, "length_ms", "length_offset_ms", default=0)
-            title = _chapter_field(ch, "title", "chapter_title", default="Chapter")
-            end_ms = start_ms + length_ms
-            lines += [
-                "[CHAPTER]", "TIMEBASE=1/1000", f"START={start_ms}", f"END={end_ms}",
-                f"title={title}",
-            ]
-        meta_text = "\n".join(lines) + "\n"
 
         with tempfile.TemporaryDirectory() as td:
             meta_path = Path(td) / "chapters.ffmeta"
@@ -144,7 +168,7 @@ def _inject_chapters(path: Path, chapter_info: dict) -> bool:
             fixed = Path(td) / "fixed.m4b"
             _run_ffmpeg([
                 "-i", str(path), "-i", str(meta_path),
-                "-map_metadata", "1", "-map_chapters", "1",
+                "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
                 "-c", "copy", "-f", "mp4", str(fixed),
             ])
             shutil.copy2(fixed, path)
