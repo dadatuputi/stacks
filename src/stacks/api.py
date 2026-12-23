@@ -62,9 +62,9 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
                 break
             except BadRequest:
                 break
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 if attempt == 2:
-                    raise
+                    raise ApiError(f"library sync failed while probing response group {g!r}: {e}") from e
                 time.sleep(2 * (attempt + 1))
         time.sleep(0.2)
     return good

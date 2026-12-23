@@ -306,6 +306,12 @@ def download_one(
         other = _existing_asin(out_path)
         if other and other != asin:
             out_path = dest_dir / _dest_filename(item, with_asin=True)
+    plain = dest_dir / _dest_filename(item)
+    if (not force and plain != out_path and plain.exists() and plain.stat().st_size > 0
+            and _existing_asin(plain) == asin):
+        # downloaded earlier under the plain name, before a colliding edition
+        # joined the batch: don't fetch it a second time under the _ASIN name
+        out_path = plain
     if not force and out_path.exists() and out_path.stat().st_size > 0:
         return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded")
 
@@ -331,6 +337,25 @@ def download_one(
         return DownloadResult(asin=asin, title=title, path=None, ok=False, error=str(e)[:300])
 
 
+#: A scratch folder older than this was left by a killed run, not a live one.
+STALE_SCRATCH_S = 12 * 3600
+
+
+def _clean_stale_scratch(dest_dir: Path) -> None:
+    """Remove ``.stacks-*`` scratch folders a killed run left behind (each can
+    hold a partial download of hundreds of MB). Recent ones may belong to a
+    run still in progress, so only old ones go."""
+    if not dest_dir.is_dir():
+        return
+    cutoff = time.time() - STALE_SCRATCH_S
+    for d in dest_dir.glob(".stacks-*"):
+        try:
+            if d.is_dir() and d.stat().st_mtime < cutoff:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def download_many(
     auth: audible.Authenticator,
     client: audible.Client,
@@ -347,6 +372,7 @@ def download_many(
     and `on_task_done(result)` are called from worker threads — keep them
     fast and thread-safe (a rich Progress object is fine)."""
     require_ffmpeg()
+    _clean_stale_scratch(dest_dir)
     results: list[DownloadResult] = []
     # one task per ASIN: a book queued twice would race two workers onto one file
     items = list({it["asin"]: it for it in items}.values())

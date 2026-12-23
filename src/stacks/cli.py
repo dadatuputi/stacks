@@ -143,7 +143,7 @@ def download(
     enrich: bool = typer.Option(True, help="Stamp metadata + cover art after downloading."),
     organize: bool = typer.Option(False, help="Move into Author/Title folders after downloading."),
     pdfs: bool = typer.Option(True, help="Fetch companion PDFs where available."),
-    redownload: bool = typer.Option(False, "--redownload", help="Download even books already found on disk."),
+    redownload: bool = typer.Option(False, "--redownload", help="Download again even books already on disk, replacing the file in the download folder."),
     library: List[Path] = typer.Option(
         [], "--library", "-L",
         help="Another folder to check for books already on disk (repeatable). The download folder is always checked.",
@@ -174,8 +174,8 @@ def download(
                 hits = catalog.search_items(items, q)
                 if not hits:
                     warn(f"no match for {q!r}")
-                elif len(hits) > 1 and norm(hits[0].get("title", "")) != norm(q):
-                    warn(f"{q!r} matched {len(hits)} titles and none exactly — be more specific or pass an ASIN:")
+                elif len(hits) > 1 and sum(norm(h.get("title", "")) == norm(q) for h in hits) != 1:
+                    warn(f"{q!r} matched {len(hits)} titles and no single exact one — be more specific or pass an ASIN:")
                     for h in hits[:8]:
                         console.print(f"    {h['asin']}  {catalog.label_for(h)}")
                 else:

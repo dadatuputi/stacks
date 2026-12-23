@@ -163,7 +163,7 @@ def run(profile: str = "default") -> None:
     status = auth_mod.status(profile)
     if status.get("locked"):
         error(f"couldn't open your saved login ({status['path']}): {status.get('error', '')[:120]}")
-        info("Run `stacks` again and re-enter the auth-file password. To start over, `stacks auth logout`.")
+        info("If the password was mistyped, run `stacks` again. If the file is damaged, `stacks auth logout` and sign in again.")
         return
     if not status["signed_in"]:
         info("You're not signed in yet.")
