@@ -14,6 +14,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,21 +58,82 @@ def _dest_filename(item: dict) -> str:
     return f"{author} - {title}.m4b"
 
 
-def _stream_to_file(url: str, dest: Path, on_progress: Optional[Callable[[int, int], None]] = None) -> None:
-    headers = {"User-Agent": AUDIBLE_UA}
-    with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120)) as c:
-        with c.stream("GET", url, headers=headers) as r:
-            r.raise_for_status()
-            total = int(r.headers.get("content-length", 0))
-            done = 0
-            tmp = dest.with_suffix(dest.suffix + ".part")
-            with open(tmp, "wb") as f:
-                for chunk in r.iter_bytes(1 << 20):
-                    f.write(chunk)
-                    done += len(chunk)
-                    if on_progress:
-                        on_progress(done, total)
+class _Truncated(Exception):
+    """The connection ended before Content-Length bytes arrived."""
+
+
+#: Attempts per file, and the first back-off (doubled after each failure).
+STREAM_ATTEMPTS = 4
+STREAM_BACKOFF_S = 2.0
+
+
+def _http_client() -> httpx.Client:
+    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120))
+
+
+def _expected_total(r: httpx.Response, offset: int) -> int:
+    """The full file size, or 0 when the server doesn't say."""
+    if r.status_code == 206:
+        # Content-Range: bytes 1000-4999/5000
+        _, _, size = r.headers.get("content-range", "").rpartition("/")
+        if size.isdigit():
+            return int(size)
+    length = r.headers.get("content-length", "")
+    return offset + int(length) if length.isdigit() else 0
+
+
+def _stream_to_file(
+    url: str,
+    dest: Path,
+    on_progress: Optional[Callable[[int, int], None]] = None,
+    attempts: int = STREAM_ATTEMPTS,
+    backoff: float = STREAM_BACKOFF_S,
+) -> None:
+    """Stream ``url`` to ``dest``, resuming with a Range request after a
+    dropped connection or a 5xx, and refusing a short file.
+
+    A connection that closes early ends the byte iterator without an error,
+    so without the length check a truncated book would be handed to ffmpeg,
+    which happily remuxes whatever audio arrived."""
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    tmp.unlink(missing_ok=True)
+    done = 0
+    total = 0
+    last_err: Optional[BaseException] = None
+
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(backoff * (2 ** (attempt - 1)))
+        headers = {"User-Agent": AUDIBLE_UA}
+        if done:
+            headers["Range"] = f"bytes={done}-"
+        try:
+            with _http_client() as c, c.stream("GET", url, headers=headers) as r:
+                r.raise_for_status()
+                if done and r.status_code != 206:
+                    done = 0  # server ignored the Range header: start over
+                total = _expected_total(r, done) or total
+                with open(tmp, "ab" if done else "wb") as f:
+                    for chunk in r.iter_bytes(1 << 20):
+                        f.write(chunk)
+                        done += len(chunk)
+                        if on_progress:
+                            on_progress(done, total)
+            if total and done < total:
+                raise _Truncated(f"connection closed at {done:,} of {total:,} bytes")
+            if total and done > total:
+                raise DownloadError(f"received {done:,} bytes, more than the {total:,} announced")
             tmp.replace(dest)
+            return
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code < 500:
+                raise DownloadError(f"download refused: HTTP {e.response.status_code}") from e
+            last_err = e
+        except (httpx.TransportError, _Truncated) as e:
+            last_err = e
+
+    tmp.unlink(missing_ok=True)
+    raise DownloadError(f"download failed after {attempts} attempts: {last_err}")
 
 
 def _run_ffmpeg(args: list[str]) -> None:
