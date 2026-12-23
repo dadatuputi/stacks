@@ -138,11 +138,11 @@ def download(
     query: List[str] = typer.Argument(None, help="ASINs or search terms. Omit for the interactive picker."),
     all_: bool = typer.Option(False, "--all", help="Download your entire library."),
     out: Optional[Path] = typer.Option(None, "--out", "-o"),
-    quality: str = typer.Option("high", help="high | normal"),
-    workers: int = typer.Option(4, "--workers", "-w"),
-    enrich: bool = typer.Option(True, help="Stamp metadata + cover art after downloading."),
-    organize: bool = typer.Option(False, help="Move into Author/Title folders after downloading."),
-    pdfs: bool = typer.Option(True, help="Fetch companion PDFs where available."),
+    quality: Optional[str] = typer.Option(None, help="high | normal  [default: settings.json, else high]"),
+    workers: Optional[int] = typer.Option(None, "--workers", "-w", help="[default: settings.json, else 4]"),
+    enrich: Optional[bool] = typer.Option(None, help="Stamp metadata + cover art after downloading.  [default: settings.json, else on]"),
+    organize: Optional[bool] = typer.Option(None, help="Move into Author/Title folders after downloading.  [default: settings.json, else off]"),
+    pdfs: Optional[bool] = typer.Option(None, help="Fetch companion PDFs where available.  [default: settings.json, else on]"),
     redownload: bool = typer.Option(False, "--redownload", help="Download again even books already on disk, replacing the file in the download folder."),
     library: List[Path] = typer.Option(
         [], "--library", "-L",
@@ -156,6 +156,12 @@ def download(
     or its filename), so books moved into Author/Title folders aren't fetched
     twice."""
     settings = Settings.load()
+    # unset flags fall back to settings.json, as the README documents
+    quality = quality or settings.quality
+    workers = workers or settings.workers
+    enrich = settings.auto_enrich if enrich is None else enrich
+    organize = settings.auto_organize if organize is None else organize
+    pdfs = settings.fetch_pdfs if pdfs is None else pdfs
     items = catalog.load_cached_items()
     if not items:
         with open_session(ctx.obj["profile"]) as (_, client):
@@ -191,7 +197,7 @@ def download(
         warn("nothing to download")
         raise typer.Exit(1)
 
-    dest = out or Path(settings.download_dir)
+    dest = (out or Path(settings.download_dir)).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
     panel(f"[bold]{len(picked)}[/bold] book(s) → [bold]{dest}[/bold]  (quality={quality}, workers={workers})", title="Downloading")
 

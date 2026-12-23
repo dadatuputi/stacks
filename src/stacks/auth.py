@@ -266,9 +266,18 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
     if deregister:
         try:
             auth = load(profile)
+        except Exception as e:  # noqa: BLE001
+            # Usually a mistyped password. Deleting the file now would orphan
+            # the device registration for good: it's the only credential that
+            # can deregister it.
+            return False, (
+                f"couldn't open the auth file ({str(e)[:80]}) — kept it so the device can still be "
+                "deregistered; try again, or `stacks auth logout --keep-device` to just delete it"
+            )
+        try:
             auth.deregister_device()
             note = "deregistered the device with Amazon and removed local auth"
-        except Exception as e:  # noqa: BLE001 — still remove the local file even if deregister fails
+        except Exception as e:  # noqa: BLE001 — a failed API call still removes the local file
             note = f"removed local auth (couldn't deregister with Amazon: {str(e)[:80]})"
     dest.unlink()
     return True, note

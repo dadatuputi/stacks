@@ -27,7 +27,7 @@ def fake_mp3_download(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(api, "resolve_download",
                         lambda auth, client, asin, quality="high": calls.append(asin) or api.DownloadTarget(asin=asin, url="x", codec="MP3"))
-    monkeypatch.setattr(downloader, "_stream_to_file", lambda url, dest, on_progress=None: shutil.copy(src, dest))
+    monkeypatch.setattr(downloader, "_stream_to_file", lambda url, dest, on_progress=None, cancel=None: shutil.copy(src, dest))
     return calls
 
 

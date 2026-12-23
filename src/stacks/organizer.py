@@ -8,6 +8,7 @@ Disambiguation ladder when author+title collide: base -> +(Narrator) ->
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -224,6 +225,24 @@ def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Optional[Path]:
     return out
 
 
+def _place(src: Path, dest: Path, copy: bool) -> None:
+    """Copy or move ``src`` to ``dest`` via a ``.part`` sibling and an atomic
+    rename. A cross-drive move is copy-then-delete, so writing straight to
+    ``dest`` would leave a truncated book there after an interruption, and
+    every later organize would skip it as already in place."""
+    if not copy:
+        try:
+            os.rename(src, dest)  # same drive: already atomic, no .part step
+            return
+        except OSError:
+            pass  # cross-drive (EXDEV) or similar: copy via .part below
+    part = dest.with_name(dest.name + ".part")
+    shutil.copy2(str(src), str(part))
+    os.replace(part, dest)
+    if not copy:
+        src.unlink()
+
+
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool) -> list[str]:
     log: list[str] = []
     for e in entries:
@@ -245,7 +264,7 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
             absmeta.write_sidecars(d, e.item)
             log.append(f"SKIP (exists, metadata refreshed): {dest}")
             continue
-        (shutil.copy2 if copy else shutil.move)(str(e.src), str(dest))
+        _place(e.src, dest, copy)
 
         if pdf_dir:
             pdf = pdf_dir / f"{e.asin}.pdf"

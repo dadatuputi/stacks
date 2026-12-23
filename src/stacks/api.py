@@ -9,6 +9,7 @@ DRM "crack" — it's the documented authenticated-device flow).
 
 from __future__ import annotations
 
+import http.cookiejar
 import json
 import time
 from dataclasses import dataclass
@@ -248,9 +249,17 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     # Scope the website session cookies to Audible's own domain: a bare dict
     # would make httpx send them to every host, including the public pdf_url
     # CDN and wherever a redirect leads.
-    cookies = httpx.Cookies()
+    # Secure too, so a redirect to an http:// audible URL can't carry them in
+    # cleartext.
+    jar = http.cookiejar.CookieJar()
     for k, v in (auth.website_cookies or {}).items():
-        cookies.set(k, v.replace('"', ""), domain=f".audible.{domain}")
+        jar.set_cookie(http.cookiejar.Cookie(
+            version=0, name=k, value=v.replace('"', ""), port=None, port_specified=False,
+            domain=f".audible.{domain}", domain_specified=True, domain_initial_dot=True,
+            path="/", path_specified=True, secure=True, expires=None, discard=True,
+            comment=None, comment_url=None, rest={},
+        ))
+    cookies = httpx.Cookies(jar)
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/pdf,application/octet-stream,*/*"}
 
     candidates = []

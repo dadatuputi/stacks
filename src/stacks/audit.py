@@ -69,7 +69,9 @@ def inspect(p: Path) -> dict:
 
 
 def audit_dir(directory: Path, workers: int = 6) -> list[dict]:
-    files = sorted(directory.glob("*.m4b"))
+    # recursive: an organized library is <root>/<Author>/<Book>/<Book>.m4b
+    files = sorted(p for p in directory.rglob("*.m4b")
+                   if not any(part.startswith(".") for part in p.relative_to(directory).parts))
     with ThreadPoolExecutor(workers) as ex:
         return list(ex.map(inspect, files))
 
