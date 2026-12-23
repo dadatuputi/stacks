@@ -59,6 +59,8 @@ def test_logout_keeps_file_when_it_cannot_be_opened(tmp_path, monkeypatch):
     removed, note = auth_mod.logout("p")
     assert removed is False and "kept it" in note
     assert config.auth_file("p").exists()
+    monkeypatch.setattr(auth_mod, "load", lambda profile: (_ for _ in ()).throw(OSError("truncated file")))
+    assert auth_mod.logout("p")[0] is False  # any unreadable file is kept, not just a bad password
     removed, _ = auth_mod.logout("p", deregister=False)
     assert removed and not config.auth_file("p").exists()
 
@@ -89,19 +91,32 @@ def test_place_is_atomic_and_leaves_no_part(tmp_path, monkeypatch):
     dest = tmp_path / "out" / "Book.m4b"
     dest.parent.mkdir()
 
-    def broken_move(a, b):
-        open(b, "wb").write(b"bo")  # partial copy, then interrupted
+    # cross-drive: rename fails, the copy is interrupted part way
+    monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
+
+    real_copy = shutil.copy2
+
+    def broken_copy(a, b):
+        open(b, "wb").write(b"bo")
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(organizer.shutil, "move", broken_move)
+    monkeypatch.setattr(organizer.shutil, "copy2", broken_copy)
     with pytest.raises(KeyboardInterrupt):
         organizer._place(src, dest, copy=False)
     assert not dest.exists() and src.exists()  # a rerun will place it properly
 
-    monkeypatch.undo()
-    organizer._place(src, dest, copy=False)
+    monkeypatch.setattr(organizer.shutil, "copy2", real_copy)
+    organizer._place(src, dest, copy=False)  # cross-drive path completes
     assert dest.read_bytes() == b"book" and not src.exists()
     assert not dest.with_name("Book.m4b.part").exists()
+
+    monkeypatch.undo()
+    src.write_bytes(b"two")
+    dest2 = dest.with_name("Two.m4b")
+    organizer._place(src, dest2, copy=False)  # same drive: plain rename
+    assert dest2.read_bytes() == b"two" and not src.exists()
+    organizer._place(dest2, dest2.with_name("Copy.m4b"), copy=True)
+    assert dest2.exists() and dest2.with_name("Copy.m4b").read_bytes() == b"two"
 
 
 def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch):
