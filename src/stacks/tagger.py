@@ -29,9 +29,16 @@ class TagOptions:
     dry_run: bool = False
 
 
-def _freeform(tags, key: str, value) -> None:
-    if value not in (None, "", []):
-        tags[f"----:{FF}:{key}"] = [MP4FreeForm(str(value).encode("utf-8"))]
+def _freeform(tags, key: str, value) -> bool:
+    """Set a freeform iTunes atom; return True when the stored value changed."""
+    if value in (None, "", []):
+        return False
+    atom = f"----:{FF}:{key}"
+    data = str(value).encode("utf-8")
+    if [bytes(v) for v in tags.get(atom, [])] == [data]:
+        return False
+    tags[atom] = [MP4FreeForm(data)]
+    return True
 
 
 def _image_size(data: bytes) -> Optional[tuple[int, int]]:
@@ -146,15 +153,21 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     clean_title = strip_audible(item["title"]) or item["title"]
     clean_sub = strip_audible(item.get("subtitle") or "")
     setif("\xa9nam", [clean_title], "title")
+    def ff(key, value):
+        if _freeform(t, key, value):
+            changed.append(key.lower())
+
     if clean_sub:
-        _freeform(t, "SUBTITLE", clean_sub)
+        ff("SUBTITLE", clean_sub)
     setif("\xa9ART", ["; ".join(authors)], "author")
     setif("aART", [authors[0]] if authors else None, "albumartist")
     setif("\xa9alb", [series.get("title") or clean_title], "album")
     setif("\xa9wrt", ["; ".join(narrators)] if narrators else None, "narrator")
     setif("\xa9gen", [_genres(item)[0]] if _genres(item) else ["Audiobook"], "genre")
     setif("stik", [2], "mediakind")
-    t["pgap"] = True
+    if t.get("pgap") is not True:
+        t["pgap"] = True
+        changed.append("gapless")
 
     if d := (item.get("publication_datetime") or item.get("issue_date") or item.get("release_date")):
         setif("\xa9day", [d[:10]], "date")
@@ -176,21 +189,21 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         except ValueError:
             pass
 
-    _freeform(t, "ASIN", item["asin"])
-    _freeform(t, "NARRATOR", "; ".join(narrators))
-    _freeform(t, "PUBLISHER", item.get("publisher_name"))
-    _freeform(t, "SERIES", series.get("title"))
-    _freeform(t, "SERIES-PART", (series.get("sequence") or "").strip())
-    _freeform(t, "LANGUAGE", item.get("language"))
-    _freeform(t, "RUNTIME_MIN", item.get("runtime_length_min"))
-    _freeform(t, "FORMAT", item.get("format_type"))
-    _freeform(t, "SKU", item.get("sku"))
-    _freeform(t, "GENRES", " | ".join(_genres(item)))
-    _freeform(t, "PURCHASE_DATE", (item.get("purchase_date") or "")[:10])
+    ff("ASIN", item["asin"])
+    ff("NARRATOR", "; ".join(narrators))
+    ff("PUBLISHER", item.get("publisher_name"))
+    ff("SERIES", series.get("title"))
+    ff("SERIES-PART", (series.get("sequence") or "").strip())
+    ff("LANGUAGE", item.get("language"))
+    ff("RUNTIME_MIN", item.get("runtime_length_min"))
+    ff("FORMAT", item.get("format_type"))
+    ff("SKU", item.get("sku"))
+    ff("GENRES", " | ".join(_genres(item)))
+    ff("PURCHASE_DATE", (item.get("purchase_date") or "")[:10])
     if r := (item.get("rating") or {}).get("overall_distribution", {}):
-        _freeform(t, "RATING", r.get("display_average_rating"))
+        ff("RATING", r.get("display_average_rating"))
     if reviews := item.get("editorial_reviews"):
-        _freeform(t, "EDITORIAL_REVIEW", strip_html(reviews[0])[:2000])
+        ff("EDITORIAL_REVIEW", strip_html(reviews[0])[:2000])
 
     want_cover = opts.covers and (opts.force or opts.force_covers or "covr" not in t)
     if want_cover:
