@@ -95,8 +95,8 @@ def asins_on_disk(roots) -> dict[str, Path]:
         if not root.is_dir():
             continue
         for m4b in sorted(root.rglob("*.m4b")):
-            if m4b.name.startswith("."):
-                continue  # macOS AppleDouble files (._name.m4b)
+            if any(part.startswith(".") for part in m4b.relative_to(root).parts):
+                continue  # AppleDouble ._ files, and stacks' own .stacks-* scratch dirs
             folder = m4b.parent
             if folder not in seen_dirs:
                 seen_dirs[folder] = _sidecar_asin(folder / "audible.json") if _only_book_in(folder) else None

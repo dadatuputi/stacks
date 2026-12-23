@@ -341,7 +341,8 @@ def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dic
     def left_to_downloader(item: dict) -> bool:
         # exactly the file download_one checks for, at the top of dest_path
         p = on_disk.get(item["asin"])
-        return p is not None and p.parent.resolve() == top and p.name == downloader._dest_filename(item)
+        return p is not None and p.parent.resolve() == top and p.name in (
+            downloader._dest_filename(item), downloader._dest_filename(item, with_asin=True))
 
     on_disk = {i["asin"]: on_disk[i["asin"]] for i in items if i["asin"] in on_disk and not left_to_downloader(i)}
     keep = [i for i in items if i["asin"] not in on_disk]
@@ -386,7 +387,7 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
 
         downloader.download_many(
             auth, client, items, dest_path, quality=quality, workers=workers,
-            on_task_progress=on_progress, on_task_done=on_done,
+            on_task_progress=on_progress, on_task_done=on_done, force=not skip_existing,
         )
 
     ok = [r for r in results if r.ok]
