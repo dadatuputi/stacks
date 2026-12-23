@@ -29,7 +29,9 @@ your Audible library, downloaded · decrypted · tagged · shelved
   description, copyright, and cover art (up to 2400px), plus ASIN, SKU,
   publisher, and rating as freeform atoms. `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
-  title, or title+runtime.
+  title, or title+runtime. The album tag is the book's own title, so players
+  that group by album keep each book separate; the series goes in the grouping
+  tag as `"Redwall #2"`, the form Audiobookshelf uses.
 - **Organize** — lays files out as `Author/Author - Title/`, resolving
   same-author/same-title collisions with a narrator → year → ASIN ladder and
   merging author-name variants (`J.R.R. Tolkien` / `J. R. R. Tolkien`) through

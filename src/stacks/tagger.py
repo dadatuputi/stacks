@@ -120,6 +120,15 @@ def _pick_series(item: dict) -> dict:
     return series[0] if series else {}
 
 
+def _grouping(series: dict) -> Optional[str]:
+    """``"Redwall #2"``, or just ``"Redwall"`` without a sequence."""
+    name = (series.get("title") or "").strip()
+    if not name:
+        return None
+    seq = (series.get("sequence") or "").strip()
+    return f"{name} #{seq}" if seq else name
+
+
 def _genres(item: dict) -> list[str]:
     out = []
     for lad in item.get("category_ladders") or []:
@@ -161,7 +170,16 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         ff("SUBTITLE", clean_sub)
     setif("\xa9ART", ["; ".join(authors)], "author")
     setif("aART", [authors[0]] if authors else None, "albumartist")
-    setif("\xa9alb", [series.get("title") or clean_title], "album")
+    # Album is the book's own title, never the series name: players (Rockbox,
+    # iPods, most car stereos) group by album, so a series-name album merged
+    # every book of a series into one "album". The series goes in the
+    # grouping atom as "Name #N", the form Audiobookshelf writes and reads.
+    setif("\xa9alb", [clean_title], "album")
+    if grouping := _grouping(series):
+        setif("\xa9grp", [grouping], "grouping")
+    elif "\xa9grp" in t:
+        del t["\xa9grp"]  # the book is no longer in a series
+        changed.append("grouping")
     setif("\xa9wrt", ["; ".join(narrators)] if narrators else None, "narrator")
     setif("\xa9gen", [_genres(item)[0]] if _genres(item) else ["Audiobook"], "genre")
     setif("stik", [2], "mediakind")
