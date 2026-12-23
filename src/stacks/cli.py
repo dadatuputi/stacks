@@ -62,10 +62,8 @@ def auth_import(
     if not path.exists():
         error(f"{path} not found")
         raise typer.Exit(1)
-    import getpass as _getpass
-
-    dest_password = _getpass.getpass("Choose a password to protect the imported auth file: ") if encrypt else None
     try:
+        dest_password = auth_mod.choose_file_password("Choose a password to protect the imported auth file: ") if encrypt else None
         auth_mod.import_file(path, profile, dest_password=dest_password)
     except auth_mod.AuthError as e:
         error(str(e))

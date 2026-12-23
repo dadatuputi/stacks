@@ -82,8 +82,49 @@ def _approval_callback() -> None:
     questionary.press_any_key_to_continue("Press Enter once you've approved it...").ask()
 
 
+def choose_file_password(prompt: str = "Choose a password to protect the local auth file: ", attempts: int = 3) -> str:
+    """Ask for a non-empty password. Pressing Enter would otherwise save the
+    tokens unencrypted although the user asked for encryption."""
+    for _ in range(attempts):
+        pw = getpass.getpass(prompt)
+        if pw:
+            return pw
+        console.print("[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]")
+    raise AuthError("no password chosen; nothing saved")
+
+
+def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
+    """Validate a password collected elsewhere (e.g. a questionary prompt,
+    which returns None on Ctrl-C): cancel on None, refuse an empty one."""
+    if not wanted:
+        return None
+    if pw is None:
+        raise AuthError("cancelled")
+    if not pw:
+        raise AuthError("an empty password can't protect the auth file — nothing saved")
+    return pw
+
+
+def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> None:
+    """Persist the auth file readable by the owner only: it holds the
+    account's access/refresh tokens and the device private key."""
+    auth.to_file(dest, password=password, encryption="json" if password else False)
+    try:
+        dest.chmod(0o600)
+    except OSError:
+        pass
+
+
 def login(profile: str = "default", locale: Optional[str] = None) -> audible.Authenticator:
-    """Run the interactive login wizard and persist the resulting auth file."""
+    """Run the interactive login wizard and persist the resulting auth file.
+
+    Refuses to replace an existing auth file: that would orphan its device
+    registration with Amazon (see :func:`logout`)."""
+    if config.auth_file(profile).exists():
+        raise AuthError(
+            f"profile '{profile}' already has a saved login — run `stacks auth logout` first "
+            "(it deregisters the old device), or use another --profile"
+        )
     console.print()
     panel(
         "stacks needs to sign in to your Audible account once. Credentials are "
@@ -112,9 +153,9 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
     encrypt = questionary.confirm(
         "Encrypt the saved credentials with a password you choose?", default=True
     ).ask()
-    file_password = None
-    if encrypt:
-        file_password = getpass.getpass("Choose a password to protect the local auth file: ")
+    if encrypt is None:
+        raise AuthError("login cancelled")
+    file_password = choose_file_password() if encrypt else None
 
     # The spinner is a Rich live display that owns the terminal; questionary
     # prompts drawn underneath it are invisible. Any callback that needs input
@@ -154,7 +195,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
         status.stop()
 
     dest = config.auth_file(profile)
-    auth.to_file(dest, password=file_password, encryption="json" if file_password else False)
+    _save(auth, dest, file_password)
     console.print(f"[success]✓ Signed in and saved to {dest}[/success]")
     return auth
 
@@ -181,8 +222,10 @@ def import_file(
         src_password = getpass.getpass(f"Password for {src.name}: ")
         authenticator = audible.Authenticator.from_file(src, password=src_password)
 
+    if dest_password == "":
+        raise AuthError("an empty password can't protect the auth file — nothing saved")
     dest = config.auth_file(profile)
-    authenticator.to_file(dest, password=dest_password, encryption="json" if dest_password else False)
+    _save(authenticator, dest, dest_password)
     return authenticator
 
 
@@ -247,4 +290,7 @@ def status(profile: str = "default") -> dict:
             "locale": getattr(getattr(auth, "locale", None), "country_code", "?"),
         }
     except Exception as e:  # noqa: BLE001 — surface any load failure as status info
-        return {"profile": profile, "signed_in": False, "path": str(dest), "error": str(e)}
+        # The file exists but couldn't be opened (usually a mistyped
+        # password). Callers must not treat this as "signed out" and offer a
+        # fresh login over it.
+        return {"profile": profile, "signed_in": False, "locked": True, "path": str(dest), "error": str(e)}

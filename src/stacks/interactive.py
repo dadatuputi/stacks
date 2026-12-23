@@ -161,6 +161,10 @@ def run(profile: str = "default") -> None:
     banner()
 
     status = auth_mod.status(profile)
+    if status.get("locked"):
+        error(f"couldn't open your saved login ({status['path']}): {status.get('error', '')[:120]}")
+        info("Run `stacks` again and re-enter the auth-file password. To start over, `stacks auth logout`.")
+        return
     if not status["signed_in"]:
         info("You're not signed in yet.")
         how = _select(
@@ -179,7 +183,8 @@ def run(profile: str = "default") -> None:
                 if not path:
                     return
                 encrypt = _confirm("Password-protect the copy stacks saves?", default=True)
-                dest_password = questionary.password("Choose a password:").ask() if encrypt else None
+                dest_password = auth_mod.check_file_password(
+                    questionary.password("Choose a password:").ask() if encrypt else None, bool(encrypt))
                 auth_mod.import_file(Path(path).expanduser(), profile, dest_password=dest_password)
             else:
                 return
@@ -687,8 +692,9 @@ def _menu_account(profile: str) -> None:
         if not path:
             return
         encrypt = _confirm("Password-protect the copy stacks saves?", default=True)
-        dest_password = questionary.password("Choose a password:").ask() if encrypt else None
         try:
+            dest_password = auth_mod.check_file_password(
+                questionary.password("Choose a password:").ask() if encrypt else None, bool(encrypt))
             auth_mod.import_file(Path(path).expanduser(), profile, dest_password=dest_password)
             success(f"imported into profile '{profile}'")
         except auth_mod.AuthError as e:
