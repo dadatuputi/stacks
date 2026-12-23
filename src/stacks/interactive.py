@@ -326,7 +326,42 @@ def _menu_download(profile: str, settings: Settings) -> None:
         run_downloads(auth, client, picked, dest_path, quality, settings.workers, do_enrich, do_organize, do_pdfs)
 
 
-def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, do_organize, do_pdfs) -> None:
+def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dict]:
+    """Drop books whose ASIN is already under ``dest_path`` or ``roots`` (e.g.
+    moved into ``Author/Title/`` by organize), saying which were skipped.
+
+    The file the downloader itself writes (``<dest>/<Author> - <Title>.m4b``)
+    is not skipped: the downloader
+    recognises it as already downloaded and the enrich/PDF/organize steps
+    still run on it, so a rerun with ``--organize`` files it away."""
+    with console.status("Checking for books already on disk...", spinner="dots12"):
+        on_disk = organizer.asins_on_disk([dest_path, *roots])
+    top = Path(dest_path).resolve()
+
+    def left_to_downloader(item: dict) -> bool:
+        # exactly the file download_one checks for, at the top of dest_path
+        p = on_disk.get(item["asin"])
+        return p is not None and p.parent.resolve() == top and p.name == downloader._dest_filename(item)
+
+    on_disk = {i["asin"]: on_disk[i["asin"]] for i in items if i["asin"] in on_disk and not left_to_downloader(i)}
+    keep = [i for i in items if i["asin"] not in on_disk]
+    skipped = [i for i in items if i["asin"] in on_disk]
+    if skipped:
+        info(f"skipping {len(skipped)} book(s) already in your library:")
+        for i in skipped[:10]:
+            console.print(f"    [dim]{i.get('title', i['asin'])} — {on_disk[i['asin']]}[/dim]")
+        if len(skipped) > 10:
+            console.print(f"    [dim]... and {len(skipped) - 10} more[/dim]")
+    return keep
+
+
+def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, do_organize, do_pdfs,
+                  skip_existing: bool = True, library_roots=()) -> None:
+    if skip_existing:
+        items = skip_books_on_disk(items, dest_path, library_roots)
+        if not items:
+            success("every selected book is already on disk")
+            return
     progress = download_progress()
     task_ids = {}
     with progress:

@@ -91,6 +91,7 @@ stacks library list --search "sanderson"   # browse the cache
 stacks download --all --out ~/Audiobooks   # download everything
 stacks download B002V1O3XG B00ABCXYZ       # specific ASINs
 stacks download "project hail mary"        # search terms
+stacks download --all -L ~/Library          # skip books already in ~/Library
 
 stacks enrich ~/Audiobooks                 # tag files from any source
 stacks organize ~/Audiobooks --out ~/Library --apply
@@ -100,6 +101,13 @@ stacks audit ~/Library
 ```
 
 Run `stacks <command> --help` for the options on any subcommand.
+
+`stacks download` skips books that are already on disk: anything in a
+subfolder of the download folder, or under a folder passed with
+`--library`/`-L`, whose ASIN matches
+(read from the book folder's `audible.json`, the file's ASIN tag, or its
+filename). Books moved into `Author/Title/` folders are therefore not fetched
+again. `--redownload` turns the check off.
 
 ### Sign-in verification codes
 
