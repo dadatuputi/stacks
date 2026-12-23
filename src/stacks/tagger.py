@@ -166,8 +166,15 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         if _freeform(t, key, value):
             changed.append(key.lower())
 
+    def drop(key, label):
+        if key in t:
+            del t[key]
+            changed.append(f"-{label}")
+
     if clean_sub:
         ff("SUBTITLE", clean_sub)
+    else:
+        drop(f"----:{FF}:SUBTITLE", "subtitle")
     setif("\xa9ART", ["; ".join(authors)], "author")
     setif("aART", [authors[0]] if authors else None, "albumartist")
     # Album is the book's own title, never the series name: players (Rockbox,
@@ -198,20 +205,26 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     if cr := item.get("copyright"):
         setif("cprt", [cr], "copyright")
 
-    if seq := (series.get("sequence") or "").strip():
-        try:
-            val = [(int(float(seq)), 0)]
-            if opts.force or t.get("trkn") != val:
-                t["trkn"] = val
-                changed.append("tracknum")
-        except ValueError:
-            pass
+    # A book that left its series (or lost its number) must not keep the old
+    # series atoms: players and Audiobookshelf read them too, not just grouping.
+    try:
+        val = [(int(float((series.get("sequence") or "").strip())), 0)]
+    except ValueError:
+        val = None
+    if val is None:
+        drop("trkn", "tracknum")
+    elif opts.force or t.get("trkn") != val:
+        t["trkn"] = val
+        changed.append("tracknum")
 
     ff("ASIN", item["asin"])
     ff("NARRATOR", "; ".join(narrators))
     ff("PUBLISHER", item.get("publisher_name"))
-    ff("SERIES", series.get("title"))
-    ff("SERIES-PART", (series.get("sequence") or "").strip())
+    for key, value in (("SERIES", series.get("title")), ("SERIES-PART", (series.get("sequence") or "").strip())):
+        if value:
+            ff(key, value)
+        else:
+            drop(f"----:{FF}:{key}", key.lower())
     ff("LANGUAGE", item.get("language"))
     ff("RUNTIME_MIN", item.get("runtime_length_min"))
     ff("FORMAT", item.get("format_type"))

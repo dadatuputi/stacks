@@ -312,7 +312,7 @@ def _menu_download(profile: str, settings: Settings) -> None:
         return
 
     dest = _text("Download into which folder?", default=settings.download_dir) or settings.download_dir
-    quality = _select("Audio quality:", [Choice("High (best available)", "high"), Choice("Normal", "normal")], default="high") or settings.quality
+    quality = _select("Audio quality:", [Choice("High (best available)", "high"), Choice("Normal", "normal")], default=settings.quality) or settings.quality
     do_enrich = _confirm("Stamp full metadata + cover art after downloading?", default=settings.auto_enrich)
     do_organize = _confirm("Move into Author/Title folders after downloading?", default=settings.auto_organize)
     do_pdfs = _confirm("Fetch companion PDFs where available?", default=settings.fetch_pdfs)

@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -108,6 +109,7 @@ def _stream_to_file(
     on_progress: Optional[Callable[[int, int], None]] = None,
     attempts: int = STREAM_ATTEMPTS,
     backoff: float = STREAM_BACKOFF_S,
+    cancel: Optional[threading.Event] = None,
 ) -> None:
     """Stream ``url`` to ``dest``, resuming with a Range request after a
     dropped connection or a 5xx, and refusing a short file.
@@ -117,6 +119,8 @@ def _stream_to_file(
     which happily remuxes whatever audio arrived."""
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.unlink(missing_ok=True)
+    if cancel is not None and cancel.is_set():
+        raise DownloadError("cancelled")
     done = 0
     total = 0
     last_err: Optional[BaseException] = None
@@ -136,6 +140,8 @@ def _stream_to_file(
                 total = _expected_total(r, done) or total
                 with open(tmp, "ab" if done else "wb") as f:
                     for chunk in r.iter_bytes(1 << 20):
+                        if cancel is not None and cancel.is_set():
+                            raise DownloadError("cancelled")
                         f.write(chunk)
                         done += len(chunk)
                         if on_progress:
@@ -288,6 +294,7 @@ def download_one(
     on_progress: Optional[Callable[[int, int], None]] = None,
     filename: Optional[str] = None,
     force: bool = False,
+    cancel: Optional[threading.Event] = None,
 ) -> DownloadResult:
     """Download, decrypt and remux one book into ``dest_dir``.
 
@@ -320,7 +327,7 @@ def download_one(
         with tempfile.TemporaryDirectory(dir=dest_dir, prefix=".stacks-") as td:
             raw_ext = ".aaxc" if target.codec.upper() == "AAXC" else ".aax"
             raw_path = Path(td) / f"{asin}{raw_ext}"
-            _stream_to_file(target.url, raw_path, on_progress=on_progress)
+            _stream_to_file(target.url, raw_path, on_progress=on_progress, cancel=cancel)
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
 
@@ -378,17 +385,28 @@ def download_many(
     items = list({it["asin"]: it for it in items}.values())
     names = dest_filenames(items)
 
+    cancel = threading.Event()
+
     def _work(item: dict) -> DownloadResult:
         asin = item["asin"]
         cb = (lambda done, total: on_task_progress(asin, done, total)) if on_task_progress else None
         return download_one(auth, client, item, dest_dir, quality=quality, fix_chapters=fix_chapters,
-                            on_progress=cb, filename=names[asin], force=force)
+                            on_progress=cb, filename=names[asin], force=force, cancel=cancel)
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+    # Not a `with` block: its exit waits for every queued book. On Ctrl-C,
+    # drop the queue, tell running downloads to stop at their next chunk,
+    # and wait only for those to wind down.
+    ex = ThreadPoolExecutor(max_workers=max(1, workers))
+    try:
         futures = {ex.submit(_work, item): item for item in items}
         for fut in as_completed(futures):
             result = fut.result()
             results.append(result)
             if on_task_done:
                 on_task_done(result)
+    except BaseException:
+        cancel.set()
+        ex.shutdown(wait=True, cancel_futures=True)
+        raise
+    ex.shutdown(wait=True)
     return results
