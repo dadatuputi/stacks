@@ -53,10 +53,15 @@ def search_items(items: list[dict], query: str) -> list[dict]:
         haystack = norm(f"{item.get('title', '')} {author_of(item)} {series_of(item)}")
         return sum(1 for t in terms if t in haystack)
 
-    hits = [(score(i), i) for i in items]
-    hits = [(s, i) for s, i in hits if s == len(terms)]
-    hits.sort(key=lambda si: (-si[0], si[1].get("title", "")))
-    return [i for _, i in hits]
+    def rank(item: dict) -> tuple:
+        # closest first: exact title, then title prefix, then any title
+        # containing the query, then matches only via author/series
+        title = norm(item.get("title", ""))
+        return (title != q, not title.startswith(q), q not in title, item.get("title", ""))
+
+    hits = [i for i in items if score(i) == len(terms)]
+    hits.sort(key=rank)
+    return hits
 
 
 def label_for(item: dict) -> str:

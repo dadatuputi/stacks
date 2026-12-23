@@ -168,19 +168,10 @@ def _genres_and_tags(item: dict) -> tuple[list[str], list[str]]:
 
 
 def _plain_text(raw: str) -> str:
-    """Strip markup down to plain text, decoding entities *repeatedly*.
-
-    Audible's summaries are sometimes double-encoded (``&amp;amp;``, or a whole
-    ``&lt;p&gt;`` tag encoded as text), so one unescape pass leaves ``&amp;``
-    behind or reveals markup that then needs stripping. Loop until the string
-    stops changing, bounded so a pathological input can't spin."""
-    out = raw
-    for _ in range(_MAX_DECODE_PASSES):
-        stripped = strip_html(out)
-        if stripped == out:
-            break
-        out = stripped
-    return out
+    """Strip markup down to plain text. ``utils.strip_html`` decodes
+    double-encoded entities before stripping tags, which is what Audible's
+    summaries need."""
+    return strip_html(raw)
 
 
 def _description(item: dict) -> Optional[str]:

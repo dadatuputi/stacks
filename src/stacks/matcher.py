@@ -31,10 +31,13 @@ class MatchResult:
 
 
 def probe_duration_minutes(path: Path) -> Optional[float]:
-    r = subprocess.run(
-        ["ffprobe", "-v", "error", "-of", "json", "-show_entries", "format=duration", str(path)],
-        capture_output=True, text=True,
-    )
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-of", "json", "-show_entries", "format=duration", str(path)],
+            capture_output=True, text=True,
+        )
+    except OSError:  # ffprobe not installed: match without the runtime check
+        return None
     if r.returncode:
         return None
     try:

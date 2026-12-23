@@ -125,7 +125,7 @@ def check_ffprobe(which: Callable[[str], Optional[str]] = shutil.which) -> Check
     if not path:
         return Check(
             "ffprobe", "warn", "not found on PATH",
-            hint="ships with ffmpeg — used for `stacks audit` and chapter verification; download still works without it",
+            hint="ships with ffmpeg — needed by `stacks audit`, chapter checks and enrich's runtime matching; download still works without it",
         )
     return Check("ffprobe", "ok", f"found at {path}")
 
@@ -205,16 +205,19 @@ def check_download_dir(download_dir: str,
     while not existing.exists() and existing != existing.parent:
         existing = existing.parent
 
-    if target.exists():
-        probe = target / ".stacks-write-test"
-        try:
-            probe.touch()
-            probe.unlink()
-        except OSError:
-            return Check(
-                "download dir", "fail", f"{target} is not writable",
-                hint="pick another with `--out` or set `download_dir` in settings.json",
-            )
+    # The folder itself if it exists, else the ancestor download will create
+    # it under: an unmounted /Volumes/Drive/Audiobooks walks up to /Volumes,
+    # which exists but can't be written.
+    probe = existing / ".stacks-write-test"
+    try:
+        probe.touch()
+        probe.unlink()
+    except OSError:
+        where = f"{target} is not writable" if existing == target else f"{target} can't be created under {existing}"
+        return Check(
+            "download dir", "fail", where,
+            hint="is the drive mounted? pick another with `--out` or set `download_dir` in settings.json",
+        )
 
     try:
         free = disk_usage(str(existing)).free

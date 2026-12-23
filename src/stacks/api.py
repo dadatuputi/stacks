@@ -46,14 +46,26 @@ class ApiError(RuntimeError):
 
 
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
-    """Drop any response group the API rejects — one bad name fails the whole request."""
+    """Drop any response group the API rejects — one bad name fails the whole
+    request. Only a 400 (the API refusing that name) drops a group: a
+    throttle, timeout or server error is retried, and re-raised if it
+    persists, rather than silently caching a library without series or
+    authors."""
+    from audible.exceptions import BadRequest
+
     good = []
     for g in groups:
-        try:
-            client.get("1.0/library", num_results=1, response_groups=g)
-            good.append(g)
-        except Exception:
-            pass
+        for attempt in range(3):
+            try:
+                client.get("1.0/library", num_results=1, response_groups=g)
+                good.append(g)
+                break
+            except BadRequest:
+                break
+            except Exception:  # noqa: BLE001
+                if attempt == 2:
+                    raise
+                time.sleep(2 * (attempt + 1))
         time.sleep(0.2)
     return good
 
@@ -63,7 +75,10 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
     response group. Cached to disk so repeated CLI runs are instant."""
     cache = config.library_cache_file()
     if cache.exists() and not refresh:
-        return json.loads(cache.read_text())["items"]
+        try:
+            return json.loads(cache.read_text())["items"]
+        except (json.JSONDecodeError, KeyError, TypeError, OSError):
+            pass  # damaged cache (e.g. an interrupted sync): fetch afresh
 
     groups = probe_groups(client, LIBRARY_GROUPS)
     items: list[dict] = []
@@ -91,8 +106,16 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
             seen.add(it["asin"])
             out.append(it)
 
-    cache.write_text(json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
+    _write_atomic(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
     return out
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write via a sibling temp file + rename, so an interrupted write never
+    leaves a truncated cache behind."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
@@ -124,7 +147,7 @@ def _load_chapters_cache() -> dict:
 
 
 def save_chapters_cache(cache: dict) -> None:
-    config.chapters_cache_file().write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    _write_atomic(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
 
 
 # --------------------------------------------------------------- licensing

@@ -17,6 +17,7 @@ from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, docto
 from .config import Settings, pdf_cache_dir
 from .session import open_session
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
+from .utils import norm
 
 app = typer.Typer(add_completion=False, no_args_is_help=False, help="Download, decrypt, tag, and organize your Audible library.")
 auth_app = typer.Typer(help="Manage your saved Audible login.")
@@ -175,11 +176,14 @@ def download(
                 hits = catalog.search_items(items, q)
                 if not hits:
                     warn(f"no match for {q!r}")
-                elif len(hits) > 1:
-                    warn(f"{q!r} matched {len(hits)} titles — using the closest, be more specific to pick another:")
-                    picked.append(hits[0])
+                elif len(hits) > 1 and norm(hits[0].get("title", "")) != norm(q):
+                    warn(f"{q!r} matched {len(hits)} titles and none exactly — be more specific or pass an ASIN:")
+                    for h in hits[:8]:
+                        console.print(f"    {h['asin']}  {catalog.label_for(h)}")
                 else:
                     picked.append(hits[0])
+        # the same book named twice (ASIN + search) would race two workers on one file
+        picked = list({i["asin"]: i for i in picked}.values())
     else:
         from . import interactive
 
@@ -325,15 +329,14 @@ def metadata(
         raise typer.Exit(1)
     by_asin = {i["asin"]: i for i in items}
 
-    written, unmatched = 0, []
-    for m4b in sorted(path.rglob("*.m4b")):
-        asin = organizer.file_asin(m4b)
-        if asin and asin in by_asin:
-            absmeta.write_sidecars(m4b.parent, by_asin[asin])
-            written += 1
-        else:
-            unmatched.append(m4b)
+    targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
+    for folder, item in targets:
+        absmeta.write_sidecars(folder, item)
+    written = len(targets)
 
+    if mixed:
+        warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
+             + ", ".join(str(f) for f in mixed[:5]))
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(p.name for p in unmatched[:5]))
     if not written:

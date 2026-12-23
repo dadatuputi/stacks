@@ -556,18 +556,16 @@ def _menu_metadata(profile: str) -> None:
     items = _ensure_library(profile)
     by_asin = {i["asin"]: i for i in items}
 
-    written, unmatched = 0, 0
     with console.status(f"Writing metadata.json + audible.json under {root}...", spinner="dots12"):
-        for m4b in sorted(root.rglob("*.m4b")):
-            asin = organizer.file_asin(m4b)
-            if asin and asin in by_asin:
-                absmeta.write_sidecars(m4b.parent, by_asin[asin])
-                written += 1
-            else:
-                unmatched += 1
+        targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
+        for folder, item in targets:
+            absmeta.write_sidecars(folder, item)
+    written = len(targets)
 
+    if mixed:
+        warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")
     if unmatched:
-        warn(f"{unmatched} file(s) have no ASIN match — enrich them first")
+        warn(f"{len(unmatched)} file(s) have no ASIN match — enrich them first")
     if not written:
         error(f"no matching .m4b files under {root}")
         return

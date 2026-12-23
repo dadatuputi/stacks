@@ -53,10 +53,29 @@ def norm(s: str | None) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
 
 
+#: Something shaped like an HTML tag: ``<p>``, ``</b>``, ``<a href="x">``,
+#: ``<br/>``. A bare ``<`` followed by a space (``a < b``) is not one.
+_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
+_MAX_UNESCAPE = 5
+
+
 def strip_html(s: str | None) -> str:
-    s = re.sub(r"<(br|/p|/div)\s*/?>", "\n", s or "", flags=re.I)
-    s = re.sub(r"<[^>]+>", "", s)
-    return re.sub(r"\n{3,}", "\n\n", html.unescape(s)).strip()
+    """Markup to plain text.
+
+    Entities are decoded until stable *first* (Audible summaries are
+    sometimes double-encoded: ``&amp;amp;``, or a whole ``&lt;p&gt;`` tag
+    encoded as text), then tag-shaped markup is removed once. Decoding after
+    stripping would turn a literal ``a &lt; b and c &gt; d`` into ``a < b and
+    c > d`` and a second strip would then eat ``< b and c >``."""
+    s = s or ""
+    for _ in range(_MAX_UNESCAPE):
+        decoded = html.unescape(s)
+        if decoded == s:
+            break
+        s = decoded
+    s = re.sub(r"<(br|/p|/div)\s*/?>", "\n", s, flags=re.I)
+    s = _TAG.sub("", s)
+    return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
 def sanitize(s: str | None, maxlen: int = 90) -> str:
