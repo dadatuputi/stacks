@@ -32,7 +32,7 @@ jobs:
           # only change when pyproject.toml does.
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev]" pyflakes
+      - run: pip install -e ".[dev]"
       - run: pytest -q
       # CLAUDE.md: "should be silent". Now it is held to that.
       - name: pyflakes
