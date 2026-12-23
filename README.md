@@ -183,7 +183,10 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `cache/pdfs/` | Downloaded companion PDFs |
 | `activation_bytes` | Cached legacy-AAX activation bytes, when applicable |
 
-Use multiple accounts with `stacks --profile <name> ...`.
+Use multiple accounts with `stacks --profile <name> ...`. Each profile other
+than `default` keeps its own library, chapter cache and activation bytes under
+`cache/profile-<name>/` (and `activation_bytes-<name>`), so two accounts never
+overwrite each other's library.
 
 ## How decryption works
 

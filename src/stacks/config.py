@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -36,12 +37,38 @@ def cache_dir() -> Path:
     return d
 
 
+#: The profile whose per-account files (library, chapters, activation bytes)
+#: are in use. Set once per run by the CLI from --profile.
+_active_profile = "default"
+
+
+def set_profile(profile: str) -> None:
+    """Select the account. The name becomes part of file paths, so it must
+    be a plain name: no path separators or ``..``."""
+    global _active_profile
+    profile = profile or "default"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", profile) or ".." in profile:
+        raise ValueError(f"invalid profile name {profile!r}: use letters, digits, '.', '_' or '-'")
+    _active_profile = profile
+
+
+def account_cache_dir() -> Path:
+    """Per-account cache. The default profile keeps the original top-level
+    location so existing caches stay valid; other profiles get their own
+    folder, so two Audible accounts never overwrite each other's library."""
+    if _active_profile == "default":
+        return cache_dir()
+    d = cache_dir() / f"profile-{_active_profile}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def library_cache_file() -> Path:
-    return cache_dir() / "library.json"
+    return account_cache_dir() / "library.json"
 
 
 def chapters_cache_file() -> Path:
-    return cache_dir() / "chapters.json"
+    return account_cache_dir() / "chapters.json"
 
 
 def pdf_cache_dir() -> Path:
@@ -51,7 +78,10 @@ def pdf_cache_dir() -> Path:
 
 
 def activation_bytes_file() -> Path:
-    return home_dir() / "activation_bytes"
+    # activation bytes belong to an account, like the library
+    if _active_profile == "default":
+        return home_dir() / "activation_bytes"
+    return home_dir() / f"activation_bytes-{_active_profile}"
 
 
 def log_file() -> Path:
