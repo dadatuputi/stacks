@@ -164,7 +164,11 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     # every book of a series into one "album". The series goes in the
     # grouping atom as "Name #N", the form Audiobookshelf writes and reads.
     setif("\xa9alb", [clean_title], "album")
-    setif("\xa9grp", [_grouping(series)] if _grouping(series) else None, "grouping")
+    if grouping := _grouping(series):
+        setif("\xa9grp", [grouping], "grouping")
+    elif "\xa9grp" in t:
+        del t["\xa9grp"]  # the book is no longer in a series
+        changed.append("grouping")
     setif("\xa9wrt", ["; ".join(narrators)] if narrators else None, "narrator")
     setif("\xa9gen", [_genres(item)[0]] if _genres(item) else ["Audiobook"], "genre")
     setif("stik", [2], "mediakind")
