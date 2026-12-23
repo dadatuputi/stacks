@@ -326,15 +326,21 @@ def _menu_download(profile: str, settings: Settings) -> None:
         run_downloads(auth, client, picked, dest_path, quality, settings.workers, do_enrich, do_organize, do_pdfs)
 
 
-def skip_books_on_disk(items: list[dict], roots) -> list[dict]:
-    """Drop books whose ASIN is already somewhere under ``roots`` (e.g. moved
-    into ``Author/Title/`` by organize), saying which were skipped."""
+def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dict]:
+    """Drop books whose ASIN is already under ``dest_path`` or ``roots`` (e.g.
+    moved into ``Author/Title/`` by organize), saying which were skipped.
+
+    A flat file at the top of ``dest_path`` is not skipped: the downloader
+    recognises it as already downloaded and the enrich/PDF/organize steps
+    still run on it, so a rerun with ``--organize`` files it away."""
     with console.status("Checking for books already on disk...", spinner="dots12"):
-        on_disk = organizer.asins_on_disk(roots)
+        on_disk = organizer.asins_on_disk([dest_path, *roots])
+    top = Path(dest_path).resolve()
+    on_disk = {a: p for a, p in on_disk.items() if p.parent.resolve() != top}
     keep = [i for i in items if i["asin"] not in on_disk]
     skipped = [i for i in items if i["asin"] in on_disk]
     if skipped:
-        info(f"skipping {len(skipped)} book(s) already on disk (`stacks download --redownload` fetches them again):")
+        info(f"skipping {len(skipped)} book(s) already in your library:")
         for i in skipped[:10]:
             console.print(f"    [dim]{i.get('title', i['asin'])} — {on_disk[i['asin']]}[/dim]")
         if len(skipped) > 10:
@@ -345,7 +351,7 @@ def skip_books_on_disk(items: list[dict], roots) -> list[dict]:
 def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, do_organize, do_pdfs,
                   skip_existing: bool = True, library_roots=()) -> None:
     if skip_existing:
-        items = skip_books_on_disk(items, [dest_path, *library_roots])
+        items = skip_books_on_disk(items, dest_path, library_roots)
         if not items:
             success("every selected book is already on disk")
             return

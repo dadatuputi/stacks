@@ -102,8 +102,9 @@ stacks audit ~/Library
 
 Run `stacks <command> --help` for the options on any subcommand.
 
-`stacks download` skips books that are already on disk: anything under the
-download folder, or a folder passed with `--library`/`-L`, whose ASIN matches
+`stacks download` skips books that are already on disk: anything in a
+subfolder of the download folder, or under a folder passed with
+`--library`/`-L`, whose ASIN matches
 (read from the book folder's `audible.json`, the file's ASIN tag, or its
 filename). Books moved into `Author/Title/` folders are therefore not fetched
 again. `--redownload` turns the check off.

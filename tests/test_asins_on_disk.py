@@ -73,3 +73,27 @@ def test_run_downloads_skips_books_on_disk(tmp_path, monkeypatch):
     called.clear()
     interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, False, skip_existing=False)
     assert len(called["items"]) == 2
+
+
+def test_flat_file_in_dest_still_goes_through_download(tmp_path, monkeypatch):
+    """A flat file at the top of the download folder is left to the
+    downloader, which reports it as already downloaded so organize/enrich
+    still run on a rerun."""
+    from stacks import interactive
+
+    _touch(tmp_path / "Someone - Flat_B000000001.m4b")
+    lib = tmp_path / "elsewhere"
+    _touch(lib / "B" / "B - Two" / "Two_B000000002.m4b")
+    called = {}
+    monkeypatch.setattr(interactive.downloader, "download_many",
+                        lambda auth, client, items, *a, **k: called.setdefault("items", items) and [])
+
+    items = [{"asin": "B000000001", "title": "One"}, {"asin": "B000000002", "title": "Two"}]
+    interactive.run_downloads(None, None, items, tmp_path / "dest-does-not-matter", "high", 1, False, False, False,
+                              library_roots=[lib])
+    assert [i["asin"] for i in called["items"]] == ["B000000001"]
+
+    called.clear()
+    interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, False)
+    # the flat one is passed through; the nested one under tmp_path is skipped
+    assert [i["asin"] for i in called["items"]] == ["B000000001"]

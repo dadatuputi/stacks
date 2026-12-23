@@ -198,7 +198,7 @@ def download(
 
         interactive.run_downloads(
             auth, client, picked, dest, quality, workers, enrich, organize, pdfs,
-            skip_existing=not redownload, library_roots=library,
+            skip_existing=not redownload, library_roots=[p.expanduser() for p in library],
         )
 
 
