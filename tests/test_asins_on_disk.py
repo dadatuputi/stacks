@@ -81,19 +81,22 @@ def test_flat_file_in_dest_still_goes_through_download(tmp_path, monkeypatch):
     still run on a rerun."""
     from stacks import interactive
 
-    _touch(tmp_path / "Someone - Flat_B000000001.m4b")
+    _touch(tmp_path / "Someone - One.m4b")  # the downloader's own name for item One
+    _touch(tmp_path / "renamed by hand_B000000003.m4b")
     lib = tmp_path / "elsewhere"
     _touch(lib / "B" / "B - Two" / "Two_B000000002.m4b")
     called = {}
     monkeypatch.setattr(interactive.downloader, "download_many",
                         lambda auth, client, items, *a, **k: called.setdefault("items", items) and [])
 
-    items = [{"asin": "B000000001", "title": "One"}, {"asin": "B000000002", "title": "Two"}]
+    items = [{"asin": "B000000001", "title": "One", "authors": [{"name": "Someone"}]},
+             {"asin": "B000000002", "title": "Two"}, {"asin": "B000000003", "title": "Three"}]
     interactive.run_downloads(None, None, items, tmp_path / "dest-does-not-matter", "high", 1, False, False, False,
                               library_roots=[lib])
-    assert [i["asin"] for i in called["items"]] == ["B000000001"]
+    assert [i["asin"] for i in called["items"]] == ["B000000001", "B000000003"]
 
     called.clear()
     interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, False)
-    # the flat one is passed through; the nested one under tmp_path is skipped
+    # the downloader's own file passes through; the renamed flat file and the
+    # nested one are skipped
     assert [i["asin"] for i in called["items"]] == ["B000000001"]

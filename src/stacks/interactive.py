@@ -330,13 +330,20 @@ def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dic
     """Drop books whose ASIN is already under ``dest_path`` or ``roots`` (e.g.
     moved into ``Author/Title/`` by organize), saying which were skipped.
 
-    A flat file at the top of ``dest_path`` is not skipped: the downloader
+    The file the downloader itself writes (``<dest>/<Author> - <Title>.m4b``)
+    is not skipped: the downloader
     recognises it as already downloaded and the enrich/PDF/organize steps
     still run on it, so a rerun with ``--organize`` files it away."""
     with console.status("Checking for books already on disk...", spinner="dots12"):
         on_disk = organizer.asins_on_disk([dest_path, *roots])
     top = Path(dest_path).resolve()
-    on_disk = {a: p for a, p in on_disk.items() if p.parent.resolve() != top}
+
+    def left_to_downloader(item: dict) -> bool:
+        # exactly the file download_one checks for, at the top of dest_path
+        p = on_disk.get(item["asin"])
+        return p is not None and p.parent.resolve() == top and p.name == downloader._dest_filename(item)
+
+    on_disk = {i["asin"]: on_disk[i["asin"]] for i in items if i["asin"] in on_disk and not left_to_downloader(i)}
     keep = [i for i in items if i["asin"] not in on_disk]
     skipped = [i for i in items if i["asin"] in on_disk]
     if skipped:
