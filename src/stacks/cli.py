@@ -12,12 +12,11 @@ from pathlib import Path
 from typing import List, Optional
 
 import typer
+from rich.markup import escape
 
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
-from rich.markup import escape
-
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
 from .utils import norm
 

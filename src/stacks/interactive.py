@@ -10,14 +10,13 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
+from rich.markup import escape
 from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
 
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
-from rich.markup import escape
-
 from .ui import THEME, banner, console, download_progress, error, info, make_table, panel, random_tagline, step_progress, success, warn
 
 QMARK = "?"

@@ -49,6 +49,20 @@ def test_long_non_latin_names_fit_the_filesystem():
     assert len(e.dir.parts[-1].encode("utf-8")) <= 255
 
 
+def test_long_cjk_editions_keep_their_disambiguating_suffix():
+    from stacks import organizer
+
+    a = {"asin": "B00000000A", "title": "長" * 90, "authors": [{"name": "著者"}], "narrators": [{"name": "語一"}]}
+    b = dict(a, asin="B00000000B", narrators=[{"name": "語二"}])
+    entries = organizer.plan({a["asin"]: a, b["asin"]: b}, {Path("a.m4b"): a["asin"], Path("b.m4b"): b["asin"]}, {})
+    names = {e.book for e in entries}
+    assert len(names) == 2
+    assert all(n.endswith(("(語一)", "(語二)")) for n in names)
+    assert all(len((n + ".m4b.part").encode("utf-8")) <= 255 for n in names)
+    taken = organizer.book_name(entries[0].base, " [B00000000B]")
+    assert taken.endswith("[B00000000B]") and len(taken.encode("utf-8")) <= organizer._BOOK_BYTES
+
+
 def test_names_that_already_fit_are_unchanged():
     from stacks import downloader
 
