@@ -20,7 +20,10 @@ from .session import open_session
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
 from .utils import norm
 
-app = typer.Typer(add_completion=False, no_args_is_help=False, help="Download, decrypt, tag, and organize your Audible library.")
+# show_locals off: a traceback must never print a password or token held in
+# a local variable (auth import/load/login all hold some).
+app = typer.Typer(add_completion=False, no_args_is_help=False, pretty_exceptions_show_locals=False,
+                  help="Download, decrypt, tag, and organize your Audible library.")
 auth_app = typer.Typer(help="Manage your saved Audible login.")
 library_app = typer.Typer(help="Browse/refresh your cached library.")
 app.add_typer(auth_app, name="auth")
@@ -32,6 +35,9 @@ _profile_option = typer.Option("default", "--profile", help="Named auth profile,
 @app.callback(invoke_without_command=True)
 def root(ctx: typer.Context, profile: str = _profile_option):
     ctx.obj = {"profile": profile}
+    from . import config as _config
+
+    _config.set_profile(profile)
     if ctx.invoked_subcommand is None:
         from . import interactive
 

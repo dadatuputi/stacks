@@ -226,11 +226,14 @@ def import_file(
         )
     try:
         authenticator = audible.Authenticator.from_file(src, password=src_password)
-    except Exception:
+    except Exception as first:
         if src_password is not None:
-            raise
+            raise AuthError(f"couldn't open {src.name}: {type(first).__name__}") from None
         src_password = getpass.getpass(f"Password for {src.name}: ")
-        authenticator = audible.Authenticator.from_file(src, password=src_password)
+        try:
+            authenticator = audible.Authenticator.from_file(src, password=src_password)
+        except Exception as e:  # noqa: BLE001 — never let a traceback carry the password
+            raise AuthError(f"couldn't open {src.name} (wrong password?): {type(e).__name__}") from None
 
     if dest_password == "":
         raise AuthError("an empty password can't protect the auth file — nothing saved")
@@ -250,7 +253,10 @@ def load(profile: str = "default") -> audible.Authenticator:
         return audible.Authenticator.from_file(dest)
     except Exception:
         pw = getpass.getpass(f"Password for auth file '{dest.name}': ")
-        return audible.Authenticator.from_file(dest, password=pw)
+        try:
+            return audible.Authenticator.from_file(dest, password=pw)
+        except Exception as e:  # noqa: BLE001 — never let a traceback carry the password
+            raise AuthError(f"couldn't open {dest.name} (wrong password, or a damaged file): {type(e).__name__}") from None
 
 
 def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str]:

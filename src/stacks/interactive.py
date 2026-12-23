@@ -158,6 +158,9 @@ MENU_MAIN = [
 
 
 def run(profile: str = "default") -> None:
+    from . import config as _config
+
+    _config.set_profile(profile)
     console.clear()
     banner()
 
