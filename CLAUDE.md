@@ -80,7 +80,7 @@ quickest real download to test with.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q          # 24 tests, all pure-function, no network/ffmpeg required
+pytest -q          # all offline; the ffmpeg round-trip tests skip if ffmpeg is absent
 python -m pyflakes src/stacks/*.py   # should be silent
 ```
 
@@ -131,10 +131,17 @@ when touching `absmeta.py`:
   (by nature — it needs a real Audible account). The GitHub Actions
   workflow only runs the offline test suite + `--help` smoke checks.
 - `downloader._inject_chapters` is best-effort and only fires when ffmpeg's
-  native chapter parsing comes up empty/untitled; it hasn't been exercised
-  against a real chapters.json response shape (field names like
-  `start_offset_ms` vs `start_ms` are guessed defensively with `_chapter_field`
-  fallbacks, not confirmed).
+  native chapter parsing comes up empty/untitled. Until 2026-12 it read
+  `payload["chapters"]`, but `api.fetch_chapters` returns `content_metadata`,
+  whose chapters are under `chapter_info.chapters` — so it never fired, and
+  its `-map_metadata 1` would have wiped the book's tags if it had. It now
+  parses via `absmeta.chapters_from_audible`, keeps tags/streams from input 0,
+  and asks for `chapter_titles_type="Flat"` (audible-cli's request shape).
+  Covered by an ffmpeg round-trip test; still not run against a live book
+  whose container lacked chapters (every real download so far had them).
+- `_stream_to_file` checks the byte count against Content-Length and resumes
+  with Range after a drop. An early close does NOT raise in httpx — the
+  iterator just ends — so without the check a truncated book remuxes cleanly.
 - ~~No `stacks doctor`/preflight command~~ — done. `stacks doctor` (and the
   🩺 menu entry) checks ffmpeg presence + **AAXC decrypt support** (probes
   `ffmpeg -h demuxer=mov` for `-audible_key`, the accurate signal — note the

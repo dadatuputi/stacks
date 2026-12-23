@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 from stacks import doctor
 from stacks.doctor import Check
