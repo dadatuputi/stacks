@@ -1,4 +1,4 @@
-from stacks.matcher import MatchResult, build_index, match, match_prefix, match_tokens
+from stacks.matcher import build_index, match, match_prefix
 
 
 def _item(asin, title, subtitle=None, runtime=None):
