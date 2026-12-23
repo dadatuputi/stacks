@@ -92,6 +92,11 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     s = re.sub(r"\s+", " ", s).strip(" .-")
     if len(s) > maxlen:
         s = s[:maxlen].rstrip(" ,;:-")
+    # Filesystems cap a name at 255 *bytes*; a CJK character is 3 in UTF-8.
+    # Capping bytes at maxlen keeps ASCII names unchanged and keeps
+    # non-Latin names within the same budget the callers' suffixes assume.
+    if len(s.encode("utf-8")) > maxlen:
+        s = s.encode("utf-8")[:maxlen].decode("utf-8", errors="ignore").rstrip(" ,;:-")
     return s or "Unknown"
 
 

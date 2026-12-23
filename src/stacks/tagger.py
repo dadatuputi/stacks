@@ -244,7 +244,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
             changed.append("cover-UNAVAILABLE")
         else:
             data, ctype, (w, h) = got
-            if existing and w <= existing[0] and not opts.force:
+            if existing and w <= existing[0] and not (opts.force or opts.force_covers):
                 changed.append(f"cover-kept({existing[0]}px, offered {w}px)")
             else:
                 fmt = MP4Cover.FORMAT_PNG if "png" in ctype else MP4Cover.FORMAT_JPEG

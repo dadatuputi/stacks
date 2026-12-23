@@ -73,6 +73,22 @@ def dest_filenames(items: list[dict]) -> dict[str, str]:
     return {it["asin"]: _dest_filename(it, with_asin=counts[_dest_filename(it).lower()] > 1) for it in items}
 
 
+def _tag_asin(path: Path, asin: str) -> None:
+    """Stamp just the ASIN atom right after remux, so every downloaded file
+    identifies its edition even with enrich off; otherwise a later download
+    of another edition with the same name can't tell the two apart."""
+    try:
+        from mutagen.mp4 import MP4, MP4FreeForm
+
+        f = MP4(path)
+        if f.tags is None:
+            f.add_tags()
+        f.tags["----:com.apple.iTunes:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
+        f.save()
+    except Exception:  # noqa: BLE001 — a missing tag only weakens edition detection
+        pass
+
+
 def _existing_asin(path: Path) -> Optional[str]:
     from .organizer import file_asin
 
@@ -330,6 +346,7 @@ def download_one(
             _stream_to_file(target.url, raw_path, on_progress=on_progress, cancel=cancel)
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
+            _tag_asin(tmp_out, asin)
 
             if fix_chapters and not _has_titled_chapters(tmp_out):
                 try:
