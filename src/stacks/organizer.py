@@ -229,7 +229,8 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
     for e in entries:
         d = out_root / e.dir
         dest = d / e.m4b_name
-        if dest.exists() and file_asin(dest) not in (None, e.asin):
+        held = (file_asin(dest) if dest.exists() else None) or _sidecar_asin(d / "audible.json")
+        if held not in (None, e.asin):
             # The folder already holds a *different* edition (the plan only
             # sees this batch): fall to the ASIN rung rather than overwrite
             # that book's sidecars with this one's metadata.

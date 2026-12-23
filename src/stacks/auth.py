@@ -9,6 +9,7 @@ password you supply.
 from __future__ import annotations
 
 import getpass
+import os
 from pathlib import Path
 from typing import Optional, Union
 
@@ -108,9 +109,13 @@ def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
 def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> None:
     """Persist the auth file readable by the owner only: it holds the
     account's access/refresh tokens and the device private key."""
-    auth.to_file(dest, password=password, encryption="json" if password else False)
+    old_umask = os.umask(0o077)  # created 0600, never briefly world-readable
     try:
-        dest.chmod(0o600)
+        auth.to_file(dest, password=password, encryption="json" if password else False)
+    finally:
+        os.umask(old_umask)
+    try:
+        dest.chmod(0o600)  # an existing file keeps its old mode through a rewrite
     except OSError:
         pass
 
@@ -214,6 +219,11 @@ def import_file(
     src = Path(src)
     if not src.exists():
         raise AuthError(f"{src} does not exist")
+    if config.auth_file(profile).exists():
+        raise AuthError(
+            f"profile '{profile}' already has a saved login — run `stacks auth logout` first "
+            "(it deregisters the old device), or import into another --profile"
+        )
     try:
         authenticator = audible.Authenticator.from_file(src, password=src_password)
     except Exception:

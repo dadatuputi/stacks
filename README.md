@@ -109,7 +109,13 @@ subfolder of the download folder, or under a folder passed with
 `--library`/`-L`, whose ASIN matches
 (read from the book folder's `audible.json`, the file's ASIN tag, or its
 filename). Books moved into `Author/Title/` folders are therefore not fetched
-again. `--redownload` turns the check off.
+again. `--redownload` turns the check off and replaces the existing file, for
+example to repair a broken download.
+
+`stacks auth login` won't replace an existing login for a profile, since that
+would leave the old device registered with Amazon. Run `stacks auth logout`
+first (it deregisters the device, and removes the local file even if that
+fails), or use another `--profile`. The same applies to `stacks auth import`.
 
 ### Sign-in verification codes
 

@@ -16,9 +16,13 @@ from pathlib import Path
 def home_dir() -> Path:
     override = os.environ.get("STACKS_HOME")
     root = Path(override).expanduser() if override else Path.home() / ".stacks"
-    if not root.exists():
-        # owner-only: it holds auth files with account tokens
-        root.mkdir(mode=0o700, parents=True)
+    # owner-only: it holds auth files with account tokens
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        if root.stat().st_mode & 0o077:
+            root.chmod(0o700)
+    except OSError:
+        pass
     return root
 
 
