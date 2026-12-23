@@ -80,6 +80,46 @@ def file_asin(path: Path) -> Optional[str]:
     return None
 
 
+def asins_on_disk(roots) -> dict[str, Path]:
+    """Map ASIN -> .m4b for every book already under ``roots`` (searched
+    recursively), so a download can skip books that were since organized
+    into ``Author/Title/`` folders under another name.
+
+    A book folder's ``audible.json`` sidecar is read first (cheap, and present
+    for anything ``stacks organize`` laid out); otherwise the file's ASIN tag,
+    then an ASIN in its filename. Unreadable files are ignored."""
+    found: dict[str, Path] = {}
+    seen_dirs: dict[Path, Optional[str]] = {}
+    for root in roots:
+        root = Path(root)
+        if not root.is_dir():
+            continue
+        for m4b in sorted(root.rglob("*.m4b")):
+            if m4b.name.startswith("."):
+                continue  # macOS AppleDouble files (._name.m4b)
+            folder = m4b.parent
+            if folder not in seen_dirs:
+                seen_dirs[folder] = _sidecar_asin(folder / "audible.json") if _only_book_in(folder) else None
+            asin = seen_dirs[folder] or file_asin(m4b)
+            if asin and asin not in found:
+                found[asin] = m4b
+    return found
+
+
+def _sidecar_asin(path: Path) -> Optional[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    asin = data.get("asin") if isinstance(data, dict) else None
+    return asin.strip() if isinstance(asin, str) and asin.strip() else None
+
+
+def _only_book_in(folder: Path) -> bool:
+    """A sidecar names one book, so trust it only for a one-.m4b folder."""
+    return sum(1 for p in folder.glob("*.m4b") if not p.name.startswith(".")) == 1
+
+
 @dataclass
 class PlanEntry:
     src: Path

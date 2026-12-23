@@ -144,8 +144,18 @@ def download(
     enrich: bool = typer.Option(True, help="Stamp metadata + cover art after downloading."),
     organize: bool = typer.Option(False, help="Move into Author/Title folders after downloading."),
     pdfs: bool = typer.Option(True, help="Fetch companion PDFs where available."),
+    redownload: bool = typer.Option(False, "--redownload", help="Download even books already found on disk."),
+    library: List[Path] = typer.Option(
+        [], "--library", "-L",
+        help="Another folder to check for books already on disk (repeatable). The download folder is always checked.",
+    ),
 ):
-    """Download one, many, or all audiobooks in your library."""
+    """Download one, many, or all audiobooks in your library.
+
+    Books already on disk are skipped: anything under the download folder or a
+    --library folder whose ASIN matches (from audible.json, the file's ASIN tag,
+    or its filename), so books moved into Author/Title folders aren't fetched
+    twice."""
     settings = Settings.load()
     items = catalog.load_cached_items()
     if not items:
@@ -186,7 +196,10 @@ def download(
     with open_session(ctx.obj["profile"]) as (auth, client):
         from . import interactive
 
-        interactive.run_downloads(auth, client, picked, dest, quality, workers, enrich, organize, pdfs)
+        interactive.run_downloads(
+            auth, client, picked, dest, quality, workers, enrich, organize, pdfs,
+            skip_existing=not redownload, library_roots=library,
+        )
 
 
 # -------------------------------------------------------------------- enrich
