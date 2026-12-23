@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from mutagen.mp4 import MP4, MP4Cover
@@ -36,15 +37,23 @@ def test_online_doctor_runs_without_a_spinner(monkeypatch):
     interactive._menu_doctor("p")
 
 
-@pytest.mark.parametrize("raw, maxlen", [("長" * 90, 90), ("Ünïcödé " * 20, 90), ("é" * 60, 60)])
-def test_sanitize_caps_utf8_bytes(raw, maxlen):
-    out = sanitize(raw, maxlen)
-    assert len(out.encode("utf-8")) <= maxlen and out
+def test_long_non_latin_names_fit_the_filesystem():
+    from stacks import downloader, organizer
+
+    item = {"asin": "B000000001", "title": "長" * 90, "authors": [{"name": "著" * 60}], "narrators": [{"name": "語" * 50}]}
+    for with_asin in (False, True):
+        name = downloader._dest_filename(item, with_asin=with_asin)
+        assert len((name + ".part").encode("utf-8")) <= 255 and name.endswith(".m4b")
+    e = organizer.plan({item["asin"]: item}, {Path("x.m4b"): item["asin"]}, {})[0]
+    assert len((e.m4b_name + ".part").encode("utf-8")) <= 255
+    assert len(e.dir.parts[-1].encode("utf-8")) <= 255
 
 
-def test_sanitize_ascii_unchanged():
-    title = "A" * 90
-    assert sanitize(title, 90) == title
+def test_names_that_already_fit_are_unchanged():
+    from stacks import downloader
+
+    item = {"asin": "B1", "title": "Les Misérables — Édition intégrale " * 3, "authors": [{"name": "Victor Hugo"}]}
+    assert downloader._dest_filename(item) == f"Victor Hugo - {sanitize(item['title'], 90)}.m4b"
 
 
 @needs_ffmpeg
@@ -84,15 +93,21 @@ def test_enrich_continues_past_a_file_that_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tagger, "stamp", stamp)
     result = CliRunner().invoke(cli.app, ["enrich", str(tmp_path)])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output  # scripts can see the failure
     assert stamped == ["a.m4b", "c.m4b"]
     assert "couldn't be tagged" in result.output
 
 
 @needs_ffmpeg
-def test_downloaded_file_carries_its_asin(tmp_path):
-    from stacks import downloader, organizer
+def test_downloaded_file_keeps_its_asin_through_chapter_injection(tmp_path, monkeypatch):
+    from stacks import api, downloader, organizer
 
-    book = _m4b(tmp_path / "b.m4b")
-    downloader._tag_asin(book, "B0TAGGED01")
-    assert organizer.file_asin(book) == "B0TAGGED01"
+    src = _m4b(tmp_path / "src.m4b")  # no chapters, so the fallback runs
+    monkeypatch.setattr(api, "resolve_download", lambda *a, **k: api.DownloadTarget(asin="B0TAGGED01", url="x", codec="MP4"))
+    monkeypatch.setattr(downloader, "_stream_to_file", lambda url, dest, on_progress=None, cancel=None: shutil.copy(src, dest))
+    monkeypatch.setattr(api, "fetch_chapters", lambda client, asin: {"chapter_info": {"chapters": [
+        {"start_offset_ms": 0, "length_ms": 500, "title": "One"}, {"start_offset_ms": 500, "length_ms": 500, "title": "Two"}]}})
+    r = downloader.download_one(None, None, {"asin": "B0TAGGED01", "title": "T", "authors": [{"name": "A"}]}, tmp_path / "out")
+    assert r.ok and r.error is None
+    assert downloader._has_titled_chapters(r.path)
+    assert organizer.file_asin(r.path) == "B0TAGGED01"

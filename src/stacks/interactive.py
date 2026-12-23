@@ -16,6 +16,8 @@ from questionary import Choice
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
+from rich.markup import escape
+
 from .ui import THEME, banner, console, download_progress, error, info, make_table, panel, random_tagline, step_progress, success, warn
 
 QMARK = "?"
@@ -488,7 +490,7 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
                     changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     failed.append(f)
-                    changed = f"[danger]failed: {str(e)[:50]}[/danger]"
+                    changed = f"[danger]failed: {escape(str(e)[:50])}[/danger]"
                 table.add_row(f.name[:50], f"[success]{result.how}[/success]", changed)
             p.advance(t)
     console.print(table)

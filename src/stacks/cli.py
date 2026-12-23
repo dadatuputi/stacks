@@ -16,6 +16,8 @@ import typer
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
+from rich.markup import escape
+
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
 from .utils import norm
 
@@ -250,7 +252,7 @@ def enrich(
                     changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     failed.append(f)
-                    changed = f"failed: {str(e)[:50]}"
+                    changed = escape(f"failed: {str(e)[:50]}")
                 table.add_row(f.name[:50], result.how, changed)
             p.advance(t)
     console.print(table)
@@ -261,6 +263,8 @@ def enrich(
         warn(f"{len(unmatched)} unmatched:")
         for f, why in unmatched:
             console.print(f"    {f.name}: {why}")
+    if failed:
+        raise typer.Exit(1)
 
 
 # ------------------------------------------------------------------ organize

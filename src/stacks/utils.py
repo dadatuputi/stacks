@@ -92,12 +92,24 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     s = re.sub(r"\s+", " ", s).strip(" .-")
     if len(s) > maxlen:
         s = s[:maxlen].rstrip(" ,;:-")
-    # Filesystems cap a name at 255 *bytes*; a CJK character is 3 in UTF-8.
-    # Capping bytes at maxlen keeps ASCII names unchanged and keeps
-    # non-Latin names within the same budget the callers' suffixes assume.
-    if len(s.encode("utf-8")) > maxlen:
-        s = s.encode("utf-8")[:maxlen].decode("utf-8", errors="ignore").rstrip(" ,;:-")
     return s or "Unknown"
+
+
+#: Filesystems cap one name at 255 bytes; leave room for ".part" etc.
+NAME_BYTES = 240
+
+
+def fit_bytes(s: str, limit: int = NAME_BYTES) -> str:
+    """Trim ``s`` to at most ``limit`` UTF-8 bytes, on a character boundary.
+
+    Callers apply it to a fully built name, so only names that would exceed
+    the filesystem limit change: a 90-character Japanese title is 270 bytes,
+    while every name that fit before keeps its exact old spelling (and so is
+    still found on disk)."""
+    raw = s.encode("utf-8")
+    if len(raw) <= limit:
+        return s
+    return raw[:limit].decode("utf-8", errors="ignore").rstrip(" ,;:-")
 
 
 def name_parts(name: str | None) -> tuple[str, list[str]]:

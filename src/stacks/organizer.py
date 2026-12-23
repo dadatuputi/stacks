@@ -18,7 +18,7 @@ from typing import Optional
 from mutagen.mp4 import MP4
 
 from . import absmeta
-from .utils import ASIN_IN_NAME, sanitize, same_person
+from .utils import ASIN_IN_NAME, NAME_BYTES, fit_bytes, sanitize, same_person
 
 FF = "com.apple.iTunes"
 
@@ -158,15 +158,15 @@ class PlanEntry:
 
     @property
     def dir(self) -> Path:
-        return Path(self.author) / self.book
+        return Path(self.author) / fit_bytes(self.book, NAME_BYTES - len(".m4b.part"))
 
     @property
     def m4b_name(self) -> str:
-        return f"{self.book}.m4b"
+        return f"{fit_bytes(self.book, NAME_BYTES - len('.m4b.part'))}.m4b"
 
     @property
     def pdf_name(self) -> str:
-        return f"{self.book}.pdf"
+        return f"{fit_bytes(self.book, NAME_BYTES - len('.m4b.part'))}.pdf"
 
 
 def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry]:

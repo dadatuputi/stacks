@@ -26,7 +26,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import sanitize
+from .utils import NAME_BYTES, fit_bytes, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -60,8 +60,8 @@ def _dest_filename(item: dict, with_asin: bool = False) -> str:
     the form ``utils.ASIN_IN_NAME`` reads back)."""
     author = sanitize((item.get("authors") or [{}])[0].get("name") or "Unknown Author", 60)
     title = sanitize(item.get("title") or item["asin"], 90)
-    suffix = f"_{item['asin']}" if with_asin else ""
-    return f"{author} - {title}{suffix}.m4b"
+    tail = (f"_{item['asin']}" if with_asin else "") + ".m4b"
+    return fit_bytes(f"{author} - {title}", NAME_BYTES - len(tail)) + tail
 
 
 def dest_filenames(items: list[dict]) -> dict[str, str]:
@@ -346,7 +346,6 @@ def download_one(
             _stream_to_file(target.url, raw_path, on_progress=on_progress, cancel=cancel)
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
-            _tag_asin(tmp_out, asin)
 
             if fix_chapters and not _has_titled_chapters(tmp_out):
                 try:
@@ -355,6 +354,7 @@ def download_one(
                 except Exception:  # noqa: BLE001
                     pass  # untitled/no chapters beats a failed download
 
+            _tag_asin(tmp_out, asin)  # last: the chapter remux drops freeform atoms
             os.replace(tmp_out, out_path)  # same filesystem: atomic
         return DownloadResult(asin=asin, title=title, path=out_path, ok=True)
     except Exception as e:  # noqa: BLE001
