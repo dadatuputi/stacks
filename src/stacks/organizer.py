@@ -18,7 +18,7 @@ from typing import Optional
 from mutagen.mp4 import MP4
 
 from . import absmeta
-from .utils import ASIN_IN_NAME, sanitize, same_person
+from .utils import ASIN_IN_NAME, NAME_BYTES, fit_bytes, sanitize, same_person
 
 FF = "com.apple.iTunes"
 
@@ -169,6 +169,17 @@ class PlanEntry:
         return f"{self.book}.pdf"
 
 
+#: Room left in a book name for its ".m4b.part" while being placed.
+_BOOK_BYTES = NAME_BYTES - len(".m4b.part")
+
+
+def book_name(base: str, suffix: str = "") -> str:
+    """``base + suffix``, trimming only ``base`` when the whole would pass the
+    filesystem's byte limit, so a disambiguating suffix (narrator, year,
+    ``[ASIN]``) always survives and two editions never trim to one name."""
+    return fit_bytes(base, _BOOK_BYTES - len(suffix.encode("utf-8"))) + suffix
+
+
 def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry]:
     entries: list[PlanEntry] = []
     for p, asin in files.items():
@@ -187,7 +198,7 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
 
     for (author, base), grp in groups.items():
         if len(grp) == 1:
-            grp[0].book, grp[0].why = base, ""
+            grp[0].book, grp[0].why = book_name(base), ""
             continue
         for level in ("narrator", "year", "asin"):
             names = []
@@ -199,14 +210,14 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
                     suffix = f" ({e.year})" if e.year else ""
                 else:
                     suffix = f" [{e.asin}]"
-                names.append(base + suffix)
-            if len(set(names)) == len(grp) and all(n != base for n in names):
+                names.append(book_name(base, suffix))
+            if len(set(names)) == len(grp) and all(n != book_name(base) for n in names):
                 for e, n in zip(grp, names):
                     e.book, e.why = n, level
                 break
         else:
             for e in grp:
-                e.book, e.why = f"{base} [{e.asin}]", "asin (fallback)"
+                e.book, e.why = book_name(base, f" [{e.asin}]"), "asin (fallback)"
 
     return entries
 
@@ -253,7 +264,7 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
             # The folder already holds a *different* edition (the plan only
             # sees this batch): fall to the ASIN rung rather than overwrite
             # that book's sidecars with this one's metadata.
-            e.book, e.why = f"{e.base} [{e.asin}]", "asin (folder taken)"
+            e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
             d = out_root / e.dir
             dest = d / e.m4b_name
         d.mkdir(parents=True, exist_ok=True)

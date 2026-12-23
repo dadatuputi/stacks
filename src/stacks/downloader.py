@@ -26,7 +26,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import sanitize
+from .utils import NAME_BYTES, fit_bytes, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -60,8 +60,8 @@ def _dest_filename(item: dict, with_asin: bool = False) -> str:
     the form ``utils.ASIN_IN_NAME`` reads back)."""
     author = sanitize((item.get("authors") or [{}])[0].get("name") or "Unknown Author", 60)
     title = sanitize(item.get("title") or item["asin"], 90)
-    suffix = f"_{item['asin']}" if with_asin else ""
-    return f"{author} - {title}{suffix}.m4b"
+    tail = (f"_{item['asin']}" if with_asin else "") + ".m4b"
+    return fit_bytes(f"{author} - {title}", NAME_BYTES - len(tail)) + tail
 
 
 def dest_filenames(items: list[dict]) -> dict[str, str]:
@@ -71,6 +71,22 @@ def dest_filenames(items: list[dict]) -> dict[str, str]:
     for it in items:
         counts[_dest_filename(it).lower()] = counts.get(_dest_filename(it).lower(), 0) + 1
     return {it["asin"]: _dest_filename(it, with_asin=counts[_dest_filename(it).lower()] > 1) for it in items}
+
+
+def _tag_asin(path: Path, asin: str) -> None:
+    """Stamp just the ASIN atom right after remux, so every downloaded file
+    identifies its edition even with enrich off; otherwise a later download
+    of another edition with the same name can't tell the two apart."""
+    try:
+        from mutagen.mp4 import MP4, MP4FreeForm
+
+        f = MP4(path)
+        if f.tags is None:
+            f.add_tags()
+        f.tags["----:com.apple.iTunes:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
+        f.save()
+    except Exception:  # noqa: BLE001 — a missing tag only weakens edition detection
+        pass
 
 
 def _existing_asin(path: Path) -> Optional[str]:
@@ -338,6 +354,7 @@ def download_one(
                 except Exception:  # noqa: BLE001
                     pass  # untitled/no chapters beats a failed download
 
+            _tag_asin(tmp_out, asin)  # last: the chapter remux drops freeform atoms
             os.replace(tmp_out, out_path)  # same filesystem: atomic
         return DownloadResult(asin=asin, title=title, path=out_path, ok=True)
     except Exception as e:  # noqa: BLE001

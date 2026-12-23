@@ -10,6 +10,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
+from rich.markup import escape
 from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
 
@@ -183,6 +184,8 @@ def run(profile: str = "default") -> None:
                 if not path:
                     return
                 encrypt = _confirm("Password-protect the copy stacks saves?", default=True)
+                if encrypt is None:
+                    raise auth_mod.AuthError("import cancelled")
                 dest_password = auth_mod.check_file_password(
                     questionary.password("Choose a password:").ask() if encrypt else None, bool(encrypt))
                 auth_mod.import_file(Path(path).expanduser(), profile, dest_password=dest_password)
@@ -470,6 +473,7 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
         return
 
     opts = tagger.TagOptions(dry_run=dry_run)
+    failed: list = []
     matched, unmatched = 0, []
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
     with step_progress("Matching + tagging") as p:
@@ -481,11 +485,17 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
                 table.add_row(f.name[:50], "[danger]no match[/danger]", result.how[:40])
             else:
                 matched += 1
-                changed = tagger.stamp(f, result.item, opts)
-                table.add_row(f.name[:50], f"[success]{result.how}[/success]", ", ".join(changed)[:60] or "-")
+                try:
+                    changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
+                except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
+                    failed.append(f)
+                    changed = f"[danger]failed: {escape(str(e)[:50])}[/danger]"
+                table.add_row(f.name[:50], f"[success]{result.how}[/success]", changed)
             p.advance(t)
     console.print(table)
     success(f"{matched}/{len(files)} matched")
+    if failed:
+        warn(f"{len(failed)} file(s) couldn't be tagged (read-only? disk full?)")
     if unmatched:
         warn(f"{len(unmatched)} unmatched")
 
@@ -662,8 +672,14 @@ def _menu_doctor(profile: str) -> None:
     from .cli import render_doctor
 
     online = _confirm("Also make a live Audible API call to confirm your login still works?", default=False)
-    with console.status("Running preflight checks...", spinner="dots12"):
-        checks = doctor_mod.run_checks(profile, online=online)
+    if online:
+        # no spinner: opening the session may prompt for the auth-file
+        # password, and a live spinner would draw over the prompt
+        info("Running preflight checks...")
+        checks = doctor_mod.run_checks(profile, online=True)
+    else:
+        with console.status("Running preflight checks...", spinner="dots12"):
+            checks = doctor_mod.run_checks(profile, online=False)
     render_doctor(checks)
 
 
@@ -693,6 +709,8 @@ def _menu_account(profile: str) -> None:
             return
         encrypt = _confirm("Password-protect the copy stacks saves?", default=True)
         try:
+            if encrypt is None:
+                raise auth_mod.AuthError("import cancelled")
             dest_password = auth_mod.check_file_password(
                 questionary.password("Choose a password:").ask() if encrypt else None, bool(encrypt))
             auth_mod.import_file(Path(path).expanduser(), profile, dest_password=dest_password)

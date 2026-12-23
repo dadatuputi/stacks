@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import typer
+from rich.markup import escape
 
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
@@ -234,6 +235,7 @@ def enrich(
         raise typer.Exit(1)
 
     opts = tagger.TagOptions(force=force, covers=covers, force_covers=force_covers, cover_size=cover_size, dry_run=dry_run)
+    failed: list = []
     matched, unmatched = 0, []
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
     with step_progress("Matching + tagging") as p:
@@ -245,15 +247,23 @@ def enrich(
                 table.add_row(f.name[:50], "no match", result.how[:40])
             else:
                 matched += 1
-                changed = tagger.stamp(f, result.item, opts)
-                table.add_row(f.name[:50], result.how, ", ".join(changed)[:60] or "-")
+                try:
+                    changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
+                except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
+                    failed.append(f)
+                    changed = escape(f"failed: {str(e)[:50]}")
+                table.add_row(f.name[:50], result.how, changed)
             p.advance(t)
     console.print(table)
     success(f"{matched}/{len(files)} matched")
+    if failed:
+        warn(f"{len(failed)} file(s) couldn't be tagged (read-only? disk full?)")
     if unmatched:
         warn(f"{len(unmatched)} unmatched:")
         for f, why in unmatched:
             console.print(f"    {f.name}: {why}")
+    if failed:
+        raise typer.Exit(1)
 
 
 # ------------------------------------------------------------------ organize
