@@ -7,17 +7,18 @@ Makefiles, or your own automation.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
+import re
 from pathlib import Path
 from typing import List, Optional
 
 import typer
-from rich.markup import escape
 
-from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
-from .config import Settings, pdf_cache_dir
+from . import __version__, absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
+from .config import Quality, Settings, pdf_cache_dir
 from .session import open_session
-from .ui import console, error, info, make_table, panel, step_progress, success, warn
+from .ui import console, error, info, make_table, panel, plain, render_doctor, step_progress, success, warn
 from .utils import norm
 
 # show_locals off: a traceback must never print a password or token held in
@@ -31,9 +32,32 @@ app.add_typer(library_app, name="library")
 
 _profile_option = typer.Option("default", "--profile", help="Named auth profile, for multiple Audible accounts.")
 
+# An existing folder to read from. Typer/Click check it before the command runs.
+_DIR = dict(exists=True, file_okay=False)
+
+# What an ASIN looks like: Audible's own "B0" + 8, or an ISBN-10 for older
+# titles. Anything else on the command line is a search term.
+_ASIN_SHAPE = re.compile(r"B0[A-Z0-9]{8}|\d{9}[\dX]", re.IGNORECASE)
+
+
+def _version_callback(value: bool) -> None:
+    if not value:
+        return
+    try:
+        version = importlib.metadata.version("stacks-cli")
+    except importlib.metadata.PackageNotFoundError:  # running from a source tree
+        version = __version__
+    typer.echo(f"stacks {version}")
+    raise typer.Exit()
+
 
 @app.callback(invoke_without_command=True)
-def root(ctx: typer.Context, profile: str = _profile_option):
+def root(
+    ctx: typer.Context,
+    profile: str = _profile_option,
+    version: Optional[bool] = typer.Option(None, "--version", callback=_version_callback, is_eager=True,
+                                           help="Show the version and exit."),
+):
     ctx.obj = {"profile": profile}
     from . import config as _config
 
@@ -57,28 +81,26 @@ def auth_login(ctx: typer.Context, locale: Optional[str] = typer.Option(None, he
     try:
         auth_mod.login(profile, locale=locale)
     except auth_mod.AuthError as e:
-        error(str(e))
+        error(plain(e))
         raise typer.Exit(1)
 
 
 @auth_app.command("import")
 def auth_import(
     ctx: typer.Context,
-    path: Path = typer.Argument(..., help="Existing audible-format auth file (e.g. auth.txt from audible-cli or another audible-package script)."),
+    path: Path = typer.Argument(..., exists=True, dir_okay=False,
+                                help="Existing audible-format auth file (e.g. auth.txt from audible-cli or another audible-package script)."),
     encrypt: bool = typer.Option(True, help="Password-protect the copy stacks saves."),
 ):
     """Adopt an existing Audible auth file instead of logging in again."""
     profile = ctx.obj["profile"]
-    if not path.exists():
-        error(f"{path} not found")
-        raise typer.Exit(1)
     try:
         dest_password = auth_mod.choose_file_password("Choose a password to protect the imported auth file: ") if encrypt else None
         auth_mod.import_file(path, profile, dest_password=dest_password)
     except auth_mod.AuthError as e:
-        error(str(e))
+        error(plain(e))
         raise typer.Exit(1)
-    success(f"imported {path} into profile '{profile}'")
+    success(f"imported {plain(path)} into profile '{profile}'")
 
 
 @auth_app.command("status")
@@ -86,7 +108,7 @@ def auth_status(ctx: typer.Context):
     s = auth_mod.status(ctx.obj["profile"])
     table = make_table("Account", ["Field", "Value"])
     for k, v in s.items():
-        table.add_row(k, str(v))
+        table.add_row(plain(k), plain(v))
     console.print(table)
 
 
@@ -96,7 +118,7 @@ def auth_logout(
     keep_device: bool = typer.Option(False, "--keep-device", help="Only delete the local file; leave the device registered with Amazon."),
 ):
     removed, note = auth_mod.logout(ctx.obj["profile"], deregister=not keep_device)
-    (success if removed else info)(note)
+    (success if removed else info)(plain(note))
 
 
 @auth_app.command("deregister-all")
@@ -108,9 +130,9 @@ def auth_deregister_all(ctx: typer.Context):
     try:
         note = auth_mod.deregister_all(ctx.obj["profile"])
     except auth_mod.AuthError as e:
-        error(str(e))
+        error(plain(e))
         raise typer.Exit(1)
-    success(note)
+    success(plain(note))
 
 
 # ------------------------------------------------------------------ library
@@ -125,7 +147,7 @@ def library_sync(ctx: typer.Context):
 
 
 @library_app.command("list")
-def library_list(ctx: typer.Context, search: str = typer.Option("", "--search", "-s"), limit: int = 50):
+def library_list(ctx: typer.Context, search: str = typer.Option("", "--search", "-s"), limit: int = typer.Option(50, min=0)):
     items = catalog.load_cached_items()
     if not items:
         warn("no cached library — run `stacks library sync` first")
@@ -133,7 +155,7 @@ def library_list(ctx: typer.Context, search: str = typer.Option("", "--search", 
     matches = catalog.search_items(items, search)
     table = make_table(f"Library ({len(matches)} match{'es' if len(matches) != 1 else ''})", ["Author", "Title", "Series", "Year", "Runtime", "ASIN"])
     for item in matches[:limit]:
-        table.add_row(*catalog.table_row(item))
+        table.add_row(*map(plain, catalog.table_row(item)))
     console.print(table)
     if len(matches) > limit:
         info(f"... and {len(matches) - limit} more (raise --limit to see them)")
@@ -147,12 +169,12 @@ def download(
     ctx: typer.Context,
     query: List[str] = typer.Argument(None, help="ASINs or search terms. Omit for the interactive picker."),
     all_: bool = typer.Option(False, "--all", help="Download your entire library."),
-    out: Optional[Path] = typer.Option(None, "--out", "-o"),
-    quality: Optional[str] = typer.Option(None, help="high | normal  [default: settings.json, else high]"),
-    workers: Optional[int] = typer.Option(None, "--workers", "-w", help="[default: settings.json, else 4]"),
-    enrich: Optional[bool] = typer.Option(None, help="Stamp metadata + cover art after downloading.  [default: settings.json, else on]"),
-    organize: Optional[bool] = typer.Option(None, help="Move into Author/Title folders after downloading.  [default: settings.json, else off]"),
-    pdfs: Optional[bool] = typer.Option(None, help="Fetch companion PDFs where available.  [default: settings.json, else on]"),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", show_default="settings.json, else ~/Audiobooks"),
+    quality: Optional[Quality] = typer.Option(None, case_sensitive=False, show_default="settings.json, else high"),
+    workers: Optional[int] = typer.Option(None, "--workers", "-w", show_default="settings.json, else 4"),
+    enrich: Optional[bool] = typer.Option(None, help="Stamp metadata + cover art after downloading.", show_default="settings.json, else on"),
+    organize: Optional[bool] = typer.Option(None, help="Move into Author/Title folders after downloading.", show_default="settings.json, else off"),
+    pdfs: Optional[bool] = typer.Option(None, help="Fetch companion PDFs where available.", show_default="settings.json, else on"),
     redownload: bool = typer.Option(False, "--redownload", help="Download again even books already on disk, replacing the file in the download folder."),
     library: List[Path] = typer.Option(
         [], "--library", "-L",
@@ -167,7 +189,7 @@ def download(
     twice."""
     settings = Settings.load()
     # unset flags fall back to settings.json, as the README documents
-    quality = quality or settings.quality
+    quality = quality.value if quality else settings.quality
     workers = workers or settings.workers
     enrich = settings.auto_enrich if enrich is None else enrich
     organize = settings.auto_organize if organize is None else organize
@@ -184,16 +206,20 @@ def download(
         by_asin = {i["asin"]: i for i in items}
         picked = []
         for q in query:
-            if q in by_asin:
-                picked.append(by_asin[q])
+            asin = q.upper()  # ASINs are upper-case; b00abc... is the same book
+            if asin in by_asin:
+                picked.append(by_asin[asin])
+            elif _ASIN_SHAPE.fullmatch(q):
+                warn(f"{plain(asin)} isn't in your cached library — if you bought it recently, "
+                     "run `stacks library sync` and try again")
             else:
                 hits = catalog.search_items(items, q)
                 if not hits:
-                    warn(f"no match for {q!r}")
+                    warn(f"no match for {plain(repr(q))}")
                 elif len(hits) > 1 and sum(norm(h.get("title", "")) == norm(q) for h in hits) != 1:
-                    warn(f"{q!r} matched {len(hits)} titles and no single exact one — be more specific or pass an ASIN:")
+                    warn(f"{plain(repr(q))} matched {len(hits)} titles and no single exact one — be more specific or pass an ASIN:")
                     for h in hits[:8]:
-                        console.print(f"    {h['asin']}  {catalog.label_for(h)}")
+                        console.print(f"    {plain(h['asin'])}  {plain(catalog.label_for(h))}")
                 else:
                     picked.append(hits[0])
         # the same book named twice (ASIN + search) would race two workers on one file
@@ -209,15 +235,17 @@ def download(
 
     dest = (out or Path(settings.download_dir)).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
-    panel(f"[bold]{len(picked)}[/bold] book(s) → [bold]{dest}[/bold]  (quality={quality}, workers={workers})", title="Downloading")
+    panel(f"[bold]{len(picked)}[/bold] book(s) → [bold]{plain(dest)}[/bold]  (quality={quality}, workers={workers})", title="Downloading")
 
     with open_session(ctx.obj["profile"]) as (auth, client):
         from . import interactive
 
-        interactive.run_downloads(
+        results = interactive.run_downloads(
             auth, client, picked, dest, quality, workers, enrich, organize, pdfs,
             skip_existing=not redownload, library_roots=[p.expanduser() for p in library],
         )
+    if any(not r.ok for r in results):
+        raise typer.Exit(1)
 
 
 # -------------------------------------------------------------------- enrich
@@ -225,12 +253,12 @@ def download(
 
 @app.command()
 def enrich(
-    path: Path = typer.Argument(..., help="Folder of .m4b files to match + tag."),
+    path: Path = typer.Argument(..., **_DIR, help="Folder of .m4b files to match + tag."),
     dry_run: bool = typer.Option(False, "--dry-run"),
     force: bool = typer.Option(False, help="Overwrite tags that already have a value."),
     covers: bool = typer.Option(True, help="Fetch/upgrade cover art."),
     force_covers: bool = typer.Option(False, help="Replace existing covers even if not smaller."),
-    cover_size: int = typer.Option(2400),
+    cover_size: int = typer.Option(2400, min=100, max=4000, help="Cover width to ask Audible for, in pixels."),
 ):
     """Match local .m4b files to your Audible library and stamp full metadata."""
     items = catalog.load_cached_items()
@@ -240,7 +268,7 @@ def enrich(
     by_asin, by_title = matcher.build_index(items)
     files = sorted(path.glob("*.m4b"))
     if not files:
-        warn(f"no .m4b files in {path}")
+        warn(f"no .m4b files in {plain(path)}")
         raise typer.Exit(1)
 
     opts = tagger.TagOptions(force=force, covers=covers, force_covers=force_covers, cover_size=cover_size, dry_run=dry_run)
@@ -253,24 +281,24 @@ def enrich(
             result = matcher.match_file(f, by_asin, by_title)
             if result.item is None:
                 unmatched.append((f, result.how))
-                table.add_row(f.name[:50], "no match", result.how[:40])
+                table.add_row(plain(f.name[:50]), "no match", plain(result.how[:40]))
             else:
                 matched += 1
                 try:
                     changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     failed.append(f)
-                    changed = escape(f"failed: {str(e)[:50]}")
-                table.add_row(f.name[:50], result.how, changed)
+                    changed = f"failed: {str(e)[:50]}"
+                table.add_row(plain(f.name[:50]), plain(result.how), plain(changed))
             p.advance(t)
     console.print(table)
-    success(f"{matched}/{len(files)} matched")
+    (success if matched == len(files) else warn)(f"{matched}/{len(files)} matched")
     if failed:
         warn(f"{len(failed)} file(s) couldn't be tagged (read-only? disk full?)")
     if unmatched:
         warn(f"{len(unmatched)} unmatched:")
         for f, why in unmatched:
-            console.print(f"    {f.name}: {why}")
+            console.print(f"    {plain(f.name)}: {plain(why)}")
     if failed:
         raise typer.Exit(1)
 
@@ -280,8 +308,9 @@ def enrich(
 
 @app.command()
 def organize(
-    path: Path = typer.Argument(..., help="Folder of already-tagged .m4b files."),
-    out: Path = typer.Option(Path("Library"), "--out", "-o"),
+    path: Path = typer.Argument(..., **_DIR, help="Folder of already-tagged .m4b files."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", show_default="PATH/Library",
+                                       help="Library root to build. Created if missing."),
     aliases_file: Optional[Path] = typer.Option(None, "--aliases"),
     suggest_aliases: bool = typer.Option(False, help="Just write author_aliases.suggested.json and exit."),
     apply_: bool = typer.Option(False, "--apply", help="Actually move/copy files. Without this, only a plan is printed."),
@@ -289,6 +318,7 @@ def organize(
     cover_file: bool = typer.Option(True, help="Extract a cover.jpg/png alongside each book."),
 ):
     """Lay out .m4b files as Author/Author - Title/, resolving collisions."""
+    out = out or path / "Library"
     items = catalog.load_cached_items()
     if not items:
         error("no cached library — run `stacks library sync` first")
@@ -298,7 +328,7 @@ def organize(
         suggested = organizer.suggest_aliases(items)
         dest = path / "author_aliases.suggested.json"
         dest.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
-        success(f"wrote {len(suggested)} proposed merges to {dest}")
+        success(f"wrote {len(suggested)} proposed merges to {plain(dest)}")
         return
 
     by_asin = {i["asin"]: i for i in items}
@@ -312,7 +342,7 @@ def organize(
         else:
             unmatched.append(p)
     if unmatched:
-        warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(p.name for p in unmatched[:5]))
+        warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(plain(p.name) for p in unmatched[:5]))
     if not files:
         error("nothing to organize")
         raise typer.Exit(1)
@@ -320,14 +350,14 @@ def organize(
     entries = organizer.plan(by_asin, files, aliases)
     table = make_table("Organize plan", ["Destination", "Source file"])
     for e in sorted(entries, key=lambda e: str(e.dir)):
-        table.add_row(f"{e.dir}/{e.m4b_name}", e.src.name[:50])
+        table.add_row(plain(f"{e.dir}/{e.m4b_name}"), plain(e.src.name[:50]))
     console.print(table)
 
     if not apply_:
         info("dry run — pass --apply to actually move files")
         return
     organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy)
-    success(f"organized {len(entries)} book(s) into {out}")
+    success(f"organized {len(entries)} book(s) into {plain(out)}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -335,7 +365,7 @@ def organize(
 
 @app.command()
 def metadata(
-    path: Path = typer.Argument(..., help="An organized library, or any folder tree containing .m4b files."),
+    path: Path = typer.Argument(..., **_DIR, help="An organized library, or any folder tree containing .m4b files."),
 ):
     """Write Audiobookshelf sidecars next to every .m4b in a folder tree.
 
@@ -359,11 +389,11 @@ def metadata(
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
-             + ", ".join(str(f) for f in mixed[:5]))
+             + ", ".join(plain(f) for f in mixed[:5]))
     if unmatched:
-        warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(p.name for p in unmatched[:5]))
+        warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(plain(p.name) for p in unmatched[:5]))
     if not written:
-        error(f"no matching .m4b files under {path}")
+        error(f"no matching .m4b files under {plain(path)}")
         raise typer.Exit(1)
     success(f"wrote metadata.json + audible.json for {written} book(s)")
 
@@ -393,11 +423,14 @@ def pdfs(ctx: typer.Context, out: Optional[Path] = typer.Option(None, "--out", "
                 got, reason = api.fetch_companion_pdf(auth, item, out / f"{item['asin']}.pdf")
                 ok += int(got)
                 if not got:
-                    fail.append((item["title"], reason))
+                    fail.append((item.get("title", item["asin"]), reason))
                 p.advance(t)
-    success(f"{ok}/{len(have_pdf)} PDFs in {out}")
     if fail:
-        warn(f"{len(fail)} failed")
+        error(f"{ok}/{len(have_pdf)} PDFs in {plain(out)}; {len(fail)} failed:")
+        for title, reason in fail:
+            console.print(f"    [dim]{plain(title)}: {plain(reason)}[/dim]")
+        raise typer.Exit(1)
+    success(f"{ok}/{len(have_pdf)} PDFs in {plain(out)}")
 
 
 # --------------------------------------------------------------------- audit
@@ -405,11 +438,11 @@ def pdfs(ctx: typer.Context, out: Optional[Path] = typer.Option(None, "--out", "
 
 @app.command()
 def audit(
-    path: Path = typer.Argument(...),
+    path: Path = typer.Argument(..., **_DIR, help="Folder of .m4b files to check."),
     json_out: Optional[Path] = typer.Option(None, "--json"),
 ):
     """Report chapter/cover/tag health for a folder of .m4b files. Read-only."""
-    with console.status(f"Probing .m4b files in {path}...", spinner="dots12"):
+    with console.status(f"Probing .m4b files in {plain(path)}...", spinner="dots12"):
         rows = audit_mod.audit_dir(path)
     if not rows:
         warn("no .m4b files found")
@@ -421,48 +454,19 @@ def audit(
         f"chapters present: [bold]{s['with_chapters']}/{s['total_files']}[/bold] "
         f"([bold]{s['fully_titled_chapters']}[/bold] fully titled)\n"
         f"cover art: [bold]{s['covers']}/{s['total_files']}[/bold]",
-        title=f"Audit — {path}",
+        title=f"Audit — {plain(path)}",
     )
     table = make_table("Tag coverage", ["Tag", "Coverage"])
     for label, n in s["tag_coverage"].items():
-        table.add_row(label, f"{n}/{s['total_files']}")
+        table.add_row(plain(label), f"{n}/{s['total_files']}")
     console.print(table)
 
     if json_out:
         json_out.write_text(json.dumps(rows, indent=1, ensure_ascii=False))
-        success(f"wrote {json_out}")
+        success(f"wrote {plain(json_out)}")
 
 
 # -------------------------------------------------------------------- doctor
-
-
-_DOCTOR_STATUS = {
-    "ok": ("success", "✓"),
-    "warn": ("warn", "!"),
-    "fail": ("danger", "✗"),
-    "skip": ("dim", "·"),
-}
-
-
-def render_doctor(checks) -> str:
-    """Print a doctor report and return the overall status. Shared by the CLI
-    command and the interactive menu."""
-    table = make_table("Preflight checks", ["", "Check", "Result"])
-    for c in checks:
-        style, icon = _DOCTOR_STATUS.get(c.status, ("dim", "·"))
-        table.add_row(f"[{style}]{icon}[/{style}]", c.name, c.detail)
-        if c.hint and c.status in ("warn", "fail"):
-            table.add_row("", "", f"[dim]↳ {c.hint}[/dim]")
-    console.print(table)
-
-    overall = doctor_mod.worst_status(checks)
-    if overall == "ok":
-        success("all systems go — ready to download")
-    elif overall == "warn":
-        warn("usable, but some things could bite you — see the hints above")
-    else:
-        error("not ready — resolve the failing checks above before downloading")
-    return overall
 
 
 @app.command()
@@ -483,7 +487,7 @@ def main() -> None:
     except auth_mod.AuthError as e:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
-        error(str(e))
+        error(plain(e))
         raise SystemExit(1)
 
 

@@ -11,6 +11,7 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass
+from enum import Enum
 from pathlib import Path
 
 
@@ -102,13 +103,21 @@ def settings_file() -> Path:
     return home_dir() / "settings.json"
 
 
+class Quality(str, Enum):
+    """Audio quality to request. ``api.get_license`` maps ``high`` to
+    Audible's "High" and anything else to "Normal"."""
+
+    high = "high"
+    normal = "normal"
+
+
 @dataclass
 class Settings:
     """User preferences, persisted as JSON. Every field has a sane default,
     so a fresh install works with zero configuration."""
 
     download_dir: str = str(Path.home() / "Audiobooks")
-    quality: str = "high"          # "high" | "normal"
+    quality: str = Quality.high.value  # a Quality value
     workers: int = 4               # concurrent downloads
     auto_enrich: bool = True       # stamp metadata right after download
     auto_organize: bool = False    # move into Author/Book folders right after
@@ -126,7 +135,15 @@ class Settings:
         except (json.JSONDecodeError, OSError):
             return cls()
         known = {f for f in cls.__dataclass_fields__}
-        return cls(**{k: v for k, v in data.items() if k in known})
+        settings = cls(**{k: v for k, v in data.items() if k in known})
+        valid = [q.value for q in Quality]
+        if settings.quality not in valid:
+            from .ui import plain, warn
+
+            warn(f"settings.json: unknown quality {plain(repr(settings.quality))} (expected {' or '.join(valid)}); "
+                 f"using {cls.quality}")
+            settings.quality = cls.quality
+        return settings
 
     def save(self) -> None:
         settings_file().write_text(json.dumps(asdict(self), indent=2))

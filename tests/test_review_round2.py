@@ -140,7 +140,7 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
 
     monkeypatch.setattr(cli, "open_session", lambda profile: _S())
     got = {}
-    monkeypatch.setattr(interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k))
+    monkeypatch.setattr(interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or [])
     result = CliRunner().invoke(cli.app, ["download", "B1"])
     assert result.exit_code == 0, result.output
     _, _, _, dest, quality, workers, enrich, organize, pdfs = got["args"]
