@@ -229,13 +229,17 @@ def render_organize(result, out_root) -> None:
 
 def render_metadata(result, root, kept_hint: str, enrich_hint: str) -> None:
     if result.kept:
-        warn(f"{len(result.kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) "
-             f"— kept; {kept_hint}: {_names(result.kept)}")
+        warn(
+            f"{len(result.kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) "
+            f"— kept; {kept_hint}: {_names(result.kept)}"
+        )
     for folder, reason in result.failed:
         warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
     if result.mixed:
-        warn(f"skipped {len(result.mixed)} folder(s) holding more than one book (organize them first): "
-             f"{_names(result.mixed)}")
+        warn(
+            f"skipped {len(result.mixed)} folder(s) holding more than one book (organize them first): "
+            f"{_names(result.mixed)}"
+        )
     render_unmatched_files(result.unmatched, enrich_hint)
     if not result.targets:
         error(f"no matching .m4b files under {plain(root)}")

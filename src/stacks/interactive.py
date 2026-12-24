@@ -14,10 +14,35 @@ from rich.text import Text
 from . import api, auth as auth_mod, catalog, doctor as doctor_mod, downloader, ops, organizer, tagger
 from .config import Quality, Settings, pdf_cache_dir
 from .session import open_session
-from .ui import (THEME, banner, console, detail_line, download_progress, error, imported_message, info, literal, panel, plain,
-                 print_traceback, random_tagline, render_audit, render_auth_status, render_doctor, render_enrich, render_metadata,
-                 render_organize, render_organize_plan, render_pdfs, render_unmatched_files, step_progress, strip_control, success,
-                 ticking, warn)
+from .ui import (
+    THEME,
+    banner,
+    console,
+    detail_line,
+    download_progress,
+    error,
+    imported_message,
+    info,
+    literal,
+    panel,
+    plain,
+    print_traceback,
+    random_tagline,
+    render_audit,
+    render_auth_status,
+    render_doctor,
+    render_enrich,
+    render_metadata,
+    render_organize,
+    render_organize_plan,
+    render_pdfs,
+    render_unmatched_files,
+    step_progress,
+    strip_control,
+    success,
+    ticking,
+    warn,
+)
 
 QMARK = "?"
 _STYLE = questionary.Style(
@@ -76,8 +101,16 @@ def _key_select(message: str, choices, *, inp=None, out=None):
     `inp`/`out` are for tests (a pipe input + DummyOutput); production leaves
     them None so prompt_toolkit uses the real terminal."""
     items = list(choices)
-    question = questionary.select(message, choices=items, style=_STYLE, qmark=QMARK, use_shortcuts=True,
-                                  instruction="(press a key, or ↑↓ then Enter)", input=inp, output=out)
+    question = questionary.select(
+        message,
+        choices=items,
+        style=_STYLE,
+        qmark=QMARK,
+        use_shortcuts=True,
+        instruction="(press a key, or ↑↓ then Enter)",
+        input=inp,
+        output=out,
+    )
     app = question.application
     control = next(c for c in app.layout.find_all_controls() if isinstance(c, InquirerControl))
 
@@ -120,7 +153,9 @@ def run(profile: str = "default") -> None:
     status = auth_mod.status(profile)
     if status.get("locked"):
         error(f"couldn't open your saved login ({plain(status['path'])}): {plain(status.get('error', '')[:120])}")
-        info("If the password was mistyped, run `stacks` again. If the file is damaged, `stacks auth logout` and sign in again.")
+        info(
+            "If the password was mistyped, run `stacks` again. If the file is damaged, `stacks auth logout` and sign in again."
+        )
         return
     if not status["signed_in"]:
         info("You're not signed in yet.")
@@ -194,8 +229,10 @@ def _dispatch(choice: str, profile: str, settings: Settings) -> None:
 def _menu_sync(profile: str) -> list[dict]:
     with open_session(profile) as (auth, client):
         with console.status("Fetching your Audible library...", spinner="dots12") as st:
+
             def cb(n):
                 st.update(f"Fetching your Audible library... {n} so far")
+
             items = api.fetch_library(client, refresh=True, progress_cb=cb)
     success(f"Cached {len(items)} titles.")
     return items
@@ -242,7 +279,9 @@ def pick_books(items: list[dict]) -> list[dict]:
             if len(matches) > 200:
                 warn(f"{len(matches)} matches — showing the first 200; narrow your search for the rest.")
             shown = matches[:200]
-            choices = [Choice(strip_control(catalog.label_for(i)), value=i["asin"], checked=i["asin"] in picked) for i in shown]
+            choices = [
+                Choice(strip_control(catalog.label_for(i)), value=i["asin"], checked=i["asin"] in picked) for i in shown
+            ]
             chosen = _checkbox("Select books (space to toggle, enter to confirm):", choices)
             if chosen is not None:
                 chosen_set = set(chosen)
@@ -268,8 +307,14 @@ def _menu_download(profile: str, settings: Settings) -> None:
         return
 
     dest = _text("Download into which folder?", default=settings.download_dir) or settings.download_dir
-    quality = _select("Audio quality:", [Choice("High (best available)", Quality.high.value), Choice("Normal", Quality.normal.value)],
-                      default=settings.quality) or settings.quality
+    quality = (
+        _select(
+            "Audio quality:",
+            [Choice("High (best available)", Quality.high.value), Choice("Normal", Quality.normal.value)],
+            default=settings.quality,
+        )
+        or settings.quality
+    )
     do_enrich = _confirm("Stamp full metadata + cover art after downloading?", default=settings.auto_enrich)
     do_organize = _confirm("Move into Author/Title folders after downloading?", default=settings.auto_organize)
     do_pdfs = _confirm("Fetch companion PDFs where available?", default=settings.fetch_pdfs)
@@ -303,8 +348,11 @@ def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dic
     def left_to_downloader(item: dict) -> bool:
         # exactly the file download_one checks for, at the top of dest_path
         p = on_disk.get(item["asin"])
-        return p is not None and p.parent.resolve() == top and p.name in (
-            downloader._dest_filename(item), downloader._dest_filename(item, with_asin=True))
+        return (
+            p is not None
+            and p.parent.resolve() == top
+            and p.name in (downloader._dest_filename(item), downloader._dest_filename(item, with_asin=True))
+        )
 
     on_disk = {i["asin"]: on_disk[i["asin"]] for i in items if i["asin"] in on_disk and not left_to_downloader(i)}
     keep = [i for i in items if i["asin"] not in on_disk]
@@ -312,7 +360,11 @@ def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dic
     if skipped:
         info(f"skipping {len(skipped)} book(s) already in your library:")
         for i in skipped[:10]:
-            console.print(Text.assemble("    ", literal(i.get("title", i["asin"])), " — ", literal(on_disk[i["asin"]]), style="dim"))
+            console.print(
+                Text.assemble(
+                    "    ", literal(i.get("title", i["asin"])), " — ", literal(on_disk[i["asin"]]), style="dim"
+                )
+            )
         if len(skipped) > 10:
             console.print(f"    [dim]... and {len(skipped) - 10} more[/dim]")
     return keep
@@ -332,8 +384,19 @@ class DownloadRun:
         return all(r.ok for r in self.results) and not self.step_failures
 
 
-def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, do_organize, do_pdfs,
-                  skip_existing: bool = True, library_roots=()) -> DownloadRun:
+def run_downloads(
+    auth,
+    client,
+    items,
+    dest_path,
+    quality,
+    workers,
+    do_enrich,
+    do_organize,
+    do_pdfs,
+    skip_existing: bool = True,
+    library_roots=(),
+) -> DownloadRun:
     """Download, then enrich/fetch PDFs/organize as asked. The returned
     ``DownloadRun`` is ``ok`` only if every download and every follow-up
     step succeeded, so callers can set an exit status from it."""
@@ -347,7 +410,9 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
     task_ids = {}
     with progress:
         for item in items:
-            task_ids[item["asin"]] = progress.add_task("download", label=strip_control(item.get("title", item["asin"]))[:48], total=None)
+            task_ids[item["asin"]] = progress.add_task(
+                "download", label=strip_control(item.get("title", item["asin"]))[:48], total=None
+            )
 
         def on_progress(asin, done, total):
             tid = task_ids.get(asin)
@@ -366,8 +431,15 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
                 progress.update(tid, completed=progress.tasks[tid].total or 1)
 
         downloader.download_many(
-            auth, client, items, dest_path, quality=quality, workers=workers,
-            on_task_progress=on_progress, on_task_done=on_done, force=not skip_existing,
+            auth,
+            client,
+            items,
+            dest_path,
+            quality=quality,
+            workers=workers,
+            on_task_progress=on_progress,
+            on_task_done=on_done,
+            force=not skip_existing,
         )
 
     ok = [r for r in results if r.ok]
@@ -397,7 +469,9 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
                     tag_failed.append((r.title, str(e)))
                 p.advance(t)
         if tag_failed:
-            error(f"metadata stamped on {len(downloaded) - len(tag_failed)}/{len(downloaded)}; {len(tag_failed)} failed:")
+            error(
+                f"metadata stamped on {len(downloaded) - len(tag_failed)}/{len(downloaded)}; {len(tag_failed)} failed:"
+            )
             for title, reason in tag_failed:
                 console.print(detail_line(title, reason, style="dim"))
             run.step_failures += [f"tagging {strip_control(title)}: {strip_control(why)}" for title, why in tag_failed]
@@ -504,7 +578,9 @@ def _menu_organize(settings: Settings) -> None:
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
         organizer.write_suggested_aliases(suggested_path, suggested)
-        info(f"wrote {len(suggested)} proposed merges to {plain(suggested_path)} — review, then rename to author_aliases.json")
+        info(
+            f"wrote {len(suggested)} proposed merges to {plain(suggested_path)} — review, then rename to author_aliases.json"
+        )
 
     planned = ops.plan_organize(ops.m4b_files(src_dir), items, aliases)
     render_unmatched_files(planned.unmatched, "run 'Enrich' first")
@@ -639,13 +715,18 @@ def _menu_account(profile: str) -> None:
         except auth_mod.AuthError as e:
             error(plain(e))
     elif choice == "logout":
-        if _confirm(f"Sign out profile '{profile}'? This deregisters the device with Amazon and deletes the local auth file.", default=False):
+        if _confirm(
+            f"Sign out profile '{profile}'? This deregisters the device with Amazon and deletes the local auth file.",
+            default=False,
+        ):
             removed, note = auth_mod.logout(profile)
             if removed:
                 success(plain(note))
             else:
                 warn(plain(note))
-                if _confirm("Delete the local auth file anyway, leaving the device registered with Amazon?", default=False):
+                if _confirm(
+                    "Delete the local auth file anyway, leaving the device registered with Amazon?", default=False
+                ):
                     _, note = auth_mod.logout(profile, deregister=False)
                     success(plain(note))
     elif choice == "switch":

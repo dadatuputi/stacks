@@ -27,10 +27,12 @@ class _Session:
         return False
 
 
-ITEMS = [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}], "pdf_url": "u"},
-         {"asin": "B000000002", "title": "Two", "authors": [{"name": "B"}]},
-         {"asin": "B000000003", "title": "Twofold", "authors": [{"name": "C"}]},
-         {"asin": "B000000004", "title": "Twofer", "authors": [{"name": "D"}]}]
+ITEMS = [
+    {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}], "pdf_url": "u"},
+    {"asin": "B000000002", "title": "Two", "authors": [{"name": "B"}]},
+    {"asin": "B000000003", "title": "Twofold", "authors": [{"name": "C"}]},
+    {"asin": "B000000004", "title": "Twofer", "authors": [{"name": "D"}]},
+]
 
 
 def _cli_with_real_run_downloads(monkeypatch, tmp_path):
@@ -46,6 +48,7 @@ def _cli_with_real_run_downloads(monkeypatch, tmp_path):
             p = dest / f"{i['asin']}.m4b"
             p.write_bytes(b"")
             on_task_done(DownloadResult(i["asin"], i["title"], p, True))
+
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
     monkeypatch.setattr(tagger, "stamp", lambda *a, **k: ["title"])
     monkeypatch.setattr(api, "fetch_companion_pdf", lambda auth, item, dest: (True, "downloaded"))
@@ -71,6 +74,7 @@ def test_failed_tag_stamp_exits_one(monkeypatch, tmp_path):
 
     def bad_stamp(*a, **k):
         raise OSError("read-only file system")
+
     monkeypatch.setattr(tagger, "stamp", bad_stamp)
     r, out = _run(base + ["B000000001"])
     assert r.exit_code == 1, r.output
@@ -90,6 +94,7 @@ def test_failed_organize_exits_one(monkeypatch, tmp_path):
 
     def bad_apply(*a, **k):
         raise PermissionError("no write access")
+
     monkeypatch.setattr(organizer, "apply_plan", bad_apply)
     r, out = _run([a for a in base if a != "--no-organize"] + ["--organize", "B000000001"])
     assert r.exit_code == 1, r.output
@@ -100,17 +105,21 @@ def test_run_downloads_reports_step_failures(monkeypatch, tmp_path):
     _cli_with_real_run_downloads(monkeypatch, tmp_path)
     monkeypatch.setattr(api, "fetch_companion_pdf", lambda auth, item, dest: (False, "HTTP 500"))
     (tmp_path / "dl").mkdir()
-    run = interactive.run_downloads(None, None, ITEMS[:1], tmp_path / "dl", "high", 1, False, False, True,
-                                    skip_existing=False)
+    run = interactive.run_downloads(
+        None, None, ITEMS[:1], tmp_path / "dl", "high", 1, False, False, True, skip_existing=False
+    )
     assert all(r.ok for r in run.results) and not run.ok
     assert run.step_failures == ["PDF for One: HTTP 500"]
 
 
-@pytest.mark.parametrize("names", [
-    ["B000000001", "no such book"],      # a search term that matches nothing
-    ["B000000001", "B0ZZZZZZZZ"],        # an ASIN not in the library
-    ["B000000001", "Tw"],                # several titles, none exact
-])
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["B000000001", "no such book"],  # a search term that matches nothing
+        ["B000000001", "B0ZZZZZZZZ"],  # an ASIN not in the library
+        ["B000000001", "Tw"],  # several titles, none exact
+    ],
+)
 def test_unmatched_name_exits_one_after_downloading_the_rest(monkeypatch, tmp_path, names):
     base = _cli_with_real_run_downloads(monkeypatch, tmp_path)
     r, out = _run(base + names)
@@ -149,19 +158,22 @@ def test_detail_lines_and_cells_drop_controls():
 # ---------------------------------------------------------------- settings
 
 
-@pytest.mark.parametrize("text, field", [
-    ('["not", "an", "object"]', None),
-    ('"just a string"', None),
-    ('{"workers": "4"}', "workers"),
-    ('{"workers": true}', "workers"),
-    ('{"workers": 0}', "workers"),
-    ('{"workers": -2}', "workers"),
-    ('{"workers": 2.5}', "workers"),
-    ('{"download_dir": 5}', "download_dir"),
-    ('{"download_dir": null}', "download_dir"),
-    ('{"auto_enrich": 1}', "auto_enrich"),
-    ('not json', None),
-])
+@pytest.mark.parametrize(
+    "text, field",
+    [
+        ('["not", "an", "object"]', None),
+        ('"just a string"', None),
+        ('{"workers": "4"}', "workers"),
+        ('{"workers": true}', "workers"),
+        ('{"workers": 0}', "workers"),
+        ('{"workers": -2}', "workers"),
+        ('{"workers": 2.5}', "workers"),
+        ('{"download_dir": 5}', "download_dir"),
+        ('{"download_dir": null}', "download_dir"),
+        ('{"auto_enrich": 1}', "auto_enrich"),
+        ("not json", None),
+    ],
+)
 def test_bad_settings_warn_and_fall_back(text, field):
     config.settings_file().write_text(text)
     with ui.console.capture() as cap:
@@ -207,6 +219,7 @@ EVIL = "boom [/i]\x1b[2J\nsecond line"
 def _crash(monkeypatch, exc):
     def boom(*a, **k):
         raise exc
+
     monkeypatch.setattr(catalog, "load_cached_items", boom)
     monkeypatch.setattr(sys, "argv", ["stacks", "library", "list"])
 
@@ -281,26 +294,38 @@ def test_login_success_line_shows_path_literally(monkeypatch, tmp_path):
 def _fake_apply_log(lines):
     def apply_plan(entries, out, pdf_dir, write_cover, copy, force=False):
         return list(lines)
+
     return apply_plan
 
 
 def test_failures_are_only_error_lines():
-    log = [f"{organizer.SKIPPED}/x/a.m4b", f"{organizer.KEPT}/y/metadata.json: edited", "Author/Book/b.m4b",
-           f"{organizer.FAILED}/z: couldn't write"]
+    log = [
+        f"{organizer.SKIPPED}/x/a.m4b",
+        f"{organizer.KEPT}/y/metadata.json: edited",
+        "Author/Book/b.m4b",
+        f"{organizer.FAILED}/z: couldn't write",
+    ]
     assert organizer.failures(log) == [log[3]]
 
 
 def test_post_download_organize_error_line_is_a_step_failure(monkeypatch, tmp_path):
     _cli_with_real_run_downloads(monkeypatch, tmp_path)
-    monkeypatch.setattr(organizer, "apply_plan", _fake_apply_log([
-        f"{organizer.SKIPPED}/lib/[b]x.m4b",
-        f"{organizer.KEPT}/lib/A/metadata.json: edited",
-        f"{organizer.FAILED}/lib/A [/i]: couldn't write metadata.json/audible.json (disk full)",
-    ]))
+    monkeypatch.setattr(
+        organizer,
+        "apply_plan",
+        _fake_apply_log(
+            [
+                f"{organizer.SKIPPED}/lib/[b]x.m4b",
+                f"{organizer.KEPT}/lib/A/metadata.json: edited",
+                f"{organizer.FAILED}/lib/A [/i]: couldn't write metadata.json/audible.json (disk full)",
+            ]
+        ),
+    )
     (tmp_path / "dl").mkdir()
     with ui.console.capture() as cap:
-        run = interactive.run_downloads(None, None, ITEMS[:1], tmp_path / "dl", "high", 1, False, True, False,
-                                        skip_existing=False)
+        run = interactive.run_downloads(
+            None, None, ITEMS[:1], tmp_path / "dl", "high", 1, False, True, False, skip_existing=False
+        )
     out = cap.get()
     assert not run.ok
     assert run.step_failures == ["organizing: ERROR /lib/A [/i]: couldn't write metadata.json/audible.json (disk full)"]
@@ -309,11 +334,15 @@ def test_post_download_organize_error_line_is_a_step_failure(monkeypatch, tmp_pa
 
 def test_post_download_organize_skip_and_kept_are_only_warnings(monkeypatch, tmp_path):
     _cli_with_real_run_downloads(monkeypatch, tmp_path)
-    monkeypatch.setattr(organizer, "apply_plan", _fake_apply_log([
-        f"{organizer.SKIPPED}/lib/x.m4b", f"{organizer.KEPT}/lib/A/metadata.json: edited"]))
+    monkeypatch.setattr(
+        organizer,
+        "apply_plan",
+        _fake_apply_log([f"{organizer.SKIPPED}/lib/x.m4b", f"{organizer.KEPT}/lib/A/metadata.json: edited"]),
+    )
     (tmp_path / "dl").mkdir()
-    run = interactive.run_downloads(None, None, ITEMS[:1], tmp_path / "dl", "high", 1, False, True, False,
-                                    skip_existing=False)
+    run = interactive.run_downloads(
+        None, None, ITEMS[:1], tmp_path / "dl", "high", 1, False, True, False, skip_existing=False
+    )
     assert run.ok and run.step_failures == []
 
 
@@ -325,12 +354,14 @@ def test_post_download_stamps_fresh_with_force_and_existing_without(monkeypatch,
             p = dest / f"{i['asin']}.m4b"
             p.write_bytes(b"")
             on_task_done(DownloadResult(i["asin"], i["title"], p, True, existing=bool(n)))
+
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
     seen = {}
     monkeypatch.setattr(tagger, "stamp", lambda path, item, opts: seen.__setitem__(item["asin"], opts.force) or [])
     (tmp_path / "dl").mkdir()
-    run = interactive.run_downloads(None, None, ITEMS[:2], tmp_path / "dl", "high", 1, True, False, False,
-                                    skip_existing=False)
+    run = interactive.run_downloads(
+        None, None, ITEMS[:2], tmp_path / "dl", "high", 1, True, False, False, skip_existing=False
+    )
     assert run.ok and seen == {"B000000001": True, "B000000002": False}
 
 
@@ -339,8 +370,11 @@ def test_cli_organize_apply_exits_one_on_an_error_line(monkeypatch, tmp_path):
     inbox = tmp_path / "in"
     inbox.mkdir()
     (inbox / "One_B000000001.m4b").write_bytes(b"x")
-    monkeypatch.setattr(organizer, "apply_plan", _fake_apply_log([
-        f"{organizer.FAILED}/lib/[red]A: couldn't write metadata.json/audible.json (disk full)"]))
+    monkeypatch.setattr(
+        organizer,
+        "apply_plan",
+        _fake_apply_log([f"{organizer.FAILED}/lib/[red]A: couldn't write metadata.json/audible.json (disk full)"]),
+    )
     r, out = _run(["organize", str(inbox), "--apply"])
     assert r.exit_code == 1, r.output
     assert "ERROR /lib/[red]A: couldn't write" in out
@@ -356,8 +390,11 @@ def test_cli_metadata_failure_and_kept_print_literally(monkeypatch, tmp_path):
     lib = tmp_path / "lib"
     lib.mkdir()
     monkeypatch.setattr(organizer, "sidecar_targets", lambda path, by_asin: ([(lib / "[b]A", ITEMS[0])], [], []))
-    monkeypatch.setattr(organizer, "write_metadata",
-                        lambda targets, force=False: (0, [lib / "[i]K" / "metadata.json"], [(lib / "[b]A", "[u]full")]))
+    monkeypatch.setattr(
+        organizer,
+        "write_metadata",
+        lambda targets, force=False: (0, [lib / "[i]K" / "metadata.json"], [(lib / "[b]A", "[u]full")]),
+    )
     r, out = _run(["metadata", str(lib)])
     assert r.exit_code == 1, r.output
     squeezed = out.replace(" ", "")  # long paths may wrap
@@ -367,6 +404,7 @@ def test_cli_metadata_failure_and_kept_print_literally(monkeypatch, tmp_path):
 def test_main_prints_home_dir_error_cleanly(monkeypatch, capsys):
     def boom(**k):
         raise config.HomeDirError("/x [b] belongs to another user")
+
     monkeypatch.setattr(cli, "app", boom)
     with pytest.raises(SystemExit) as e:
         cli.main()
@@ -381,7 +419,11 @@ def test_auth_logout_exits_1_when_the_login_is_kept(monkeypatch, tmp_path):
 
     monkeypatch.setenv("STACKS_HOME", str(tmp_path))
     config.auth_file("default").write_text("{}")
-    monkeypatch.setattr(auth_mod, "logout", lambda profile, deregister=True: (False, "couldn't deregister [HTTP 503] — kept the auth file"))
+    monkeypatch.setattr(
+        auth_mod,
+        "logout",
+        lambda profile, deregister=True: (False, "couldn't deregister [HTTP 503] — kept the auth file"),
+    )
     result = CliRunner().invoke(cli.app, ["auth", "logout"])
     assert result.exit_code == 1
     assert "[HTTP 503]" in result.output

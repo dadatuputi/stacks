@@ -46,10 +46,23 @@ from .utils import atomic_open, atomic_write, valid_asin
 #: If Audible ever rejects a name here (HTTP 400 fails the whole request),
 #: :func:`fetch_library` falls back to :func:`probe_groups` for that sync.
 LIBRARY_GROUPS = [
-    "badge_types", "category_ladders", "contributors", "media", "origin_asin",
-    "pdf_url", "product_attrs", "product_desc", "product_details",
-    "product_extended_attrs", "product_plan_details", "product_plans",
-    "rating", "relationships", "review_attrs", "reviews", "series",
+    "badge_types",
+    "category_ladders",
+    "contributors",
+    "media",
+    "origin_asin",
+    "pdf_url",
+    "product_attrs",
+    "product_desc",
+    "product_details",
+    "product_extended_attrs",
+    "product_plan_details",
+    "product_plans",
+    "rating",
+    "relationships",
+    "review_attrs",
+    "reviews",
+    "series",
 ]
 IMAGE_SIZES = "252,315,360,408,500,558,570,882,1024,2400"
 BROWSER_UA = (
@@ -205,9 +218,9 @@ def save_chapters_cache(cache: dict) -> None:
 class DownloadTarget:
     asin: str
     url: str
-    codec: str                      # "AAX" | "AAXC" | other
-    key: Optional[str] = None       # hex, AAXC only
-    iv: Optional[str] = None        # hex, AAXC only
+    codec: str  # "AAX" | "AAXC" | other
+    key: Optional[str] = None  # hex, AAXC only
+    iv: Optional[str] = None  # hex, AAXC only
     activation_bytes: Optional[str] = None  # AAX only
 
 
@@ -239,7 +252,9 @@ def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
     return None
 
 
-def resolve_download(auth: audible.Authenticator, client: audible.Client, asin: str, quality: str = "high") -> DownloadTarget:
+def resolve_download(
+    auth: audible.Authenticator, client: audible.Client, asin: str, quality: str = "high"
+) -> DownloadTarget:
     """Ask Audible how to get the actual audio bytes for this ASIN, and
     return everything needed to fetch + decrypt it."""
     lr = get_license(client, asin, quality=quality)
@@ -308,12 +323,26 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     # cleartext.
     jar = http.cookiejar.CookieJar()
     for k, v in (auth.website_cookies or {}).items():
-        jar.set_cookie(http.cookiejar.Cookie(
-            version=0, name=k, value=v.replace('"', ""), port=None, port_specified=False,
-            domain=f".audible.{domain}", domain_specified=True, domain_initial_dot=True,
-            path="/", path_specified=True, secure=True, expires=None, discard=True,
-            comment=None, comment_url=None, rest={},
-        ))
+        jar.set_cookie(
+            http.cookiejar.Cookie(
+                version=0,
+                name=k,
+                value=v.replace('"', ""),
+                port=None,
+                port_specified=False,
+                domain=f".audible.{domain}",
+                domain_specified=True,
+                domain_initial_dot=True,
+                path="/",
+                path_specified=True,
+                secure=True,
+                expires=None,
+                discard=True,
+                comment=None,
+                comment_url=None,
+                rest={},
+            )
+        )
     cookies = httpx.Cookies(jar)
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/pdf,application/octet-stream,*/*"}
 
@@ -327,8 +356,16 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
         try:
             if httpx.URL(url).scheme != "https":
                 raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
-            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60,
-                              event_hooks={"request": [_require_https]}) as c, c.stream("GET", url) as r:
+            with (
+                httpx.Client(
+                    cookies=jar,
+                    headers=headers,
+                    follow_redirects=True,
+                    timeout=60,
+                    event_hooks={"request": [_require_https]},
+                ) as c,
+                c.stream("GET", url) as r,
+            ):
                 r.raise_for_status()
                 if r.url.scheme != "https":
                     raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")

@@ -12,11 +12,21 @@ from pathlib import Path
 from mutagen.mp4 import MP4
 
 KNOWN = [
-    ("\xa9nam", "title"), ("\xa9ART", "artist"), ("aART", "albumartist"),
-    ("\xa9alb", "album"), ("\xa9wrt", "narrator/composer"), ("\xa9day", "date"),
-    ("\xa9gen", "genre"), ("\xa9cmt", "comment"), ("desc", "desc"),
-    ("ldes", "longdesc"), ("cprt", "copyright"), ("stik", "mediakind"),
-    ("trkn", "tracknum"), ("covr", "cover"), ("\xa9too", "encoder"),
+    ("\xa9nam", "title"),
+    ("\xa9ART", "artist"),
+    ("aART", "albumartist"),
+    ("\xa9alb", "album"),
+    ("\xa9wrt", "narrator/composer"),
+    ("\xa9day", "date"),
+    ("\xa9gen", "genre"),
+    ("\xa9cmt", "comment"),
+    ("desc", "desc"),
+    ("ldes", "longdesc"),
+    ("cprt", "copyright"),
+    ("stik", "mediakind"),
+    ("trkn", "tracknum"),
+    ("covr", "cover"),
+    ("\xa9too", "encoder"),
 ]
 
 
@@ -29,7 +39,10 @@ def _ffprobe(p: Path) -> dict:
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
-            capture_output=True, text=True, errors="replace", timeout=PROBE_TIMEOUT_S,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PROBE_TIMEOUT_S,
         )
     except OSError as e:  # ffprobe not installed
         return {"_error": f"ffprobe unavailable: {e.strerror or e}"}
@@ -102,8 +115,9 @@ def _inspect(p: Path) -> dict:
 
 def audit_dir(directory: Path, workers: int = 6) -> list[dict]:
     # recursive: an organized library is <root>/<Author>/<Book>/<Book>.m4b
-    files = sorted(p for p in directory.rglob("*.m4b")
-                   if not any(part.startswith(".") for part in p.relative_to(directory).parts))
+    files = sorted(
+        p for p in directory.rglob("*.m4b") if not any(part.startswith(".") for part in p.relative_to(directory).parts)
+    )
     with ThreadPoolExecutor(workers) as ex:
         return list(ex.map(inspect, files))
 

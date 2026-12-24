@@ -27,6 +27,7 @@ def _book(path, data=b"x"):
 
 # --- 1. atomic, symlink-safe writes -------------------------------------------
 
+
 def test_sidecar_write_replaces_a_planted_symlink_not_its_target(tmp_path):
     victim = tmp_path / "victim.txt"
     victim.write_text("precious")
@@ -107,11 +108,13 @@ def test_cover_pdf_and_aliases_are_written_atomically(tmp_path, monkeypatch):
     entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
     organizer.apply_plan(entries, tmp_path / "lib", pdfs, write_cover=False, copy=True)
     assert (tmp_path / "lib" / entries[0].dir / entries[0].pdf_name).read_bytes() == b"%PDF"
-    assert {"author_aliases.suggested.json", "cover.jpg", entries[0].pdf_name,
-            "audible.json", "metadata.json"} <= set(calls)
+    assert {"author_aliases.suggested.json", "cover.jpg", entries[0].pdf_name, "audible.json", "metadata.json"} <= set(
+        calls
+    )
 
 
 # --- 2. an unidentifiable file at the destination ------------------------------
+
 
 def test_untagged_file_at_destination_is_not_treated_as_this_book(tmp_path, monkeypatch):
     lib = tmp_path / "lib"
@@ -143,6 +146,7 @@ def test_same_book_by_sidecar_is_still_skipped(tmp_path, monkeypatch):
 
 
 # --- 3. metadata.json ownership -------------------------------------------------
+
 
 def _meta(book):
     return json.loads((book / "metadata.json").read_text())
@@ -223,9 +227,16 @@ def test_apply_plan_and_write_metadata_report_kept_files(tmp_path, monkeypatch):
 
 # --- 4/10. year and the release-date helper ------------------------------------
 
+
 def test_release_date_precedence_and_year_shape():
-    assert utils.release_date({"release_date": "2004-10-29", "publication_datetime": "1999-01-01T00:00:00Z"}) == ("2004", "2004-10-29")
-    assert utils.release_date({"issue_date": "", "publication_datetime": "2003-05-01T08:00:00Z"}) == ("2003", "2003-05-01")
+    assert utils.release_date({"release_date": "2004-10-29", "publication_datetime": "1999-01-01T00:00:00Z"}) == (
+        "2004",
+        "2004-10-29",
+    )
+    assert utils.release_date({"issue_date": "", "publication_datetime": "2003-05-01T08:00:00Z"}) == (
+        "2003",
+        "2003-05-01",
+    )
     assert utils.release_date({"release_date": "2003"}) == ("2003", "2003")
     assert utils.release_date({"release_date": "../.."}) == (None, "../..")
     assert utils.release_date({"release_date": "20031"}) == (None, "20031")
@@ -243,19 +254,26 @@ def test_folder_year_rung_ignores_a_malformed_year(tmp_path):
 
 
 def test_absmeta_and_organizer_share_the_date():
-    item = {"release_date": "2004-10-29", "publication_datetime": "1990-01-01T00:00:00Z", "asin": "B000000001",
-            "title": "T", "authors": [{"name": "A"}]}
+    item = {
+        "release_date": "2004-10-29",
+        "publication_datetime": "1990-01-01T00:00:00Z",
+        "asin": "B000000001",
+        "title": "T",
+        "authors": [{"name": "A"}],
+    }
     entry = organizer.plan({item["asin"]: item}, {"p": item["asin"]}, {})[0]
     assert entry.year == absmeta.build_metadata(item)["publishedYear"] == "2004"
 
 
 # --- 5/6. ASIN validation and precedence ----------------------------------------
 
+
 def test_plan_skips_invalid_asins(tmp_path):
     bad = {"asin": "../../etc", "title": "X", "authors": [{"name": "A"}]}
     good = {"asin": "B000000001", "title": "Y", "authors": [{"name": "A"}]}
-    entries = organizer.plan({bad["asin"]: bad, good["asin"]: good},
-                             {tmp_path / "a": bad["asin"], tmp_path / "b": good["asin"]}, {})
+    entries = organizer.plan(
+        {bad["asin"]: bad, good["asin"]: good}, {tmp_path / "a": bad["asin"], tmp_path / "b": good["asin"]}, {}
+    )
     assert [e.asin for e in entries] == ["B000000001"]
 
 
@@ -288,6 +306,7 @@ def test_sidecar_read_refuses_symlinks_and_fifos(tmp_path):
 
 # --- 7. sanitize ----------------------------------------------------------------
 
+
 def test_sanitize_drops_control_and_format_characters():
     assert utils.sanitize("Evil\u202eKOOB") == "EvilKOOB"
     assert utils.sanitize("Zero\u200bWidth\ufeff") == "ZeroWidth"
@@ -316,15 +335,29 @@ def _old_sanitize(s, maxlen=90):
 
 
 def test_sanitize_leaves_ordinary_names_alone():
-    names = ("Brian Jacques - Mossflower", "Gabor Maté", "三体", "Author: Subtitle / Weird*Chars",
-             "Twain's Feast: An Audible Original", "Émile Zola - L'Assommoir (1877)", "a\\b?c\"d<e>|f",
-             "Tom &amp; Jerry", "  .-Trim me-. ", "x" * 120, "Line\nbreak\ttab", "", None, "😀 emoji 👍🏽")
+    names = (
+        "Brian Jacques - Mossflower",
+        "Gabor Maté",
+        "三体",
+        "Author: Subtitle / Weird*Chars",
+        "Twain's Feast: An Audible Original",
+        "Émile Zola - L'Assommoir (1877)",
+        'a\\b?c"d<e>|f',
+        "Tom &amp; Jerry",
+        "  .-Trim me-. ",
+        "x" * 120,
+        "Line\nbreak\ttab",
+        "",
+        None,
+        "😀 emoji 👍🏽",
+    )
     for name in names:
         assert utils.sanitize(name) == _old_sanitize(name), name
         assert utils.sanitize(name, 20) == _old_sanitize(name, 20), name
 
 
 # --- 8. audit -----------------------------------------------------------------
+
 
 def test_audit_reports_a_broken_symlink_and_carries_on(tmp_path, monkeypatch):
     (tmp_path / "gone.m4b").symlink_to(tmp_path / "nowhere.m4b")
@@ -340,9 +373,11 @@ def test_audit_reports_a_broken_symlink_and_carries_on(tmp_path, monkeypatch):
 
 def test_audit_survives_odd_ffprobe_output(tmp_path, monkeypatch):
     f = _book(tmp_path / "x.m4b")
-    for weird in ({"streams": "nope", "format": None, "chapters": [None]},
-                  {"format": {"duration": "N/A"}},
-                  {"streams": [{"codec_name": "aac"}]}):
+    for weird in (
+        {"streams": "nope", "format": None, "chapters": [None]},
+        {"format": {"duration": "N/A"}},
+        {"streams": [{"codec_name": "aac"}]},
+    ):
         monkeypatch.setattr(audit, "_ffprobe", lambda p, w=weird: w)
         assert "error" not in audit.inspect(f)
     monkeypatch.setattr(audit, "_ffprobe", lambda p: (_ for _ in ()).throw(RuntimeError("boom")))
@@ -350,6 +385,7 @@ def test_audit_survives_odd_ffprobe_output(tmp_path, monkeypatch):
 
 
 # --- 9. doctor ----------------------------------------------------------------
+
 
 def _fail_loader(_):
     raise ValueError("can't load")
@@ -382,6 +418,7 @@ def test_doctor_write_probe_leaves_nothing_behind(tmp_path):
 
 # --- 11. absmeta entity decoding --------------------------------------------------
 
+
 def test_double_encoded_entities_decode_as_before():
     meta = absmeta.build_metadata({"title": "Tom &amp;amp; Jerry", "publisher_summary": "<p>a &amp;lt; b</p>"})
     assert meta["title"] == "Tom & Jerry"
@@ -389,6 +426,7 @@ def test_double_encoded_entities_decode_as_before():
 
 
 # --- 12. empty values never reach metadata.json --------------------------------
+
 
 def test_no_null_or_empty_array_is_written(tmp_path):
     absmeta.write_sidecars(tmp_path, {"asin": "B000000001", "title": "Solo", "narrators": [], "series": []})

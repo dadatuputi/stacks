@@ -165,12 +165,12 @@ class Settings:
 
     download_dir: str = str(Path.home() / "Audiobooks")
     quality: str = Quality.high.value  # a Quality value
-    workers: int = 4               # concurrent downloads
-    auto_enrich: bool = True       # stamp metadata right after download
-    auto_organize: bool = False    # move into Author/Book folders right after
+    workers: int = 4  # concurrent downloads
+    auto_enrich: bool = True  # stamp metadata right after download
+    auto_organize: bool = False  # move into Author/Book folders right after
     fetch_pdfs: bool = True
     cover_size: int = 2400
-    locale: str = "us"             # audible marketplace: us, uk, de, fr, ca, au, in, it, es, jp, br
+    locale: str = "us"  # audible marketplace: us, uk, de, fr, ca, au, in, it, es, jp, br
     warnings: list = field(default_factory=list, repr=False, compare=False)
 
     @classmethod
@@ -187,7 +187,11 @@ class Settings:
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
             return cls(warnings=[f"settings.json: couldn't read it ({type(e).__name__}); using the defaults"])
         if not isinstance(data, dict):
-            return cls(warnings=[f"settings.json: expected an object of settings, found {type(data).__name__}; using the defaults"])
+            return cls(
+                warnings=[
+                    f"settings.json: expected an object of settings, found {type(data).__name__}; using the defaults"
+                ]
+            )
 
         settings, problems = cls(), []
         for f in cls._persisted():
@@ -196,8 +200,10 @@ class Settings:
             value, default = data[f.name], getattr(settings, f.name)
             # exact type: bool is an int subclass, and true/1 mean different things here
             if type(value) is not type(default):
-                problems.append(f"settings.json: {f.name} should be {type(default).__name__}, "
-                                f"not {repr(value)[:60]}; using {default!r}")
+                problems.append(
+                    f"settings.json: {f.name} should be {type(default).__name__}, "
+                    f"not {repr(value)[:60]}; using {default!r}"
+                )
                 continue
             setattr(settings, f.name, value)
 
@@ -206,8 +212,10 @@ class Settings:
             settings.workers = cls.workers
         valid = [q.value for q in Quality]
         if settings.quality not in valid:
-            problems.append(f"settings.json: unknown quality {settings.quality!r} (expected {' or '.join(valid)}); "
-                            f"using {cls.quality}")
+            problems.append(
+                f"settings.json: unknown quality {settings.quality!r} (expected {' or '.join(valid)}); "
+                f"using {cls.quality}"
+            )
             settings.quality = cls.quality
         settings.warnings = problems
         return settings

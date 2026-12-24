@@ -33,7 +33,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from .utils import RELEASE_DATE_KEYS, atomic_write, read_json, read_small, release_date, strip_html, unescape_all, valid_asin, write_json
+from .utils import (
+    RELEASE_DATE_KEYS,
+    atomic_write,
+    read_json,
+    read_small,
+    release_date,
+    strip_html,
+    unescape_all,
+    valid_asin,
+    write_json,
+)
 
 #: The book's Audible product record — deliberately *not* ``metadata.json``,
 #: so ABS ignores it entirely.
@@ -48,9 +58,23 @@ DIGEST_FILENAME = ".stacks-metadata.sha256"
 KEPT_REASON = "differs from what stacks last wrote (edited in Audiobookshelf?) — kept; use --force to replace"
 
 ABS_KEYS = (
-    "title", "subtitle", "authors", "narrators", "series", "genres", "tags",
-    "publishedYear", "publishedDate", "publisher", "description", "isbn",
-    "asin", "language", "explicit", "abridged", "chapters",
+    "title",
+    "subtitle",
+    "authors",
+    "narrators",
+    "series",
+    "genres",
+    "tags",
+    "publishedYear",
+    "publishedDate",
+    "publisher",
+    "description",
+    "isbn",
+    "asin",
+    "language",
+    "explicit",
+    "abridged",
+    "chapters",
 )
 
 #: ABS parses a series sequence with ``/ #([^#\s]+)$/`` — the sequence is the
@@ -72,9 +96,20 @@ _SUMMARY_KEYS = ("publisher_summary", "merchandising_summary", "extended_product
 #: book folder to every user of the server, so anything not listed here stays
 #: in the private library cache.
 RAW_KEYS = (
-    "asin", "title", "subtitle", "authors", "narrators", "series",
-    "publisher_name", *_SUMMARY_KEYS, *RELEASE_DATE_KEYS,
-    "isbn", "language", "is_adult_product", "format_type", "category_ladders",
+    "asin",
+    "title",
+    "subtitle",
+    "authors",
+    "narrators",
+    "series",
+    "publisher_name",
+    *_SUMMARY_KEYS,
+    *RELEASE_DATE_KEYS,
+    "isbn",
+    "language",
+    "is_adult_product",
+    "format_type",
+    "category_ladders",
 )
 
 
@@ -279,7 +314,11 @@ def _full_metadata(item: dict, chapters: Any = None) -> dict:
         "explicit": _bool(item.get("is_adult_product")),
         "abridged": _abridged(item),
     }
-    cleaned = clean_chapters(chapters if isinstance(chapters, list) else chapters_from_audible(chapters)) if chapters else None
+    cleaned = (
+        clean_chapters(chapters if isinstance(chapters, list) else chapters_from_audible(chapters))
+        if chapters
+        else None
+    )
     if cleaned:
         meta["chapters"] = cleaned
     return meta
@@ -302,9 +341,7 @@ def _legacy_dump(meta: dict) -> bool:
     """A raw Audible product dump written as ``metadata.json`` by stacks
     <= 0.1.0 — the file that blanked authors and series in ABS."""
     authors = meta.get("authors")
-    return "product_images" in meta or (
-        isinstance(authors, list) and any(isinstance(a, dict) for a in authors)
-    )
+    return "product_images" in meta or (isinstance(authors, list) and any(isinstance(a, dict) for a in authors))
 
 
 def _digest(data: bytes) -> str:
@@ -377,6 +414,7 @@ def _ours(book_dir: Path, raw_bytes: Optional[bytes], old_raw: Any, asin: Option
 class Sidecars:
     """What :func:`write_sidecars` did. ``metadata`` is None when an existing
     ``metadata.json`` was kept (``kept`` says why)."""
+
     raw: Path
     metadata: Optional[Path]
     kept: str = ""

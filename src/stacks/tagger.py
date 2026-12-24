@@ -108,7 +108,9 @@ def _https_only(request: httpx.Request) -> None:
 def _cover_client(timeout: float = 30, transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
     return httpx.Client(
         headers={"User-Agent": BROWSER_UA, "Accept-Encoding": "identity"},
-        follow_redirects=True, timeout=timeout, event_hooks={"request": [_https_only]},
+        follow_redirects=True,
+        timeout=timeout,
+        event_hooks={"request": [_https_only]},
         transport=transport,
     )
 
@@ -193,8 +195,11 @@ def _genres(item: dict) -> list[str]:
     for lad in item.get("category_ladders") or []:
         if not isinstance(lad, dict):
             continue
-        steps = [n["name"] for n in lad.get("ladder") or []
-                 if isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"]]
+        steps = [
+            n["name"]
+            for n in lad.get("ladder") or []
+            if isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"]
+        ]
         if steps:
             out.append(" / ".join(steps))
     return out
@@ -245,18 +250,19 @@ def _stacks_series(t, force: bool):
     SERIES-PART, see :func:`_legacy_number`). A SERIES/SERIES-PART pair counts as stacks' own
     when the grouping or ©mvn repeats it. Keys that are not series atoms are
     always removable (their callers decide)."""
+
     def text(key):
         v = t.get(key)
         if not v:
             return None
         raw = v[0]
-        return (bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray, MP4FreeForm))
-                else str(raw)).strip()
+        return (
+            bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray, MP4FreeForm)) else str(raw)
+        ).strip()
 
     name, part, grp = text(f"----:{FF}:SERIES"), text(f"----:{FF}:SERIES-PART"), text("\xa9grp")
     number = int(part) if part and part.isascii() and part.isdigit() else None
-    pair = name is not None and (grp in (name, f"{name} #{part}" if part else name)
-                                 or text("\xa9mvn") == name)
+    pair = name is not None and (grp in (name, f"{name} #{part}" if part else name) or text("\xa9mvn") == name)
 
     def ours(key: str) -> bool:
         if force:
@@ -273,6 +279,7 @@ def _stacks_series(t, force: bool):
         if key in (f"----:{FF}:SERIES", f"----:{FF}:SERIES-PART"):
             return pair
         return True
+
     return ours
 
 
@@ -304,8 +311,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     summary = strip_html(item.get("publisher_summary"))
     changed: list[str] = []
     # Decide before stamping: only a file stacks stamped before carries both.
-    legacy_rating = (f"----:{FF}:ASIN" in t and _LEGACY_RATING in t
-                     and _is_stacks_rating(t[_LEGACY_RATING]))
+    legacy_rating = f"----:{FF}:ASIN" in t and _LEGACY_RATING in t and _is_stacks_rating(t[_LEGACY_RATING])
     ours = _stacks_series(t, opts.force)
 
     def setif(key, value, label=None, owned=False):
@@ -413,7 +419,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
                 # Content-Type
                 t["covr"] = [MP4Cover(data, imageformat=fmt)]
                 was = f" was {existing[0]}px" if existing else ""
-                changed.append(f"cover({w}x{h}, {len(data)//1024}kB{was})")
+                changed.append(f"cover({w}x{h}, {len(data) // 1024}kB{was})")
 
     if changed and not opts.dry_run:
         f.save()

@@ -14,8 +14,10 @@ def _png(width=10):
     return png_bytes(width)
 
 
-@pytest.mark.parametrize("url", ["http://m.media-amazon.com/x.png", "file:///etc/passwd",
-                                 "ftp://example.com/x.png", "data:image/png;base64,AAAA"])
+@pytest.mark.parametrize(
+    "url",
+    ["http://m.media-amazon.com/x.png", "file:///etc/passwd", "ftp://example.com/x.png", "data:image/png;base64,AAAA"],
+)
 def test_cover_fetch_refuses_non_https(url):
     seen = []
     with _client(lambda r: seen.append(r) or httpx.Response(200, content=_png())) as c:
@@ -55,8 +57,10 @@ def test_cover_fetch_caps_the_body(monkeypatch):
 
     with _client(lambda r: httpx.Response(200, content=chunks())) as c, pytest.raises(ValueError):
         tagger._fetch(c, "https://m.media-amazon.com/x.png")
-    with _client(lambda r: httpx.Response(200, headers={"Content-Length": "5000"}, content=b"")) as c, \
-            pytest.raises(ValueError):
+    with (
+        _client(lambda r: httpx.Response(200, headers={"Content-Length": "5000"}, content=b"")) as c,
+        pytest.raises(ValueError),
+    ):
         tagger._fetch(c, "https://m.media-amazon.com/x.png")
 
 
@@ -80,8 +84,13 @@ def test_best_cover_keeps_the_largest_candidate(monkeypatch):
 
     real = tagger._cover_client
     monkeypatch.setattr(tagger, "_cover_client", lambda: real(transport=httpx.MockTransport(handler)))
-    item = {"product_images": {"500": "https://ok.example/small.png", "1000": "https://ok.example/big.png",
-                               "700": "https://ok.example/mid.png"}}
+    item = {
+        "product_images": {
+            "500": "https://ok.example/small.png",
+            "1000": "https://ok.example/big.png",
+            "700": "https://ok.example/mid.png",
+        }
+    }
     data, dims = tagger._best_cover(item, 2400)
     assert dims == (1000, 1000, MP4Cover.FORMAT_PNG) and data == _png(1000)
 
@@ -109,6 +118,5 @@ def test_image_info_refuses_a_decompression_bomb_header():
     w = h = 50_000
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)
     chunk = b"IHDR" + ihdr
-    data = (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + chunk
-            + struct.pack(">I", zlib.crc32(chunk)))
+    data = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + chunk + struct.pack(">I", zlib.crc32(chunk))
     assert tagger._image_info(data) is None

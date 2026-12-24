@@ -47,8 +47,26 @@ def test_bad_sidecar_falls_back(tmp_path):
 def test_asin_tag_is_read(tmp_path):
     book = tmp_path / "Someone" / "Renamed by hand.m4b"
     book.parent.mkdir()
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(book),
+        ],
+        check=True,
+    )
     f = MP4(book)
     if f.tags is None:
         f.add_tags()
@@ -63,8 +81,11 @@ def test_run_downloads_skips_books_on_disk(tmp_path, monkeypatch):
     book = _touch(tmp_path / "A" / "A - One" / "One.m4b")
     (book.parent / "audible.json").write_text(json.dumps({"asin": "B000000001"}))
     called = {}
-    monkeypatch.setattr(interactive.downloader, "download_many",
-                        lambda auth, client, items, *a, **k: called.setdefault("items", items) and [])
+    monkeypatch.setattr(
+        interactive.downloader,
+        "download_many",
+        lambda auth, client, items, *a, **k: called.setdefault("items", items) and [],
+    )
 
     items = [{"asin": "B000000001", "title": "One"}, {"asin": "B000000002", "title": "Two"}]
     interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, False)
@@ -86,13 +107,20 @@ def test_flat_file_in_dest_still_goes_through_download(tmp_path, monkeypatch):
     lib = tmp_path / "elsewhere"
     _touch(lib / "B" / "B - Two" / "Two_B000000002.m4b")
     called = {}
-    monkeypatch.setattr(interactive.downloader, "download_many",
-                        lambda auth, client, items, *a, **k: called.setdefault("items", items) and [])
+    monkeypatch.setattr(
+        interactive.downloader,
+        "download_many",
+        lambda auth, client, items, *a, **k: called.setdefault("items", items) and [],
+    )
 
-    items = [{"asin": "B000000001", "title": "One", "authors": [{"name": "Someone"}]},
-             {"asin": "B000000002", "title": "Two"}, {"asin": "B000000003", "title": "Three"}]
-    interactive.run_downloads(None, None, items, tmp_path / "dest-does-not-matter", "high", 1, False, False, False,
-                              library_roots=[lib])
+    items = [
+        {"asin": "B000000001", "title": "One", "authors": [{"name": "Someone"}]},
+        {"asin": "B000000002", "title": "Two"},
+        {"asin": "B000000003", "title": "Three"},
+    ]
+    interactive.run_downloads(
+        None, None, items, tmp_path / "dest-does-not-matter", "high", 1, False, False, False, library_roots=[lib]
+    )
     assert [i["asin"] for i in called["items"]] == ["B000000001", "B000000003"]
 
     called.clear()

@@ -38,8 +38,8 @@ dev = [
     # tests/test_key_menu.py drives the menu through prompt_toolkit's pipe
     # input; the package itself reaches prompt_toolkit only via questionary.
     "prompt_toolkit>=3.0,<4",
-    "pyflakes>=3.0",
     "pytest>=8.0.0",
+    "ruff>=0.15",
 ]
 
 [project.scripts]
@@ -51,3 +51,44 @@ where = ["src"]
 [tool.deptry]
 # The dev extra holds tools, not imports of the package.
 optional_dependencies_dev_groups = ["dev"]
+
+[tool.ruff]
+line-length = 120
+# target-version is read from requires-python.
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # import order
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "BLE",      # blind except
+    "S",        # bandit
+    "PLW",      # pylint warnings
+    "RUF",      # ruff's own
+]
+ignore = [
+    # subprocess is how stacks runs ffmpeg/ffprobe: always an argument list,
+    # never a shell, always from PATH. S603/S607 flag every such call.
+    "S603", "S607",
+    # The formatter owns line length.
+    "E501",
+]
+
+# Typographic characters stacks deliberately matches in Audible text (en and
+# em dash) and prints in the menu (single guillemet).
+allowed-confusables = ["–", "—", "›"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-bugbear]
+# typer declares CLI options as parameter defaults; they are never mutated.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is how pytest checks; tests build throwaway paths and fake secrets.
+# S103/S311: tests set loose modes on purpose and corrupt files with a
+# seeded PRNG.
+"tests/**" = ["S101", "S103", "S105", "S106", "S108", "S311"]

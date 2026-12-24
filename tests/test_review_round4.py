@@ -34,7 +34,9 @@ def test_cli_profile_option_selects_the_cache(home, monkeypatch):
     from typer.testing import CliRunner
 
     seen = {}
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: seen.setdefault("path", config.library_cache_file()) and [])
+    monkeypatch.setattr(
+        catalog, "load_cached_items", lambda: seen.setdefault("path", config.library_cache_file()) and []
+    )
     CliRunner().invoke(cli.app, ["--profile", "spouse", "library", "list"])
     assert "profile-spouse" in str(seen["path"])
 
@@ -65,8 +67,26 @@ def test_wrong_import_password_is_a_clean_autherror(home, tmp_path, monkeypatch)
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch, png):
     book = tmp_path / "b.m4b"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(book),
+        ],
+        check=True,
+    )
     custom, audible = png(3000, 0), png(2400, 255)
     f = MP4(book)
     if f.tags is None:

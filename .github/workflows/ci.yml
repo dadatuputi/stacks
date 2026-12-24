@@ -80,9 +80,12 @@ jobs:
               print(f"::error title=pytest::{skipped} test(s) skipped; CI is meant to run them all")
               sys.exit(1)
           EOF
-      # CLAUDE.md: "should be silent". Now it is held to that, tests too.
-      - name: pyflakes
-        run: python -m pyflakes src tests
+      # Lint and format rules are in pyproject.toml ([tool.ruff]); ruff
+      # comes from the dev extra installed above.
+      - name: ruff check
+        run: ruff check --output-format=github .
+      - name: ruff format --check
+        run: ruff format --check .
       - name: CLI smoke test (imports + --help)
         run: |
           stacks --help

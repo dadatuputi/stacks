@@ -1,5 +1,6 @@
 """Every ffprobe/ffmpeg run has a timeout, and running out of time is a clean
 failure, never a hang or a traceback."""
+
 import subprocess
 from pathlib import Path
 
@@ -84,6 +85,7 @@ def test_doctor_capture_times_out_to_empty(monkeypatch):
 def test_no_subprocess_call_without_a_timeout():
     """A new subprocess.run in src/ must pass timeout= too."""
     import re
+
     src = Path(downloader.__file__).parent
     for py in src.glob("*.py"):
         text = py.read_text()
@@ -92,4 +94,4 @@ def test_no_subprocess_call_without_a_timeout():
             while depth:
                 depth += {"(": 1, ")": -1}.get(text[i], 0)
                 i += 1
-            assert "timeout=" in text[m.end():i], f"{py.name}: subprocess.run without timeout"
+            assert "timeout=" in text[m.end() : i], f"{py.name}: subprocess.run without timeout"

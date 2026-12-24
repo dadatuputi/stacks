@@ -14,20 +14,57 @@ DUNE_DRAMA = {"asin": "B000000002", "title": "Dune", "authors": [{"name": "Frank
 
 
 def _codec(path):
-    return subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
-                           "-of", "default=nw=1:nk=1", str(path)], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "default=nw=1:nk=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
 
 
 @pytest.fixture
 def fake_mp3_download(monkeypatch, tmp_path):
     """resolve_download -> a DRM-free MP3; the 'download' writes a real MP3."""
     src = tmp_path / "src.mp3"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "libmp3lame", str(src)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "libmp3lame",
+            str(src),
+        ],
+        check=True,
+    )
     calls = []
-    monkeypatch.setattr(api, "resolve_download",
-                        lambda auth, client, asin, quality="high": calls.append(asin) or api.DownloadTarget(asin=asin, url="x", codec="MP3"))
-    monkeypatch.setattr(downloader, "_stream_to_file", lambda url, dest, on_progress=None, cancel=None: shutil.copy(src, dest))
+    monkeypatch.setattr(
+        api,
+        "resolve_download",
+        lambda auth, client, asin, quality="high": (
+            calls.append(asin) or api.DownloadTarget(asin=asin, url="x", codec="MP3")
+        ),
+    )
+    monkeypatch.setattr(
+        downloader, "_stream_to_file", lambda url, dest, on_progress=None, cancel=None: shutil.copy(src, dest)
+    )
     return calls
 
 
@@ -84,5 +121,8 @@ def test_force_replaces_an_existing_file(tmp_path, fake_mp3_download):
 
 def test_download_many_dedupes_and_names_editions(tmp_path, fake_mp3_download, monkeypatch):
     results = downloader.download_many(None, None, [DUNE, DUNE_DRAMA, DUNE], tmp_path, workers=2, fix_chapters=False)
-    assert sorted(r.path.name for r in results) == ["Frank Herbert - Dune_B000000001.m4b", "Frank Herbert - Dune_B000000002.m4b"]
+    assert sorted(r.path.name for r in results) == [
+        "Frank Herbert - Dune_B000000001.m4b",
+        "Frank Herbert - Dune_B000000002.m4b",
+    ]
     assert sorted(fake_mp3_download) == ["B000000001", "B000000002"]

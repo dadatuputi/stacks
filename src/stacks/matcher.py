@@ -103,8 +103,9 @@ def match(path: Path, tags, minutes: Optional[float], by_asin: dict, by_title: d
         if minutes is not None and isinstance(rt, (int, float)) and rt > 0:
             if not runtimes_agree(rt, minutes):
                 # runtimes first: the enrich tables cut this reason at 40 chars
-                return MatchResult(None, f"runtime {minutes:.0f} min vs library {rt:.0f} min "
-                                         f"(title matches {hits[0]['asin']})")
+                return MatchResult(
+                    None, f"runtime {minutes:.0f} min vs library {rt:.0f} min (title matches {hits[0]['asin']})"
+                )
         return MatchResult(hits[0], "title")
 
     if minutes is not None:

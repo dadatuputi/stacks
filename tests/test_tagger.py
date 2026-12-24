@@ -26,8 +26,23 @@ NO_COVERS = tagger.TagOptions(covers=False)
 def book(tmp_path):
     path = tmp_path / "book.m4b"
     subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-         "-t", "1", "-c:a", "aac", "-f", "mp4", str(path)],
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(path),
+        ],
         check=True,
     )
     return path

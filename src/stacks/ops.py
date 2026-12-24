@@ -33,6 +33,7 @@ def _tick(on_item: Tick) -> None:
 class EnrichRow:
     """One file of an enrich run. ``item`` is None when it matched no book;
     ``how`` is then the reason. ``error`` is set when tagging failed."""
+
     file: Path
     how: str
     item: Optional[dict] = None
@@ -106,6 +107,7 @@ def plan_organize(files: list[Path], items: list[dict], aliases: dict) -> Organi
 @dataclass
 class OrganizeResult:
     """:func:`organizer.apply_plan`'s log, read the way both front ends need it."""
+
     entries: list[organizer.PlanEntry]
     log: list[str]
 
@@ -122,8 +124,15 @@ class OrganizeResult:
         return len(self.entries) - organizer.skipped_count(self.log)
 
 
-def apply_organize(entries: list[organizer.PlanEntry], out_root: Path, pdf_dir: Optional[Path], *,
-                   write_cover: bool = True, copy: bool = False, force: bool = False) -> OrganizeResult:
+def apply_organize(
+    entries: list[organizer.PlanEntry],
+    out_root: Path,
+    pdf_dir: Optional[Path],
+    *,
+    write_cover: bool = True,
+    copy: bool = False,
+    force: bool = False,
+) -> OrganizeResult:
     log = organizer.apply_plan(entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force)
     return OrganizeResult(entries, log)
 

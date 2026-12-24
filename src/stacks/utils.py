@@ -124,7 +124,8 @@ def strip_html(s: str | None) -> str:
 #: overrides and isolates, LRM/RLM/ALM, and the zero-width space, word
 #: joiner and BOM.
 _INVISIBLE = frozenset(
-    [chr(c) for c in range(0x202A, 0x202F)] + [chr(c) for c in range(0x2066, 0x206A)]
+    [chr(c) for c in range(0x202A, 0x202F)]
+    + [chr(c) for c in range(0x2066, 0x206A)]
     + ["\u200e", "\u200f", "\u061c", "\u200b", "\u2060", "\ufeff"]
 )
 

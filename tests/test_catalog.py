@@ -2,7 +2,12 @@ from stacks.catalog import author_of, label_for, search_items, series_of
 
 
 ITEMS = [
-    {"asin": "B001", "title": "The Way of Kings", "authors": [{"name": "Brandon Sanderson"}], "series": [{"title": "The Stormlight Archive", "sequence": "1"}]},
+    {
+        "asin": "B001",
+        "title": "The Way of Kings",
+        "authors": [{"name": "Brandon Sanderson"}],
+        "series": [{"title": "The Stormlight Archive", "sequence": "1"}],
+    },
     {"asin": "B002", "title": "Dracula", "authors": [{"name": "Bram Stoker"}]},
     {"asin": "B003", "title": "Norse Mythology", "authors": [{"name": "Neil Gaiman"}]},
 ]

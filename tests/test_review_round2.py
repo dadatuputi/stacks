@@ -68,10 +68,33 @@ def test_logout_keeps_file_when_it_cannot_be_opened(tmp_path, monkeypatch):
 @needs_ffmpeg
 def test_leaving_a_series_clears_its_atoms(tmp_path):
     book = tmp_path / "b.m4b"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
-    item = {"asin": "B1", "title": "T", "subtitle": "Sub", "authors": [{"name": "A"}],
-            "series": [{"title": "Foo", "sequence": "3"}]}
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(book),
+        ],
+        check=True,
+    )
+    item = {
+        "asin": "B1",
+        "title": "T",
+        "subtitle": "Sub",
+        "authors": [{"name": "A"}],
+        "series": [{"title": "Foo", "sequence": "3"}],
+    }
     opts = tagger.TagOptions(covers=False)
     tagger.stamp(book, item, opts)
     t = MP4(book).tags
@@ -83,7 +106,9 @@ def test_leaving_a_series_clears_its_atoms(tmp_path):
         assert key not in t, key
     # the subtitle is not a series atom: without --force it may be the user's
     assert f"----:{FF}:SUBTITLE" in t
-    assert "-subtitle" in tagger.stamp(book, dict(item, series=[], subtitle=None), tagger.TagOptions(covers=False, force=True))
+    assert "-subtitle" in tagger.stamp(
+        book, dict(item, series=[], subtitle=None), tagger.TagOptions(covers=False, force=True)
+    )
     assert f"----:{FF}:SUBTITLE" not in MP4(book).tags
     assert "-tracknum" in changed and "-series" in changed
     assert tagger.stamp(book, dict(item, series=[], subtitle=None), opts) == []
@@ -134,9 +159,13 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    config.settings_file().write_text('{"download_dir": "~/Books", "workers": 1, "quality": "normal", '
-                                      '"auto_organize": true, "auto_enrich": false, "fetch_pdfs": false}')
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B1", "title": "One", "authors": [{"name": "A"}]}])
+    config.settings_file().write_text(
+        '{"download_dir": "~/Books", "workers": 1, "quality": "normal", '
+        '"auto_organize": true, "auto_enrich": false, "fetch_pdfs": false}'
+    )
+    monkeypatch.setattr(
+        catalog, "load_cached_items", lambda: [{"asin": "B1", "title": "One", "authors": [{"name": "A"}]}]
+    )
 
     class _S:
         def __enter__(self):
@@ -147,7 +176,9 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
 
     monkeypatch.setattr(cli, "open_session", lambda profile: _S())
     got = {}
-    monkeypatch.setattr(interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or interactive.DownloadRun())
+    monkeypatch.setattr(
+        interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or interactive.DownloadRun()
+    )
     result = CliRunner().invoke(cli.app, ["download", "B1"])
     assert result.exit_code == 0, result.output
     _, _, _, dest, quality, workers, enrich, organize, pdfs = got["args"]
@@ -167,7 +198,9 @@ def test_cookies_are_not_sent_over_plain_http(tmp_path, monkeypatch):
     real = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="com"), website_cookies={"session-token": "s"})
-    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
+    ok, _ = api.fetch_companion_pdf(
+        auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf"
+    )
     assert ok
     assert seen[0][1] == "session-token=s"
     # the cleartext redirect is refused before it is sent; the public https copy is used

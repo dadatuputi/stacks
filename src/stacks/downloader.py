@@ -116,8 +116,9 @@ def _require_https(request: httpx.Request) -> None:
 
 
 def _http_client() -> httpx.Client:
-    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120),
-                        event_hooks={"request": [_require_https]})
+    return httpx.Client(
+        follow_redirects=True, timeout=httpx.Timeout(30, read=120), event_hooks={"request": [_require_https]}
+    )
 
 
 _host = api.host_of
@@ -243,8 +244,9 @@ def scaled_timeout(path: Path, min_bytes_per_s: int = COPY_MIN_BYTES_PER_S) -> f
 
 def _run_ffmpeg(args: list[str], timeout: float) -> None:
     try:
-        proc = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True,
-                              timeout=timeout)
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True, timeout=timeout
+        )
     except subprocess.TimeoutExpired:
         # subprocess.run has already killed ffmpeg
         raise DownloadError(f"ffmpeg was stopped after {timeout:.0f} s without finishing") from None
@@ -273,13 +275,13 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
         # The key and iv are on ffmpeg's command line (visible in the process
         # list) for the length of this run: ffmpeg has no other way to take
         # them. See "Known exceptions" in CLAUDE.md.
-        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out],
-                    copy_timeout)
+        _run_ffmpeg(
+            ["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out], copy_timeout
+        )
     elif target.codec.upper().startswith("AAX"):
         if not target.activation_bytes:
             raise DownloadError("AAX download but no activation_bytes resolved")
-        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out],
-                    copy_timeout)
+        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out], copy_timeout)
     else:
         # DRM-free fallback: normalize into an m4b container. MP4 accepts an
         # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
@@ -290,17 +292,33 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
                 return
             except DownloadError:
                 pass
-        _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)],
-                    scaled_timeout(raw_path, ENCODE_MIN_BYTES_PER_S))
+        _run_ffmpeg(
+            [*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)],
+            scaled_timeout(raw_path, ENCODE_MIN_BYTES_PER_S),
+        )
 
 
 def _probe_audio(path: Path, field: str) -> Optional[str]:
     """One field of the first audio stream, or None if ffprobe can't tell."""
     try:
         proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
-             "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1", _abs(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                f"stream={field}",
+                "-of",
+                "default=nw=1:nk=1",
+                _abs(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -331,17 +349,34 @@ def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
         raise DownloadError(f"decrypted audio has {channels} channels — the decryption key was likely wrong")
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
-             "-map", "0:a:0", "-f", "null", "-"],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-t",
+                str(VERIFY_SECONDS),
+                *_input(path),
+                "-map",
+                "0:a:0",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        raise DownloadError(f"decoding the first {VERIFY_SECONDS} s of audio took over {PROBE_TIMEOUT_S} s "
-                            "and was stopped") from None
+        raise DownloadError(
+            f"decoding the first {VERIFY_SECONDS} s of audio took over {PROBE_TIMEOUT_S} s and was stopped"
+        ) from None
     if proc.returncode != 0 or proc.stderr.strip():
         detail = proc.stderr.strip()[-300:] or "ffmpeg failed"
         if encrypted:
-            raise DownloadError(f"decrypted audio doesn't decode cleanly (the decryption key was likely wrong): {detail}")
+            raise DownloadError(
+                f"decrypted audio doesn't decode cleanly (the decryption key was likely wrong): {detail}"
+            )
         raise DownloadError(f"downloaded audio doesn't decode cleanly (a damaged or unsupported file): {detail}")
 
 
@@ -349,9 +384,12 @@ def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_chapters", _abs(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S,
         )
         import json as _json
+
         chapters = _json.loads(proc.stdout).get("chapters", [])
         return bool(chapters) and all((c.get("tags") or {}).get("title") for c in chapters)
     except Exception:  # noqa: BLE001 — TimeoutExpired included
@@ -389,7 +427,10 @@ def chapters_ffmetadata(chapter_payload) -> Optional[str]:
         if end_ms <= start_ms:
             continue
         lines += [
-            "[CHAPTER]", "TIMEBASE=1/1000", f"START={start_ms}", f"END={end_ms}",
+            "[CHAPTER]",
+            "TIMEBASE=1/1000",
+            f"START={start_ms}",
+            f"END={end_ms}",
             f"title={_ffmeta_escape(ch['title'])}",
         ]
     if len(lines) == 1:
@@ -413,11 +454,24 @@ def _inject_chapters(path: Path, chapter_payload: dict) -> bool:
             meta_path = Path(td) / "chapters.ffmeta"
             meta_path.write_text(meta_text, encoding="utf-8")
             fixed = Path(td) / "fixed.m4b"
-            _run_ffmpeg([
-                *_input(path), *_input(meta_path, "ffmetadata"),
-                "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
-                "-c", "copy", "-f", "mp4", _abs(fixed),
-            ], scaled_timeout(path))
+            _run_ffmpeg(
+                [
+                    *_input(path),
+                    *_input(meta_path, "ffmetadata"),
+                    "-map",
+                    "0",
+                    "-map_metadata",
+                    "0",
+                    "-map_chapters",
+                    "1",
+                    "-c",
+                    "copy",
+                    "-f",
+                    "mp4",
+                    _abs(fixed),
+                ],
+                scaled_timeout(path),
+            )
             shutil.copy2(fixed, path)
         return True
     except Exception:  # noqa: BLE001
@@ -457,14 +511,18 @@ def download_one(
         if other and other != asin:
             out_path = dest_dir / _dest_filename(item, with_asin=True)
     plain = dest_dir / _dest_filename(item)
-    if (not force and plain != out_path and plain.exists() and plain.stat().st_size > 0
-            and _existing_asin(plain) == asin):
+    if (
+        not force
+        and plain != out_path
+        and plain.exists()
+        and plain.stat().st_size > 0
+        and _existing_asin(plain) == asin
+    ):
         # downloaded earlier under the plain name, before a colliding edition
         # joined the batch: don't fetch it a second time under the _ASIN name
         out_path = plain
     if not force and out_path.exists() and out_path.stat().st_size > 0:
-        return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded",
-                              existing=True)
+        return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded", existing=True)
 
     try:
         target = api.resolve_download(auth, client, asin, quality=quality)
@@ -536,8 +594,18 @@ def download_many(
     def _work(item: dict) -> DownloadResult:
         asin = item["asin"]
         cb = (lambda done, total: on_task_progress(asin, done, total)) if on_task_progress else None
-        return download_one(auth, client, item, dest_dir, quality=quality, fix_chapters=fix_chapters,
-                            on_progress=cb, filename=names[asin], force=force, cancel=cancel)
+        return download_one(
+            auth,
+            client,
+            item,
+            dest_dir,
+            quality=quality,
+            fix_chapters=fix_chapters,
+            on_progress=cb,
+            filename=names[asin],
+            force=force,
+            cancel=cancel,
+        )
 
     # Not a `with` block: its exit waits for every queued book. On Ctrl-C,
     # drop the queue, tell running downloads to stop at their next chunk,

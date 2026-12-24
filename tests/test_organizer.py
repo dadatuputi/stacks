@@ -54,7 +54,10 @@ def test_plan_applies_author_aliases():
 
 
 def test_suggest_aliases_merges_initials_and_full_names():
-    items = [_item("B000000001", "T1", author="L.M. Montgomery"), _item("B000000002", "T2", author="Lucy Maud Montgomery")]
+    items = [
+        _item("B000000001", "T1", author="L.M. Montgomery"),
+        _item("B000000002", "T2", author="Lucy Maud Montgomery"),
+    ]
     out = suggest_aliases(items)
     assert out.get("L.M. Montgomery") == "Lucy Maud Montgomery"
 

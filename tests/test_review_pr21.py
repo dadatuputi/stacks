@@ -28,6 +28,7 @@ def _meta(folder):
 
 # --- 1. a folder organized before 2026-08-27 is migrated, not duplicated ----------
 
+
 def test_legacy_organized_book_is_skipped_and_migrated_not_copied_again(tmp_path):
     lib = tmp_path / "lib"
     src = tmp_path / "downloads" / "Mossflower.m4b"
@@ -69,6 +70,7 @@ def test_metadata_json_asin_still_sends_another_edition_to_the_asin_rung(tmp_pat
 
 # --- 2a. digest of what stacks wrote --------------------------------------------
 
+
 def test_digest_is_recorded_in_sha256sum_format(tmp_path):
     absmeta.write_sidecars(tmp_path, MOSS)
     digest, name = (tmp_path / absmeta.DIGEST_FILENAME).read_text().split()
@@ -108,8 +110,13 @@ def test_older_stacks_output_without_digest_is_refreshed(tmp_path):
 def _abs_saved(item):
     """What Audiobookshelf's "store metadata with item" writes for a book."""
     m = absmeta._full_metadata(item)
-    return {"tags": [], "chapters": [{"id": 0, "start": 0, "end": 10, "title": "One"}],
-            **{k: v for k, v in m.items() if k != "tags"}, "explicit": False, "abridged": False}
+    return {
+        "tags": [],
+        "chapters": [{"id": 0, "start": 0, "end": 10, "title": "One"}],
+        **{k: v for k, v in m.items() if k != "tags"},
+        "explicit": False,
+        "abridged": False,
+    }
 
 
 def test_files_not_shaped_like_stacks_output_are_kept_without_a_digest(tmp_path):
@@ -140,6 +147,7 @@ def test_malformed_digest_counts_as_none(tmp_path):
 
 
 # --- 2b. --force and the kept lines in the CLI ------------------------------------
+
 
 def _library(tmp_path, monkeypatch):
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
@@ -194,21 +202,37 @@ def test_menu_metadata_asks_before_forcing(tmp_path, monkeypatch):
 
 # --- 3. sanitize keeps real spelling ------------------------------------------------
 
+
 def test_sanitize_keeps_zwnj_zwj_and_soft_hyphen():
     persian = "می\u200cخواهم"  # ZWNJ is part of the spelling
-    family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"  # one emoji, joined by ZWJ
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, joined by ZWJ
     assert utils.sanitize(persian) == persian
     assert utils.sanitize(family) == family
     assert utils.sanitize("Wort\u00adtrennung") == "Wort\u00adtrennung"
 
 
 def test_sanitize_still_drops_bidi_and_invisible_controls():
-    for c in ("\u202e", "\u202a", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c",
-              "\u200b", "\u2060", "\ufeff", "\x00", "\x1b", "\x7f", "\x9b"):
+    for c in (
+        "\u202e",
+        "\u202a",
+        "\u2066",
+        "\u2069",
+        "\u200e",
+        "\u200f",
+        "\u061c",
+        "\u200b",
+        "\u2060",
+        "\ufeff",
+        "\x00",
+        "\x1b",
+        "\x7f",
+        "\x9b",
+    ):
         assert utils.sanitize(f"Mo{c}ss") == "Moss", repr(c)
 
 
 # --- 4. api writes go through the one atomic helper ----------------------------------
+
 
 def test_pdf_part_never_follows_a_planted_symlink(tmp_path, monkeypatch):
     victim = tmp_path / "victim"
@@ -242,6 +266,7 @@ def test_chapter_cache_write_replaces_a_symlink_not_its_target(tmp_path, monkeyp
 
 
 # --- 3. PR 21 non-blocking review notes --------------------------------------------
+
 
 def test_atomic_open_keeps_the_old_files_owner(tmp_path, monkeypatch):
     target = tmp_path / "metadata.json"
@@ -352,15 +377,20 @@ def test_cli_organize_shows_skipped_books_and_does_not_count_them(tmp_path, monk
     (inbox / f"Mossflower_{MOSS['asin']}.m4b").write_bytes(b"x")
     # both the book's folder and its [ASIN] fallback hold another book
     monkeypatch.setattr(organizer, "_held", lambda d, dest: (True, None))
-    r = CliRunner().invoke(cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply",
-                                     "--copy", "--no-cover-file"])
+    r = CliRunner().invoke(
+        cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply", "--copy", "--no-cover-file"]
+    )
     assert r.exit_code == 0, r.output
     assert "destination holds another book" in r.output
     assert "organized 0 book(s)" in r.output
 
 
 def test_skipped_count_and_problems():
-    log = [f"{organizer.SKIPPED}/x/a.m4b", "KEPT /y/metadata.json: edited", "Author/Book/b.m4b",
-           f"{organizer.FAILED}/z: couldn't write"]
+    log = [
+        f"{organizer.SKIPPED}/x/a.m4b",
+        "KEPT /y/metadata.json: edited",
+        "Author/Book/b.m4b",
+        f"{organizer.FAILED}/z: couldn't write",
+    ]
     assert organizer.skipped_count(log) == 1
     assert organizer.problems(log) == [log[0], log[1], log[3]]

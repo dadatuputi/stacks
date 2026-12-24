@@ -27,8 +27,26 @@ ITEM = {
 @pytest.fixture
 def book(tmp_path):
     path = tmp_path / "book.m4b"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
@@ -46,12 +64,22 @@ def _edit(path, **tags):
 
 # --- 1. --force ---------------------------------------------------------------
 
+
 @needs_ffmpeg
 def test_rerun_without_force_keeps_hand_edits_but_migrates_owned_tags(book):
     tagger.stamp(book, ITEM, NO_COVERS)
-    _edit(book, **{"\xa9nam": ["My Title"], "\xa9ART": ["Me"], "\xa9day": ["1999"],
-                   f"----:{FF}:PUBLISHER": [MP4FreeForm(b"Mine")],
-                   "\xa9alb": ["Redwall"], "\xa9grp": ["Old"], "trkn": [(9, 0)]})
+    _edit(
+        book,
+        **{
+            "\xa9nam": ["My Title"],
+            "\xa9ART": ["Me"],
+            "\xa9day": ["1999"],
+            f"----:{FF}:PUBLISHER": [MP4FreeForm(b"Mine")],
+            "\xa9alb": ["Redwall"],
+            "\xa9grp": ["Old"],
+            "trkn": [(9, 0)],
+        },
+    )
 
     moved = dict(ITEM, series=[{"title": "Redwall Saga", "sequence": "3"}])
     changed = tagger.stamp(book, moved, NO_COVERS)
@@ -84,6 +112,7 @@ def test_missing_tags_are_filled_without_force(book):
 
 
 # --- 5. trkn, ©mvn, ©mvi ------------------------------------------------------
+
 
 @needs_ffmpeg
 @pytest.mark.parametrize("seq", ["inf", "nan", "-2", "0", "70000", "1.5", "1e3", "²", " ", "IV"])
@@ -126,9 +155,15 @@ def test_movement_atoms_written_and_removed_with_the_series(book):
 @pytest.mark.parametrize("still_in_series", [True, False])
 def test_legacy_fractional_trkn_is_removed_without_force(book, seq, legacy, still_in_series):
     # Older stacks wrote trkn = int(float(sequence)), so "1.5" became (1, 0).
-    _edit(book, **{"trkn": [(legacy, 0)], "\xa9grp": [f"Redwall #{seq}"],
-                   f"----:{FF}:SERIES": [MP4FreeForm(b"Redwall")],
-                   f"----:{FF}:SERIES-PART": [MP4FreeForm(seq.encode())]})
+    _edit(
+        book,
+        **{
+            "trkn": [(legacy, 0)],
+            "\xa9grp": [f"Redwall #{seq}"],
+            f"----:{FF}:SERIES": [MP4FreeForm(b"Redwall")],
+            f"----:{FF}:SERIES-PART": [MP4FreeForm(seq.encode())],
+        },
+    )
     series = [{"title": "Redwall", "sequence": seq}] if still_in_series else []
     changed = tagger.stamp(book, dict(ITEM, series=series), NO_COVERS)
     t = MP4(book).tags
@@ -155,6 +190,7 @@ def test_an_empty_title_tag_does_not_blank_the_album(book):
 
 # --- 7. date precedence ---------------------------------------------------------
 
+
 @needs_ffmpeg
 def test_date_follows_the_sidecar_precedence(book):
     tagger.stamp(book, ITEM, NO_COVERS)
@@ -163,10 +199,13 @@ def test_date_follows_the_sidecar_precedence(book):
 
 # --- 9. RATING -> AUDIBLE_RATING ----------------------------------------------
 
+
 @needs_ffmpeg
 def test_legacy_rating_is_replaced_and_rtng_kept(book):
-    _edit(book, **{f"----:{FF}:ASIN": [MP4FreeForm(b"B002V8MHS2")],
-                   f"----:{FF}:RATING": [MP4FreeForm(b"4.7")], "rtng": [0]})
+    _edit(
+        book,
+        **{f"----:{FF}:ASIN": [MP4FreeForm(b"B002V8MHS2")], f"----:{FF}:RATING": [MP4FreeForm(b"4.7")], "rtng": [0]},
+    )
     changed = tagger.stamp(book, ITEM, NO_COVERS)
     t = MP4(book).tags
     assert f"----:{FF}:RATING" not in t and "-rating" in changed

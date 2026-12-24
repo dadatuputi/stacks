@@ -35,6 +35,7 @@ def test_redirect_to_plain_http_is_refused_before_sending(tmp_path, monkeypatch)
         if r.url.scheme == "https":
             return httpx.Response(302, headers={"location": "http://cdn.example.net/plain.pdf"})
         return httpx.Response(200, content=b"%PDF-1.4")
+
     seen = _install(monkeypatch, handler)
     ok, why = _fetch(tmp_path)
     assert not ok and "non-https" in why
@@ -56,8 +57,12 @@ def test_tiny_non_pdf_is_refused(tmp_path, monkeypatch):
 
 
 def test_oversize_pdf_is_refused_by_declared_length(tmp_path, monkeypatch):
-    _install(monkeypatch, lambda r: httpx.Response(200, headers={"content-length": str(api.PDF_MAX_BYTES + 1)},
-                                                   stream=httpx.ByteStream(b"%PDF-")))
+    _install(
+        monkeypatch,
+        lambda r: httpx.Response(
+            200, headers={"content-length": str(api.PDF_MAX_BYTES + 1)}, stream=httpx.ByteStream(b"%PDF-")
+        ),
+    )
     ok, why = _fetch(tmp_path)
     assert not ok and "larger than" in why
     assert list(tmp_path.iterdir()) == []
@@ -90,6 +95,7 @@ def test_http_error_text_omits_the_signed_query(tmp_path, monkeypatch):
 def test_transport_error_text_omits_the_signed_query(tmp_path, monkeypatch):
     def handler(r):
         raise httpx.ConnectError(f"failed {r.url}", request=r)
+
     _install(monkeypatch, handler)
     ok, why = _fetch(tmp_path)
     assert not ok and "ConnectError" in why and "SECRETSIG" not in why

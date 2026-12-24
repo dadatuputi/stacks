@@ -100,13 +100,22 @@ def choose_file_password(prompt: str = "Choose a password to protect the local a
         if pw:
             return pw
         empties += 1
-        console.print("[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]")
+        console.print(
+            "[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]"
+        )
         if empties >= attempts:
             raise AuthError("no password chosen; nothing saved")
         raise typer.BadParameter("empty password")  # the prompt asks again
 
-    return typer.prompt(prompt, default="", hide_input=True, confirmation_prompt="Type it again to confirm: ",
-                        prompt_suffix="", show_default=False, value_proc=non_empty)
+    return typer.prompt(
+        prompt,
+        default="",
+        hide_input=True,
+        confirmation_prompt="Type it again to confirm: ",
+        prompt_suffix="",
+        show_default=False,
+        value_proc=non_empty,
+    )
 
 
 def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
@@ -190,9 +199,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
     if not password:
         raise AuthError("login cancelled")
 
-    encrypt = questionary.confirm(
-        "Encrypt the saved credentials with a password you choose?", default=True
-    ).ask()
+    encrypt = questionary.confirm("Encrypt the saved credentials with a password you choose?", default=True).ask()
     if encrypt is None:
         raise AuthError("login cancelled")
     file_password = choose_file_password() if encrypt else None
@@ -210,6 +217,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
                 return callback(*args, **kwargs)
             finally:
                 status.start()
+
         return wrapped
 
     status.start()
@@ -285,9 +293,7 @@ def load(profile: str = "default") -> audible.Authenticator:
     """Load a saved Authenticator, prompting for its password if encrypted."""
     dest = config.auth_file(profile)
     if not dest.exists():
-        raise AuthError(
-            f"no saved login for profile '{profile}' — run `stacks auth login` first"
-        )
+        raise AuthError(f"no saved login for profile '{profile}' — run `stacks auth login` first")
     try:
         return audible.Authenticator.from_file(dest)
     except FileEncryptionError:
@@ -365,8 +371,10 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
             if _login_is_dead(e):
                 # Amazon refused the refresh token: the file can no longer
                 # deregister anything, so keeping it would only strand the user.
-                note = ("removed local auth (Amazon no longer accepts this login, so stacks couldn't "
-                        "deregister the device; if it still shows under your Amazon devices, remove it there)")
+                note = (
+                    "removed local auth (Amazon no longer accepts this login, so stacks couldn't "
+                    "deregister the device; if it still shows under your Amazon devices, remove it there)"
+                )
             else:
                 # A network hiccup or server error: the file is still the only
                 # credential that can deregister this device. Keep it.

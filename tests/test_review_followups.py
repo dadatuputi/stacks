@@ -51,7 +51,9 @@ def test_apply_plan_reads_folder_sidecar_when_file_differs(tmp_path, monkeypatch
     entries = organizer.plan({item["asin"]: item}, {src: item["asin"]}, {})
     organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
     assert '"B00000000A"' in (folder / "audible.json").read_text()
-    assert (lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b").exists()
+    assert (
+        lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b"
+    ).exists()
 
 
 def test_existing_default_home_dir_is_tightened(tmp_path, monkeypatch):
@@ -99,7 +101,9 @@ def test_pdf_cookies_not_forwarded_on_cross_host_redirect(tmp_path, monkeypatch)
     real = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="co.uk"), website_cookies={"at-main": "t"})
-    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
+    ok, _ = api.fetch_companion_pdf(
+        auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf"
+    )
     assert ok
     assert seen == [("www.audible.co.uk", "at-main=t"), ("files.example.net", None)]
 
@@ -110,8 +114,10 @@ def test_download_refuses_ambiguous_exact_titles(monkeypatch, tmp_path):
     from stacks import catalog, cli
 
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    items = [{"asin": "B1", "title": "Dune", "authors": [{"name": "A"}]},
-             {"asin": "B2", "title": "Dune", "authors": [{"name": "A"}]}]
+    items = [
+        {"asin": "B1", "title": "Dune", "authors": [{"name": "A"}]},
+        {"asin": "B2", "title": "Dune", "authors": [{"name": "A"}]},
+    ]
     monkeypatch.setattr(catalog, "load_cached_items", lambda: items)
     monkeypatch.setattr(cli, "open_session", lambda profile: pytest.fail("should not reach a download"))
     result = CliRunner().invoke(cli.app, ["download", "dune", "--out", str(tmp_path / "o")])

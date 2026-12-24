@@ -28,8 +28,10 @@ class _Session:
 
 
 def _items():
-    return [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]},
-            {"asin": "B000000002", "title": EVIL, "authors": [{"name": EVIL}], "pdf_url": "https://x/p.pdf"}]
+    return [
+        {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]},
+        {"asin": "B000000002", "title": EVIL, "authors": [{"name": EVIL}], "pdf_url": "https://x/p.pdf"},
+    ]
 
 
 def _no_raw_controls(out: str) -> None:
@@ -49,12 +51,17 @@ def test_plain_escapes_markup_and_strips_controls():
 def test_evil_title_neither_crashes_nor_reaches_output_raw(monkeypatch):
     def fake_many(auth, client, items, dest, on_task_done, **k):
         for i in items:
-            on_task_done(DownloadResult(asin=i["asin"], title=i["title"], path=None, ok=False,
-                                        error="ffmpeg: [/red] \x1b[31mboom"))
+            on_task_done(
+                DownloadResult(
+                    asin=i["asin"], title=i["title"], path=None, ok=False, error="ffmpeg: [/red] \x1b[31mboom"
+                )
+            )
+
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
     with ui.console.capture() as cap:
-        run = interactive.run_downloads(None, None, _items()[1:], Path("/nowhere"), "high", 1, False, False, False,
-                                        skip_existing=False)
+        run = interactive.run_downloads(
+            None, None, _items()[1:], Path("/nowhere"), "high", 1, False, False, False, skip_existing=False
+        )
     out = cap.get()
     assert len(run.results) == 1 and not run.results[0].ok and not run.ok
     _no_raw_controls(out)
@@ -78,6 +85,7 @@ def test_menu_catch_all_escapes_and_debug_prints_traceback(monkeypatch):
 
     def boom(profile):
         raise RuntimeError(EVIL)
+
     monkeypatch.setattr(interactive, "_menu_sync", boom)
     monkeypatch.setenv("STACKS_DEBUG", "1")
     with ui.console.capture() as cap:
@@ -98,6 +106,7 @@ def _download_cli(monkeypatch, results, step_failures=()):
     def fake(*a, **k):
         got.update(args=a, kw=k)
         return interactive.DownloadRun(list(results), list(step_failures))
+
     monkeypatch.setattr(interactive, "run_downloads", fake)
     return got
 
@@ -175,16 +184,22 @@ def test_menu_new_password_is_confirmed(monkeypatch, second, ok):
 
 
 def test_pdf_step_reports_fetched_missing_and_failed(monkeypatch, tmp_path):
-    items = [{"asin": "B000000001", "title": "NoPdf"},
-             {"asin": "B000000002", "title": "Good", "pdf_url": "u"},
-             {"asin": "B000000003", "title": "Bad", "pdf_url": "u"}]
+    items = [
+        {"asin": "B000000001", "title": "NoPdf"},
+        {"asin": "B000000002", "title": "Good", "pdf_url": "u"},
+        {"asin": "B000000003", "title": "Bad", "pdf_url": "u"},
+    ]
 
     def fake_many(auth, client, items, dest, on_task_done, **k):
         for i in items:
             on_task_done(DownloadResult(i["asin"], i["title"], tmp_path / f"{i['asin']}.m4b", True))
+
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
-    monkeypatch.setattr(api, "fetch_companion_pdf",
-                        lambda auth, item, dest: (True, "downloaded") if item["title"] == "Good" else (False, "HTTP 500"))
+    monkeypatch.setattr(
+        api,
+        "fetch_companion_pdf",
+        lambda auth, item, dest: (True, "downloaded") if item["title"] == "Good" else (False, "HTTP 500"),
+    )
     with ui.console.capture() as cap:
         interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, True, skip_existing=False)
     out = " ".join(cap.get().split())
@@ -194,14 +209,17 @@ def test_pdf_step_reports_fetched_missing_and_failed(monkeypatch, tmp_path):
 # ------------------------------------------------------- option validation
 
 
-@pytest.mark.parametrize("args", [
-    ["enrich", "/does/not/exist"],
-    ["organize", "/does/not/exist"],
-    ["metadata", "/does/not/exist"],
-    ["audit", "/does/not/exist"],
-    ["library", "list", "--limit", "-1"],
-    ["auth", "import", "/does/not/exist"],
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["enrich", "/does/not/exist"],
+        ["organize", "/does/not/exist"],
+        ["metadata", "/does/not/exist"],
+        ["audit", "/does/not/exist"],
+        ["library", "list", "--limit", "-1"],
+        ["auth", "import", "/does/not/exist"],
+    ],
+)
 def test_typer_rejects_bad_arguments(args):
     assert CliRunner().invoke(cli.app, args).exit_code == 2
 

@@ -19,10 +19,18 @@ from mutagen.mp4 import MP4
 from . import absmeta
 from .matcher import existing_asin
 from .utils import (
-    ASIN_IN_NAME, NAME_BYTES, atomic_copy, atomic_write, fit_bytes, read_json,
-    release_date, sanitize, same_person, valid_asin, write_json,
+    ASIN_IN_NAME,
+    NAME_BYTES,
+    atomic_copy,
+    atomic_write,
+    fit_bytes,
+    read_json,
+    release_date,
+    sanitize,
+    same_person,
+    valid_asin,
+    write_json,
 )
-
 
 
 def suggest_aliases(items: list[dict]) -> dict:
@@ -204,7 +212,18 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
         title = sanitize(it.get("title") or asin, 90)
         narrators = [n["name"] for n in it.get("narrators") or []]
         year = release_date(it)[0] or ""
-        entries.append(PlanEntry(src=p, asin=asin, item=it, author=author, title=title, narrators=narrators, year=year, base=f"{author} - {title}"))
+        entries.append(
+            PlanEntry(
+                src=p,
+                asin=asin,
+                item=it,
+                author=author,
+                title=title,
+                narrators=narrators,
+                year=year,
+                base=f"{author} - {title}",
+            )
+        )
 
     groups: dict[tuple, list[PlanEntry]] = defaultdict(list)
     for e in entries:
@@ -275,8 +294,11 @@ def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
     ``metadata.json``, and often an .m4b with neither tag nor ``_ASIN`` name.
     Both that dump and the ABS schema carry ``asin``."""
     occupied = os.path.lexists(dest)
-    asin = ((file_asin(dest) if occupied else None) or _sidecar_asin(d / absmeta.RAW_FILENAME)
-            or _sidecar_asin(d / absmeta.ABS_FILENAME))
+    asin = (
+        (file_asin(dest) if occupied else None)
+        or _sidecar_asin(d / absmeta.RAW_FILENAME)
+        or _sidecar_asin(d / absmeta.ABS_FILENAME)
+    )
     return occupied or asin is not None, asin
 
 
@@ -319,8 +341,14 @@ def skipped_count(log: list[str]) -> int:
     return sum(line.startswith(SKIPPED) for line in log)
 
 
-def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
-               force: bool = False) -> list[str]:
+def apply_plan(
+    entries: list[PlanEntry],
+    out_root: Path,
+    pdf_dir: Optional[Path],
+    write_cover: bool,
+    copy: bool,
+    force: bool = False,
+) -> list[str]:
     """Place each planned book and write its sidecars. ``force`` replaces a
     ``metadata.json`` that stacks did not write (see
     :func:`absmeta.write_sidecars`)."""
@@ -366,8 +394,9 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
     return log
 
 
-def write_metadata(targets: list[tuple[Path, dict]],
-                   force: bool = False) -> tuple[int, list[Path], list[tuple[Path, str]]]:
+def write_metadata(
+    targets: list[tuple[Path, dict]], force: bool = False
+) -> tuple[int, list[Path], list[tuple[Path, str]]]:
     """Write sidecars for :func:`sidecar_targets`' ``(folder, item)`` pairs.
     Returns ``(written, kept, failed)``: how many folders got sidecars, the
     ``metadata.json`` files left alone because stacks didn't write them

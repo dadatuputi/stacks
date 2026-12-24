@@ -32,8 +32,27 @@ def _ffmpeg_book(path, *metadata):
     args = []
     for m in metadata:
         args += ["-metadata", m]
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", *args, "-f", "mp4", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            *args,
+            "-f",
+            "mp4",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
@@ -56,11 +75,13 @@ def _edit(path, **tags):
 
 # --- 1. the download path stamps with force -----------------------------------
 
+
 @needs_ffmpeg
 def test_download_path_overwrites_tags_ffmpeg_copied(tmp_path, monkeypatch):
     # what ffmpeg copies from the Audible container into a fresh download
-    path = _ffmpeg_book(tmp_path / "Brian Jacques - Mossflower.m4b",
-                        "date=2017", "genre=Audiobook", "comment=container comment")
+    path = _ffmpeg_book(
+        tmp_path / "Brian Jacques - Mossflower.m4b", "date=2017", "genre=Audiobook", "comment=container comment"
+    )
 
     def fake_download_many(auth, client, items, dest, *, on_task_done, **kw):
         on_task_done(downloader.DownloadResult(asin=ITEM["asin"], title=ITEM["title"], path=path, ok=True))
@@ -80,8 +101,11 @@ def test_download_path_keeps_user_tags_on_a_file_already_on_disk(tmp_path, monke
     path = _ffmpeg_book(tmp_path / "Brian Jacques - Mossflower.m4b", "date=1986", "genre=My Shelf")
 
     def fake_download_many(auth, client, items, dest, *, on_task_done, **kw):
-        on_task_done(downloader.DownloadResult(asin=ITEM["asin"], title=ITEM["title"], path=path, ok=True,
-                                               error="already downloaded", existing=True))
+        on_task_done(
+            downloader.DownloadResult(
+                asin=ITEM["asin"], title=ITEM["title"], path=path, ok=True, error="already downloaded", existing=True
+            )
+        )
 
     monkeypatch.setattr(interactive.downloader, "download_many", fake_download_many)
     monkeypatch.setattr(tagger, "_best_cover", lambda item, want: None)
@@ -93,6 +117,7 @@ def test_download_path_keeps_user_tags_on_a_file_already_on_disk(tmp_path, monke
 
 
 # --- 2. a stale ASIN is corrected ---------------------------------------------
+
 
 @needs_ffmpeg
 def test_stale_asin_matched_by_title_is_corrected(book):
@@ -107,10 +132,19 @@ def test_stale_asin_matched_by_title_is_corrected(book):
 
 # --- 3. hand-set series atoms survive a book leaving its series ---------------
 
+
 @needs_ffmpeg
 def test_hand_set_grouping_and_movement_are_kept_without_force(book):
-    _edit(book, **{"\xa9grp": ["Favourites"], "\xa9mvn": ["Box Set"], "\xa9mvi": [4], "trkn": [(1, 1)],
-                   f"----:{FF}:SERIES": [MP4FreeForm(b"My Shelf")]})
+    _edit(
+        book,
+        **{
+            "\xa9grp": ["Favourites"],
+            "\xa9mvn": ["Box Set"],
+            "\xa9mvi": [4],
+            "trkn": [(1, 1)],
+            f"----:{FF}:SERIES": [MP4FreeForm(b"My Shelf")],
+        },
+    )
     tagger.stamp(book, STANDALONE, NO_COVERS)
     t = MP4(book).tags
     assert t["\xa9grp"] == ["Favourites"]
@@ -144,6 +178,7 @@ def test_grouping_in_a_stacks_form_is_removed_without_force(book, grouping):
 
 # --- 4. album follows the title that ends up in the file ----------------------
 
+
 @needs_ffmpeg
 def test_album_follows_a_kept_hand_edited_title(book):
     tagger.stamp(book, ITEM, NO_COVERS)
@@ -159,9 +194,9 @@ def test_album_follows_a_kept_hand_edited_title(book):
 
 # --- 5./6. runtime tolerance --------------------------------------------------
 
+
 def _ambiguous(runtimes, minutes):
-    items = [{"asin": f"B0EDITION{i}", "title": "Dracula", "runtime_length_min": rt}
-             for i, rt in enumerate(runtimes)]
+    items = [{"asin": f"B0EDITION{i}", "title": "Dracula", "runtime_length_min": rt} for i, rt in enumerate(runtimes)]
     by_asin, by_title = build_index(items)
     return match(Path("x.m4b"), {"\xa9nam": ["Dracula"]}, minutes, by_asin, by_title)
 
@@ -197,15 +232,24 @@ def test_file_without_a_readable_length_matches_by_title(tmp_path, monkeypatch, 
     Fake.info = info
     monkeypatch.setattr(matcher, "MP4", lambda p: Fake)
     assert matcher.duration_minutes(Fake) is None
-    by_asin, by_title = build_index([{"asin": "B0UNABRIDG", "title": "The Count of Monte Cristo",
-                                      "runtime_length_min": 1260}])
+    by_asin, by_title = build_index(
+        [{"asin": "B0UNABRIDG", "title": "The Count of Monte Cristo", "runtime_length_min": 1260}]
+    )
     r = matcher.match_file(f, by_asin, by_title)
     assert r.how == "title" and r.item["asin"] == "B0UNABRIDG"
 
 
-@pytest.mark.parametrize("lib, file, agree", [
-    (1260, 1200, True), (1260, 1190, False), (20, 23, True), (20, 23.5, False),
-    (0, 0.5, False), (None, 10, False), (True, 1, False),
-])
+@pytest.mark.parametrize(
+    "lib, file, agree",
+    [
+        (1260, 1200, True),
+        (1260, 1190, False),
+        (20, 23, True),
+        (20, 23.5, False),
+        (0, 0.5, False),
+        (None, 10, False),
+        (True, 1, False),
+    ],
+)
 def test_runtimes_agree(lib, file, agree):
     assert matcher.runtimes_agree(lib, file) is agree

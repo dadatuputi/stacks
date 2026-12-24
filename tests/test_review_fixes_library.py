@@ -12,13 +12,17 @@ from stacks.utils import strip_html
 
 # --- text -----------------------------------------------------------------
 
-@pytest.mark.parametrize("raw, expected", [
-    ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry chase"),
-    ("Proves that a &lt; b and c &gt; d always.", "Proves that a < b and c > d always."),
-    ("<p>One</p><p>Two</p>", "One\nTwo"),
-    ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
-    ('<a href="x">link</a> text<br/>next', "link text\nnext"),
-])
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry chase"),
+        ("Proves that a &lt; b and c &gt; d always.", "Proves that a < b and c > d always."),
+        ("<p>One</p><p>Two</p>", "One\nTwo"),
+        ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
+        ('<a href="x">link</a> text<br/>next', "link text\nnext"),
+    ],
+)
 def test_strip_html(raw, expected):
     assert strip_html(raw) == expected
 
@@ -44,6 +48,7 @@ def test_search_ranks_exact_then_prefix_then_contains():
 
 # --- missing ffprobe --------------------------------------------------------
 
+
 def test_missing_ffprobe_does_not_crash(monkeypatch, tmp_path):
     def boom(*a, **k):
         raise FileNotFoundError(2, "No such file or directory", "ffprobe")
@@ -56,6 +61,7 @@ def test_missing_ffprobe_does_not_crash(monkeypatch, tmp_path):
 
 # --- library cache ----------------------------------------------------------
 
+
 class _FakeClient:
     def __init__(self, fail_groups=(), bad_groups=(), flaky=None):
         self.fail_groups, self.bad_groups, self.flaky = set(fail_groups), set(bad_groups), dict(flaky or {})
@@ -65,10 +71,12 @@ class _FakeClient:
         self.calls = getattr(self, "calls", []) + [params]
         if params.get("num_results") != 1 and set(g.split(", ")) & self.bad_groups:
             from audible.exceptions import BadRequest
+
             raise BadRequest(httpx.Response(400), {"message": "bad group"})
         if params.get("num_results") == 1:
             if g in self.bad_groups:
                 from audible.exceptions import BadRequest
+
                 raise BadRequest(httpx.Response(400), {"message": f"bad group {g}"})
             if self.flaky.get(g, 0) > 0:
                 self.flaky[g] -= 1
@@ -102,8 +110,15 @@ def test_sync_asks_for_the_fixed_groups_in_one_request(stacks_home):
 
 
 def test_sync_asks_for_no_account_only_group():
-    for group in ("order_details", "price", "customer_rights", "listening_status", "provided_review",
-                  "percent_complete", "is_finished"):
+    for group in (
+        "order_details",
+        "price",
+        "customer_rights",
+        "listening_status",
+        "provided_review",
+        "percent_complete",
+        "is_finished",
+    ):
         assert group not in api.LIBRARY_GROUPS
 
 
@@ -142,6 +157,7 @@ def test_probe_groups_raises_on_persistent_failure(stacks_home):
 
 # --- doctor -----------------------------------------------------------------
 
+
 def test_doctor_fails_when_missing_dir_cannot_be_created(tmp_path, monkeypatch):
     volumes = tmp_path / "Volumes"
     volumes.mkdir()
@@ -162,14 +178,25 @@ def test_doctor_fails_when_missing_dir_cannot_be_created(tmp_path, monkeypatch):
 
 # --- organizer / metadata -----------------------------------------------------
 
+
 def _book(path, asin):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x")
     return path
 
 
-ITEM_A = {"asin": "B00000000A", "title": "Dune", "authors": [{"name": "Frank Herbert"}], "narrators": [{"name": "Scott Brick"}]}
-ITEM_B = {"asin": "B00000000B", "title": "Dune", "authors": [{"name": "Frank Herbert"}], "narrators": [{"name": "Full Cast"}]}
+ITEM_A = {
+    "asin": "B00000000A",
+    "title": "Dune",
+    "authors": [{"name": "Frank Herbert"}],
+    "narrators": [{"name": "Scott Brick"}],
+}
+ITEM_B = {
+    "asin": "B00000000B",
+    "title": "Dune",
+    "authors": [{"name": "Frank Herbert"}],
+    "narrators": [{"name": "Full Cast"}],
+}
 
 
 def test_apply_plan_does_not_overwrite_another_editions_folder(tmp_path, monkeypatch):

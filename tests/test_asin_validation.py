@@ -59,7 +59,9 @@ def test_download_one_refuses_an_invalid_asin(tmp_path, monkeypatch):
 def test_companion_pdf_refuses_an_invalid_asin(tmp_path, monkeypatch):
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: pytest.fail("must not reach the network"))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="com"), website_cookies={"a": "b"})
-    ok, why = api.fetch_companion_pdf(auth, {"asin": "x/../y", "pdf_url": "https://cdn.example.net/a.pdf"}, tmp_path / "a.pdf")
+    ok, why = api.fetch_companion_pdf(
+        auth, {"asin": "x/../y", "pdf_url": "https://cdn.example.net/a.pdf"}, tmp_path / "a.pdf"
+    )
     assert not ok and "invalid ASIN" in why
 
 

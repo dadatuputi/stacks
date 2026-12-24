@@ -1,5 +1,6 @@
 """ops.py: the one implementation of each operation the CLI and the menu
 share, and the shared renderers both front ends print it with."""
+
 from pathlib import Path
 
 import pytest
@@ -29,8 +30,11 @@ def _files(tmp_path, *names):
 def test_enrich_counts_matches_misses_and_failures(tmp_path, monkeypatch):
     d = _files(tmp_path, "good.m4b", "broken.m4b", "stranger.m4b")
     by_name = {"good.m4b": BOOK, "broken.m4b": OTHER}
-    monkeypatch.setattr(matcher, "match_file", lambda f, *a: matcher.MatchResult(by_name.get(f.name), "title"
-                                                                                 if f.name in by_name else "no title match"))
+    monkeypatch.setattr(
+        matcher,
+        "match_file",
+        lambda f, *a: matcher.MatchResult(by_name.get(f.name), "title" if f.name in by_name else "no title match"),
+    )
 
     def stamp(f, item, opts):
         if f.name == "broken.m4b":
@@ -58,8 +62,11 @@ def test_plan_organize_splits_matched_from_unmatched(tmp_path, monkeypatch):
 
 def test_fetch_pdfs_counts_each_outcome(tmp_path, monkeypatch):
     bad = {**OTHER, "pdf_url": "https://x/two.pdf"}
-    monkeypatch.setattr(api, "fetch_companion_pdf",
-                        lambda auth, item, dest: (True, "downloaded") if item is BOOK else (False, "HTTP 500"))
+    monkeypatch.setattr(
+        api,
+        "fetch_companion_pdf",
+        lambda auth, item, dest: (True, "downloaded") if item is BOOK else (False, "HTTP 500"),
+    )
     result = ops.fetch_pdfs(None, [BOOK, bad, {"asin": "B000000003", "title": "None"}], tmp_path / "pdfs")
     assert (result.fetched, result.none, result.failed, result.tried) == (1, 1, [("Two", "HTTP 500")], 2)
     assert (tmp_path / "pdfs").is_dir()

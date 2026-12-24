@@ -17,6 +17,7 @@ def _with_deregister(monkeypatch, exc):
     def deregister_device():
         if exc is not None:
             raise exc
+
     monkeypatch.setattr(auth_mod, "load", lambda profile: types.SimpleNamespace(deregister_device=deregister_device))
 
 
@@ -58,20 +59,31 @@ def test_logout_deletes_when_refresh_token_is_revoked(home, monkeypatch):
     # refresh token with 400 invalid_grant, which raise_for_status() turns
     # into httpx.HTTPStatusError.
     config.auth_file("p").write_text("{}")
-    calls = _real_login(monkeypatch, expired=True, routes={
-        "/auth/token": (400, {"error": "invalid_grant", "error_description": "The request has an invalid grant parameter"}),
-    })
+    calls = _real_login(
+        monkeypatch,
+        expired=True,
+        routes={
+            "/auth/token": (
+                400,
+                {"error": "invalid_grant", "error_description": "The request has an invalid grant parameter"},
+            ),
+        },
+    )
     removed, note = auth_mod.logout("p")
     assert calls == ["/auth/token"]
     assert removed is True and not config.auth_file("p").exists()
     assert "no longer accepts this login" in note
 
 
-@pytest.mark.parametrize("status,body", [
-    (400, {"error": "invalid_request"}),  # a malformed request is not a dead login
-    (500, {"error": "server_error"}),
-    (503, {}),
-], ids=["400-other", "500", "503"])
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (400, {"error": "invalid_request"}),  # a malformed request is not a dead login
+        (500, {"error": "server_error"}),
+        (503, {}),
+    ],
+    ids=["400-other", "500", "503"],
+)
 def test_logout_keeps_file_when_refresh_fails_otherwise(home, monkeypatch, status, body):
     config.auth_file("p").write_text("{}")
     _real_login(monkeypatch, expired=True, routes={"/auth/token": (status, body)})
@@ -84,9 +96,13 @@ def test_logout_keeps_file_when_deregister_call_is_refused(home, monkeypatch):
     # A live access token skips the refresh; audible raises a bare
     # Exception(resp_json) for a non-200 deregister.
     config.auth_file("p").write_text("{}")
-    calls = _real_login(monkeypatch, expired=False, routes={
-        "/auth/deregister": (500, {"error": {"code": "InternalError", "message": "try later"}}),
-    })
+    calls = _real_login(
+        monkeypatch,
+        expired=False,
+        routes={
+            "/auth/deregister": (500, {"error": {"code": "InternalError", "message": "try later"}}),
+        },
+    )
     removed, note = auth_mod.logout("p")
     assert calls == ["/auth/deregister"]
     assert removed is False and config.auth_file("p").exists()
@@ -113,8 +129,13 @@ import audible  # noqa: E402
 
 def _real_auth():
     a = audible.Authenticator()
-    a._update_attrs(access_token="Atna|x", refresh_token="Atnr|y", expires=9999999999.0,
-                    device_info={"device_type": "A", "device_serial_number": "S"}, customer_info={"user_id": "u"})
+    a._update_attrs(
+        access_token="Atna|x",
+        refresh_token="Atnr|y",
+        expires=9999999999.0,
+        device_info={"device_type": "A", "device_serial_number": "S"},
+        customer_info={"user_id": "u"},
+    )
     a.locale = "us"
     return a
 
@@ -134,10 +155,14 @@ def test_load_prompts_only_for_an_encrypted_file(home, monkeypatch):
     assert len(asked) == 1
 
 
-@pytest.mark.parametrize("make", [
-    lambda p: p.mkdir(),                                                # unreadable as a file
-    lambda p: p.write_text('{"adp_token": "x", "locale_code": "zz"}'),  # plain JSON, bad content
-], ids=["unreadable", "bad-plain-json"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda p: p.mkdir(),  # unreadable as a file
+        lambda p: p.write_text('{"adp_token": "x", "locale_code": "zz"}'),  # plain JSON, bad content
+    ],
+    ids=["unreadable", "bad-plain-json"],
+)
 def test_load_reports_a_damaged_file_without_prompting(home, monkeypatch, make):
     # (Non-JSON bytes are indistinguishable from audible's "bytes" encryption,
     # so those do prompt, and a failure there says "or a damaged file".)
@@ -166,6 +191,7 @@ def test_load_wrong_password_is_a_clean_autherror(home, monkeypatch):
 
 
 # --- saving ------------------------------------------------------------------
+
 
 def test_encrypted_save_uses_65535_kdf_iterations(home):
     dest = config.auth_file("p")

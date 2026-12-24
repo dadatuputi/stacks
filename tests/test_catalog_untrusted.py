@@ -3,13 +3,16 @@ import pytest
 from stacks import absmeta, catalog
 
 
-@pytest.mark.parametrize("authors, expected", [
-    ([{"asin": "B0AUTHOR01"}], "Unknown"),
-    ([{"name": None}, {"name": "Second Author"}], "Second Author"),
-    (["not a dict"], "Unknown"),
-    ([], "Unknown"),
-    (None, "Unknown"),
-])
+@pytest.mark.parametrize(
+    "authors, expected",
+    [
+        ([{"asin": "B0AUTHOR01"}], "Unknown"),
+        ([{"name": None}, {"name": "Second Author"}], "Second Author"),
+        (["not a dict"], "Unknown"),
+        ([], "Unknown"),
+        (None, "Unknown"),
+    ],
+)
 def test_author_of_tolerates_entries_without_a_name(authors, expected):
     item = {"asin": "B0AUTHOR02", "title": "T", "authors": authors}
     assert catalog.author_of(item) == expected

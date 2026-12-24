@@ -50,12 +50,15 @@ def test_write_atomic_fsyncs(tmp_path, monkeypatch):
     assert synced
 
 
-@pytest.mark.parametrize("content", [
-    b"{broken",              # damaged JSON
-    b"\xff\xfe\x00garbage",  # not UTF-8
-    b"[1, 2, 3]",            # valid JSON, wrong top level
-    b'"just a string"',
-])
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"{broken",  # damaged JSON
+        b"\xff\xfe\x00garbage",  # not UTF-8
+        b"[1, 2, 3]",  # valid JSON, wrong top level
+        b'"just a string"',
+    ],
+)
 def test_damaged_chapters_cache_is_ignored(stacks_home, content):
     config.chapters_cache_file().write_bytes(content)
     assert api._load_chapters_cache() == {}

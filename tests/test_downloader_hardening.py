@@ -16,7 +16,8 @@ def _install(monkeypatch, handler, hook=False):
 
     kwargs = {"event_hooks": {"request": [downloader._require_https]}} if hook else {}
     monkeypatch.setattr(
-        downloader, "_http_client",
+        downloader,
+        "_http_client",
         lambda: httpx.Client(transport=httpx.MockTransport(wrapped), follow_redirects=True, **kwargs),
     )
     return calls
@@ -42,6 +43,7 @@ def test_retried_server_error_omits_the_signed_query(tmp_path, monkeypatch):
 def test_transport_error_omits_the_signed_query(tmp_path, monkeypatch):
     def handler(req, n):
         raise httpx.ConnectError(f"cannot connect to {req.url}", request=req)
+
     _install(monkeypatch, handler)
     with pytest.raises(downloader.DownloadError) as ei:
         downloader._stream_to_file(SIGNED, tmp_path / "a", attempts=2, backoff=0)
@@ -66,13 +68,17 @@ def _resume_handler(start_override):
         rng = req.headers.get("range")
         if not rng:  # first or restarted attempt: claim the full length, cut at 4000
             cut = 4000 if n == 1 else len(BODY)
-            return httpx.Response(200, headers={"content-length": str(len(BODY))},
-                                  stream=httpx.ByteStream(BODY[:cut]))
+            return httpx.Response(200, headers={"content-length": str(len(BODY))}, stream=httpx.ByteStream(BODY[:cut]))
         start = start_override
-        return httpx.Response(206, headers={
-            "content-length": str(len(BODY) - start),
-            "content-range": f"bytes {start}-{len(BODY) - 1}/{len(BODY)}",
-        }, stream=httpx.ByteStream(BODY[start:]))
+        return httpx.Response(
+            206,
+            headers={
+                "content-length": str(len(BODY) - start),
+                "content-range": f"bytes {start}-{len(BODY) - 1}/{len(BODY)}",
+            },
+            stream=httpx.ByteStream(BODY[start:]),
+        )
+
     return handler
 
 
@@ -89,6 +95,7 @@ def test_resume_with_unparseable_content_range_restarts(tmp_path, monkeypatch):
             return httpx.Response(206, headers={"content-range": "garbage"}, stream=httpx.ByteStream(BODY[4000:]))
         cut = 4000 if n == 1 else len(BODY)
         return httpx.Response(200, headers={"content-length": str(len(BODY))}, stream=httpx.ByteStream(BODY[:cut]))
+
     calls = _install(monkeypatch, handler)
     downloader._stream_to_file(SIGNED, tmp_path / "a", backoff=0)
     assert (tmp_path / "a").read_bytes() == BODY
@@ -115,6 +122,7 @@ def test_redirect_to_plain_http_is_refused(tmp_path, monkeypatch, hook):
         if req.url.scheme == "https":
             return httpx.Response(302, headers={"location": "http://cdn.example.net/plain.aaxc"})
         return httpx.Response(200, content=BODY)
+
     calls = _install(monkeypatch, handler, hook=hook)
     with pytest.raises(downloader.DownloadError, match="non-https"):
         downloader._stream_to_file(SIGNED, tmp_path / "a", backoff=0)
