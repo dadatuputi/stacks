@@ -49,7 +49,7 @@ ROLE_SUFFIX = re.compile(
 ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
 
 
-ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
+ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.[mM]4[bB]$")
 
 
 def valid_asin(value: Any, *, strip: bool = False) -> Optional[str]:
@@ -226,6 +226,26 @@ def human_duration(seconds: float) -> str:
     if m:
         return f"{m}m {s}s"
     return f"{s}s"
+
+
+# ------------------------------------------------------------ finding books
+
+
+def m4b_files(root: Path, recursive: bool = False) -> list[Path]:
+    """The ``.m4b`` files in ``root`` (and, with ``recursive``, its
+    subfolders), sorted; every command that looks for books lists them here.
+
+    The suffix matches in any case (``.M4B``). A name starting with a dot is
+    skipped, file or folder: macOS's AppleDouble ``._Book.m4b`` companions
+    are metadata, not audio, and stacks' own ``.stacks-*`` scratch folders
+    hold partial downloads. Symlinked folders are not followed (no loops);
+    a symlinked file is listed, even a broken one, so a caller can report it."""
+    root = Path(root)
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".")) if recursive else []
+        found += [Path(dirpath) / f for f in filenames if not f.startswith(".") and f.lower().endswith(".m4b")]
+    return sorted(found)
 
 
 # ------------------------------------------------------------ release dates

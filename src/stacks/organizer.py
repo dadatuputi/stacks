@@ -19,7 +19,7 @@ from mutagen.mp4 import MP4
 from . import absmeta
 from .matcher import existing_asin
 from .utils import (
-    ASIN_IN_NAME, NAME_BYTES, atomic_copy, atomic_write, fit_bytes, read_json,
+    ASIN_IN_NAME, NAME_BYTES, atomic_copy, atomic_write, fit_bytes, m4b_files, read_json,
     release_date, sanitize, same_person, valid_asin, write_json,
 )
 
@@ -111,9 +111,7 @@ def asins_on_disk(roots) -> dict[str, Path]:
         root = Path(root)
         if not root.is_dir():
             continue
-        for m4b in sorted(root.rglob("*.m4b")):
-            if any(part.startswith(".") for part in m4b.relative_to(root).parts):
-                continue  # AppleDouble ._ files, and stacks' own .stacks-* scratch dirs
+        for m4b in m4b_files(root, recursive=True):
             folder = m4b.parent
             if folder not in seen_dirs:
                 seen_dirs[folder] = _sidecar_asin(folder / "audible.json") if _only_book_in(folder) else None
@@ -130,7 +128,7 @@ def _sidecar_asin(path: Path) -> Optional[str]:
 
 def _only_book_in(folder: Path) -> bool:
     """A sidecar names one book, so trust it only for a one-.m4b folder."""
-    return sum(1 for p in folder.glob("*.m4b") if not p.name.startswith(".")) == 1
+    return len(m4b_files(folder)) == 1
 
 
 def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]], list[Path], list[Path]]:
@@ -145,9 +143,7 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
     books in it are reported with the mixed folders however many there are."""
     by_folder: dict[Path, set] = defaultdict(set)
     unmatched: list[Path] = []
-    for m4b in sorted(Path(root).rglob("*.m4b")):
-        if any(part.startswith(".") for part in m4b.relative_to(root).parts):
-            continue
+    for m4b in m4b_files(root, recursive=True):
         asin = file_asin(m4b)
         if asin and asin in by_asin:
             by_folder[m4b.parent].add(asin)

@@ -119,3 +119,25 @@ def test_metadata_renderer_names_the_files_it_kept(tmp_path, capsys):
     out = " ".join(capsys.readouterr().out.split())
     assert "7 metadata.json file(s)" in out and "use --force to replace" in out and "(+2 more)" in out
     assert str(Path("b0") / "metadata.json") in out
+
+
+def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monkeypatch):
+    """ops.m4b_files picked up macOS's ._Book.m4b companions and ignored
+    Book.M4B; every listing of books now goes through utils.m4b_files."""
+    from stacks import audit, utils
+    for name in ["a.m4b", "B.M4B", "._a.m4b", ".hidden.m4b", "notes.txt",
+                 "Author/Book/c_B000000003.M4b", "Author/Book/._c_B000000003.M4b", ".stacks-x/d.m4b"]:
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    (tmp_path / "folder.m4b").mkdir()
+    assert [p.name for p in ops.m4b_files(tmp_path)] == ["B.M4B", "a.m4b"]
+    deep = ["c_B000000003.M4b", "B.M4B", "a.m4b"]
+    assert [p.name for p in utils.m4b_files(tmp_path, recursive=True)] == deep
+    monkeypatch.setattr(audit, "inspect", lambda p: {"file": p.name})
+    assert [r["file"] for r in audit.audit_dir(tmp_path)] == deep
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: None)
+    assert organizer.asins_on_disk([tmp_path]) == {"B000000003": tmp_path / "Author/Book/c_B000000003.M4b"}
+    targets, unmatched, mixed = organizer.sidecar_targets(tmp_path, {"B000000003": BOOK})
+    assert targets == [(tmp_path / "Author/Book", BOOK)]
+    assert sorted(p.name for p in unmatched) == ["B.M4B", "a.m4b"]

@@ -14,6 +14,7 @@ from mutagen.mp4 import MP4
 # PROBE_TIMEOUT_S: ffprobe reads only headers; longer is a hung process (a
 # stalled network mount, a crafted file), and one file must not stall the audit.
 from .downloader import PROBE_TIMEOUT_S, ffprobe
+from .utils import m4b_files
 
 KNOWN = [
     ("\xa9nam", "title"), ("\xa9ART", "artist"), ("aART", "albumartist"),
@@ -98,8 +99,7 @@ def _inspect(p: Path) -> dict:
 
 def audit_dir(directory: Path, workers: int = 6) -> list[dict]:
     # recursive: an organized library is <root>/<Author>/<Book>/<Book>.m4b
-    files = sorted(p for p in directory.rglob("*.m4b")
-                   if not any(part.startswith(".") for part in p.relative_to(directory).parts))
+    files = m4b_files(directory, recursive=True)
     with ThreadPoolExecutor(workers) as ex:
         return list(ex.map(inspect, files))
 
