@@ -227,7 +227,10 @@ def download(
 def enrich(
     path: Path = typer.Argument(..., help="Folder of .m4b files to match + tag."),
     dry_run: bool = typer.Option(False, "--dry-run"),
-    force: bool = typer.Option(False, help="Overwrite tags that already have a value."),
+    force: bool = typer.Option(False, help=(
+        "Overwrite tags that already have a value, and remove series tags you set by hand when the book "
+        "has left its series. Without it only missing tags are filled in, "
+        "except the ASIN, album, grouping and series tags, which always follow your library.")),
     covers: bool = typer.Option(True, help="Fetch/upgrade cover art."),
     force_covers: bool = typer.Option(False, help="Replace existing covers even if not smaller."),
     cover_size: int = typer.Option(2400),

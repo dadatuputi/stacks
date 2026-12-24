@@ -31,7 +31,14 @@ your Audible library, downloaded · decrypted · tagged · shelved
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. The album tag is the book's own title, so players
   that group by album keep each book separate; the series goes in the grouping
-  tag as `"Redwall #2"`, the form Audiobookshelf uses.
+  tag as `"Redwall #2"`, the form Audiobookshelf uses. Re-running enrich
+  without `--force` only fills in missing tags, so hand edits such as a
+  title or author are kept. The ASIN, album, grouping and series tags always
+  follow your library, but when a book leaves its series only the series tags
+  stacks wrote are removed; ones you set by hand stay. `--force` overwrites
+  and removes everything. The Audible rating is now stored as
+  `AUDIBLE_RATING`; the old `RATING` atom stacks wrote is removed on the next
+  run, and a `RATING` from another tool is left alone.
 - **Organize** — lays files out as `Author/Author - Title/`, resolving
   same-author/same-title collisions with a narrator → year → ASIN ladder and
   merging author-name variants (`J.R.R. Tolkien` / `J. R. R. Tolkien`) through
@@ -91,7 +98,7 @@ stacks library sync                        # cache the library (also runs on fir
 stacks library list --search "sanderson"   # browse the cache
 
 stacks download --all --out ~/Audiobooks   # download everything
-stacks download B002V1O3XG B00ABCXYZ       # specific ASINs
+stacks download B002V1O3XG B00ABCXYZ0      # specific ASINs
 stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 

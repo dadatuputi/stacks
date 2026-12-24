@@ -53,6 +53,9 @@ class DownloadResult:
     path: Optional[Path]
     ok: bool
     error: Optional[str] = None
+    #: True when the file was already on disk and nothing was downloaded, so
+    #: its tags may carry the user's own edits.
+    existing: bool = False
 
 
 def _dest_filename(item: dict, with_asin: bool = False) -> str:
@@ -420,7 +423,8 @@ def download_one(
         # joined the batch: don't fetch it a second time under the _ASIN name
         out_path = plain
     if not force and out_path.exists() and out_path.stat().st_size > 0:
-        return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded")
+        return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded",
+                              existing=True)
 
     try:
         target = api.resolve_download(auth, client, asin, quality=quality)

@@ -415,10 +415,13 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
     if do_enrich and downloaded:
         with step_progress("Stamping metadata") as p:
             t = p.add_task("tag", total=len(downloaded))
-            opts = tagger.TagOptions()
+            # A fresh download carries whatever ffmpeg copied from Audible's
+            # container, so it is stamped with force. A file that was already
+            # on disk may hold the user's own edits: stamp it without force.
+            fresh, existing = tagger.TagOptions(force=True), tagger.TagOptions()
             for r, item in downloaded:
                 try:
-                    tagger.stamp(r.path, item, opts)
+                    tagger.stamp(r.path, item, existing if r.existing else fresh)
                 except Exception as e:  # noqa: BLE001
                     warn(f"tagging failed for {r.title}: {e}")
                 p.advance(t)
@@ -466,20 +469,21 @@ def _menu_enrich(settings: Settings) -> None:
         warn("no cached library — run 'Refresh library cache' first")
         return
 
+    force = bool(_confirm("Overwrite tags you've edited? (like --force)", default=False))
     dry_run = _confirm("Dry run first (show what would change, write nothing)?", default=True)
-    _run_enrich(d, items, dry_run)
+    _run_enrich(d, items, dry_run, force)
     if dry_run and _confirm("Apply for real now?", default=False):
-        _run_enrich(d, items, False)
+        _run_enrich(d, items, False, force)
 
 
-def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
+def _run_enrich(directory: Path, items: list[dict], dry_run: bool, force: bool = False) -> None:
     by_asin, by_title = matcher.build_index(items)
     files = sorted(directory.glob("*.m4b"))
     if not files:
         warn(f"no .m4b files in {directory}")
         return
 
-    opts = tagger.TagOptions(dry_run=dry_run)
+    opts = tagger.TagOptions(dry_run=dry_run, force=force)
     failed: list = []
     matched, unmatched = 0, []
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
