@@ -36,6 +36,10 @@ class DownloadError(RuntimeError):
     pass
 
 
+class FfmpegTimeout(DownloadError):
+    """ffmpeg ran past its time limit and was stopped."""
+
+
 def require_ffmpeg() -> None:
     if shutil.which("ffmpeg") is None:
         raise DownloadError(
@@ -247,7 +251,7 @@ def _run_ffmpeg(args: list[str], timeout: float) -> None:
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         # subprocess.run has already killed ffmpeg
-        raise DownloadError(f"ffmpeg was stopped after {timeout:.0f} s without finishing") from None
+        raise FfmpegTimeout(f"ffmpeg was stopped after {timeout:.0f} s without finishing") from None
     if proc.returncode != 0:
         raise DownloadError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
 
@@ -284,10 +288,14 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
         # DRM-free fallback: normalize into an m4b container. MP4 accepts an
         # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
         # MP3-in-M4B, which many audiobook players reject: copy only AAC/ALAC.
+        # Only an ffmpeg error falls through to the re-encode: a copy that
+        # ran out of time would run out again, far slower, for hours.
         if _audio_codec(raw_path) in ("aac", "alac"):
             try:
                 _run_ffmpeg([*_input(raw_path), *out], copy_timeout)
                 return
+            except FfmpegTimeout:
+                raise
             except DownloadError:
                 pass
         _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)],
