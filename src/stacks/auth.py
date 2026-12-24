@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Optional, Union
 
 import audible
+import httpx
 import questionary
-from audible.exceptions import FileEncryptionError, Unauthorized
+from audible.exceptions import FileEncryptionError
 from rich.console import Console
 
 from . import config
@@ -294,6 +295,37 @@ def load(profile: str = "default") -> audible.Authenticator:
         raise AuthError(f"couldn't open {dest.name} (wrong password, or a damaged file): {type(e).__name__}") from None
 
 
+def _login_is_dead(e: BaseException) -> bool:
+    """True when Amazon rejected the refresh token itself. audible's
+    `deregister_device()` refreshes the access token first, via `httpx.post`
+    + `raise_for_status()`, so a revoked or expired refresh token surfaces as
+    an HTTPStatusError: 400 `invalid_grant` (OAuth 2.0, RFC 6749 §5.2), or
+    401. The deregister call itself raises a bare Exception instead, so an
+    HTTPStatusError can only come from the refresh."""
+    if not isinstance(e, httpx.HTTPStatusError):
+        return False
+    status = e.response.status_code
+    if status == 401:
+        return True
+    if status != 400:
+        return False
+    try:
+        body = e.response.json()
+    except Exception:  # noqa: BLE001 — not JSON: fall back to the raw text
+        return "invalid_grant" in e.response.text
+    return isinstance(body, dict) and body.get("error") == "invalid_grant"
+
+
+def _describe_failure(e: BaseException) -> str:
+    """A short, single-line reason for a failed deregister: the HTTP status
+    when there is one, else a trimmed `str(e)` (audible raises a bare
+    Exception carrying the server's JSON error for a non-200 deregister)."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code}"
+    detail = " ".join(str(e).split())[:120]
+    return f"{type(e).__name__}: {detail}" if detail else type(e).__name__
+
+
 def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str]:
     """Sign out of a profile. By default also deregisters the device with
     Amazon, not just the local file — otherwise every `auth login` leaves an
@@ -318,17 +350,19 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
         try:
             auth.deregister_device()
             note = "deregistered the device with Amazon and removed local auth"
-        except Unauthorized:
-            # The token is already dead: the file can no longer deregister
-            # anything, so keeping it would only strand the user.
-            note = "removed local auth (Amazon no longer accepts this login, so there was nothing to deregister)"
         except Exception as e:  # noqa: BLE001
-            # A network hiccup or server error: the file is still the only
-            # credential that can deregister this device. Keep it.
-            return False, (
-                f"couldn't deregister the device with Amazon ({type(e).__name__}) — kept the auth file; "
-                "try again, or `stacks auth logout --keep-device` to just delete it"
-            )
+            if _login_is_dead(e):
+                # Amazon refused the refresh token: the file can no longer
+                # deregister anything, so keeping it would only strand the user.
+                note = ("removed local auth (Amazon no longer accepts this login, so stacks couldn't "
+                        "deregister the device; if it still shows under your Amazon devices, remove it there)")
+            else:
+                # A network hiccup or server error: the file is still the only
+                # credential that can deregister this device. Keep it.
+                return False, (
+                    f"couldn't deregister the device with Amazon ({_describe_failure(e)}) — kept the auth "
+                    "file; try again, or `stacks auth logout --keep-device` to just delete it"
+                )
     dest.unlink()
     return True, note
 

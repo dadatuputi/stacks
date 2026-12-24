@@ -1,7 +1,7 @@
 import types
 
+import httpx
 import pytest
-from audible.exceptions import Unauthorized
 
 from stacks import auth as auth_mod
 from stacks import config
@@ -20,21 +20,77 @@ def _with_deregister(monkeypatch, exc):
     monkeypatch.setattr(auth_mod, "load", lambda profile: types.SimpleNamespace(deregister_device=deregister_device))
 
 
+def _real_login(monkeypatch, *, expired, routes):
+    """Point logout at a real audible Authenticator whose HTTP calls go to
+    `routes` (url path -> httpx.Response, or an exception to raise), so the
+    test runs audible's own deregister_device / token-refresh code."""
+    a = _real_auth()
+    if expired:
+        a.expires = 0.0
+    calls = []
+
+    def fake_post(url, **kwargs):
+        path = httpx.URL(url).path
+        calls.append(path)
+        out = routes[path]
+        if isinstance(out, Exception):
+            raise out
+        status, body = out
+        return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(auth_mod, "load", lambda profile: a)
+    return calls
+
+
 def test_logout_keeps_file_when_deregister_fails(home, monkeypatch):
     config.auth_file("p").write_text("{}")
-    _with_deregister(monkeypatch, ConnectionError("network down"))
+    _real_login(monkeypatch, expired=True, routes={"/auth/token": httpx.ConnectError("network down")})
     removed, note = auth_mod.logout("p")
     assert removed is False
     assert config.auth_file("p").exists()
     assert "try again" in note and "--keep-device" in note
+    assert "network down" in note
 
 
-def test_logout_deletes_when_token_is_already_dead(home, monkeypatch):
+def test_logout_deletes_when_refresh_token_is_revoked(home, monkeypatch):
+    # audible's deregister_device() refreshes first; Amazon answers a revoked
+    # refresh token with 400 invalid_grant, which raise_for_status() turns
+    # into httpx.HTTPStatusError.
     config.auth_file("p").write_text("{}")
-    resp = types.SimpleNamespace(status_code=401, reason_phrase="Unauthorized")
-    _with_deregister(monkeypatch, Unauthorized(resp, {"message": "expired"}))
+    calls = _real_login(monkeypatch, expired=True, routes={
+        "/auth/token": (400, {"error": "invalid_grant", "error_description": "The request has an invalid grant parameter"}),
+    })
     removed, note = auth_mod.logout("p")
+    assert calls == ["/auth/token"]
     assert removed is True and not config.auth_file("p").exists()
+    assert "no longer accepts this login" in note
+
+
+@pytest.mark.parametrize("status,body", [
+    (400, {"error": "invalid_request"}),  # a malformed request is not a dead login
+    (500, {"error": "server_error"}),
+    (503, {}),
+], ids=["400-other", "500", "503"])
+def test_logout_keeps_file_when_refresh_fails_otherwise(home, monkeypatch, status, body):
+    config.auth_file("p").write_text("{}")
+    _real_login(monkeypatch, expired=True, routes={"/auth/token": (status, body)})
+    removed, note = auth_mod.logout("p")
+    assert removed is False and config.auth_file("p").exists()
+    assert f"HTTP {status}" in note
+
+
+def test_logout_keeps_file_when_deregister_call_is_refused(home, monkeypatch):
+    # A live access token skips the refresh; audible raises a bare
+    # Exception(resp_json) for a non-200 deregister.
+    config.auth_file("p").write_text("{}")
+    calls = _real_login(monkeypatch, expired=False, routes={
+        "/auth/deregister": (500, {"error": {"code": "InternalError", "message": "try later"}}),
+    })
+    removed, note = auth_mod.logout("p")
+    assert calls == ["/auth/deregister"]
+    assert removed is False and config.auth_file("p").exists()
+    assert "InternalError" in note and "\n" not in note
 
 
 def test_logout_deletes_after_successful_deregister(home, monkeypatch):
