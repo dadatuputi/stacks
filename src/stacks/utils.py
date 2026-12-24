@@ -39,6 +39,8 @@ ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
 
 def is_asin(value) -> bool:
     return isinstance(value, str) and ASIN_RE.match(value) is not None
+
+
 ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
 
 
