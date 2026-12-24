@@ -52,7 +52,8 @@ def test_check_file_password_refuses_cancel_and_empty(pw):
 
 
 def test_choose_file_password_reasks_then_gives_up(monkeypatch):
-    answers = iter(["", "pw"])
+    # each attempt is asked twice (typed, then confirmed)
+    answers = iter(["", "", "pw", "pw"])
     monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": next(answers))
     assert auth_mod.choose_file_password() == "pw"
     monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": "")

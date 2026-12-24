@@ -15,6 +15,7 @@ from typing import Optional, Union
 
 import audible
 import questionary
+import typer
 from rich.console import Console
 
 from . import config
@@ -87,7 +88,8 @@ def choose_file_password(prompt: str = "Choose a password to protect the local a
     """Ask for a non-empty password. Pressing Enter would otherwise save the
     tokens unencrypted although the user asked for encryption."""
     for _ in range(attempts):
-        pw = getpass.getpass(prompt)
+        pw = typer.prompt(prompt, default="", hide_input=True, confirmation_prompt="Type it again to confirm: ",
+                          prompt_suffix="", show_default=False)
         if pw:
             return pw
         console.print("[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]")
