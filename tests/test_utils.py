@@ -53,6 +53,19 @@ def test_human_size_and_duration():
         ("<p>One</p><p>Two</p>", "One\nTwo"),
         ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
         ('<a href="x">link</a> text<br/>next', "link text\nnext"),
+        # An encoded < is text, never the start of a tag that swallows the rest.
+        (
+            "<p>Learn why n&lt;m in this course. And much more text follows here.</p>",
+            "Learn why n<m in this course. And much more text follows here.",
+        ),
+        ("<p>Visit &lt;https://example.com&gt; for more.</p>", "Visit <https://example.com> for more."),
+        ("<p>Contact &lt;author@example.com&gt;.</p>", "Contact <author@example.com>."),
+        # A bare < that begins no well-formed tag is text too.
+        ("<p>He wrote x <y in chapter one.</p><p>More.</p>", "He wrote x <y in chapter one.\nMore."),
+        ("I <3 NY and x<y and 5 < 6 > 4", "I <3 NY and x<y and 5 < 6 > 4"),
+        # Markup encoded twice is still stripped, and entities inside it decoded.
+        ("&amp;lt;p&amp;gt;Deep &amp;amp;amp; down&amp;lt;/p&amp;gt;", "Deep & down"),
+        ("<!-- note --><script>x()</script><p>A<br>B</p>", "A\nB"),
     ],
 )
 def test_strip_html(raw, expected):

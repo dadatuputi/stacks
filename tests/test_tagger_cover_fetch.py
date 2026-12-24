@@ -110,6 +110,20 @@ def test_image_info_reads_jpeg_and_png_and_refuses_the_rest():
         assert tagger._image_info(bad) is None
 
 
+def test_image_info_reads_an_mpo_as_jpeg():
+    # Pillow reports a JPEG with a multi-picture segment (phone cameras write
+    # them) as "MPO"; it is still a JPEG to an MP4 player.
+    from io import BytesIO
+
+    from PIL import Image
+
+    mpo = BytesIO()
+    Image.new("RGB", (40, 30)).save(mpo, "MPO", save_all=True, append_images=[Image.new("RGB", (40, 30))])
+    with Image.open(BytesIO(mpo.getvalue())) as img:
+        assert img.format == "MPO"
+    assert tagger._image_info(mpo.getvalue()) == (40, 30, MP4Cover.FORMAT_JPEG)
+
+
 def test_image_info_refuses_a_decompression_bomb_header():
     # A PNG whose header claims far more pixels than Pillow's default limit.
     import struct

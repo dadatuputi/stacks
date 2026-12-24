@@ -111,6 +111,13 @@ def test_double_encoded_entities_are_fully_decoded():
     assert meta["description"] == "Bella & friends"
 
 
+def test_description_keeps_text_after_an_encoded_less_than():
+    # Decoding before parsing used to turn n&lt;m into a tag that swallowed
+    # the rest of the summary.
+    item = {"publisher_summary": "<p>Learn why n&lt;m here.</p><p>And much more.</p>"}
+    assert absmeta.build_metadata(item)["description"] == "Learn why n<m here.\nAnd much more."
+
+
 def test_description_falls_back_to_merchandising_summary():
     item = {"publisher_summary": "", "merchandising_summary": "<p>Short blurb</p>"}
     assert absmeta.build_metadata(item)["description"] == "Short blurb"

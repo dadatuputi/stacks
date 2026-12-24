@@ -109,26 +109,69 @@ def unescape_all(s: str) -> str:
     return s
 
 
-def strip_html(s: str | None) -> str:
-    """Markup to plain text, with BeautifulSoup's ``html.parser``.
+#: A ``<`` that begins something html.parser will read as markup: a start
+#: or end tag whose name and attributes are well formed, a comment, or a
+#: declaration. Any other ``<`` is text (``x<y``, ``I <3 NY``, ``5 < 6``),
+#: and is escaped before parsing so the parser can't swallow what follows it.
+_MARKUP = re.compile(
+    r"""<(?:
+        !--.*?-->
+      | ![^<>]*>
+      | /[A-Za-z][A-Za-z0-9-]*\s*>
+      | [A-Za-z][A-Za-z0-9-]*
+        (?:\s+[^\s<>"'=/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s<>"'=`]+))?)*
+        \s*/?>
+    )""",
+    re.S | re.X,
+)
 
-    Entities are decoded until stable *first* (Audible summaries are
-    sometimes double-encoded: ``&amp;amp;``, or a whole ``&lt;p&gt;`` tag
-    encoded as text), then the result is parsed once. Decoding after parsing
-    would turn a literal ``a &lt; b and c &gt; d`` into ``a < b and c > d``
-    and a second parse could then read ``<b and c >`` as a tag. A ``<``
-    followed by a space is text to the parser, so the decoded comparison
-    survives the single parse.
+#: A tag encoded as text (``&lt;p&gt;``, ``&lt;/i&gt;``): what a summary that
+#: was HTML-escaped once too often looks like.
+_ENCODED_TAG = re.compile(r"&lt;/?[A-Za-z][A-Za-z0-9-]*(?:\s[^&]*)?/?&gt;", re.I)
 
-    ``<br>`` and the end of a ``<p>``/``<div>`` become line breaks; other
-    tags are dropped and their text kept. Comments and ``<script>``/
-    ``<style>`` contents are dropped entirely."""
-    soup = BeautifulSoup(unescape_all(s or ""), "html.parser")
+
+def _escape_stray_lt(s: str) -> str:
+    return re.sub("<", lambda m: "<" if _MARKUP.match(s, m.start()) else "&lt;", s)
+
+
+def _soup_text(s: str) -> str:
+    """One parse: the text of ``s``, with one level of entities decoded."""
+    soup = BeautifulSoup(_escape_stray_lt(s), "html.parser")
     for br in soup.find_all("br"):
         br.replace_with("\n")
     for block in soup.find_all(["p", "div"]):
         block.append("\n")
-    return re.sub(r"\n{3,}", "\n\n", soup.get_text()).strip()
+    return soup.get_text()
+
+
+def strip_html(s: str | None) -> str:
+    """Markup to plain text, with BeautifulSoup's ``html.parser``.
+
+    The raw string is parsed first, so the parser decodes one level of
+    entities as *text*: a correctly encoded ``n&lt;m`` or
+    ``&lt;https://example.com&gt;`` stays text and never becomes a tag. A
+    ``<`` that doesn't begin well-formed markup (``x<y``, ``I <3 NY``) is
+    escaped before parsing, so it can't swallow the rest of the summary.
+
+    Audible summaries are sometimes encoded twice. When the input holds an
+    encoded tag (``&lt;p&gt;``, or ``&amp;lt;p&amp;gt;`` a level deeper),
+    the decoded text is real markup and is parsed again, a bounded number
+    of times. Leftover double-encoded entities in the final text
+    (``&amp;amp;``) are then decoded with :func:`unescape_all`; that text
+    is never parsed again, so ``a &lt; b and c &gt; d`` comes out as
+    ``a < b and c > d``.
+
+    ``<br>`` and the end of a ``<p>``/``<div>`` become line breaks; other
+    tags are dropped and their text kept. Comments and ``<script>``/
+    ``<style>`` contents are dropped entirely."""
+    current = s or ""
+    text = _soup_text(current)
+    for _ in range(_MAX_UNESCAPE):
+        if not (_ENCODED_TAG.search(current) or _ENCODED_TAG.search(text)):
+            break
+        current = text
+        text = _soup_text(current)
+    return re.sub(r"\n{3,}", "\n\n", unescape_all(text)).strip()
 
 
 #: Stripped from path components by :func:`sanitize`: the bidi embeddings,

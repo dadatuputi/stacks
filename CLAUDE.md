@@ -145,6 +145,10 @@ when touching `absmeta.py`:
 - Entities are decoded in a loop (`utils.unescape_all`, `utils.strip_html`) because
   Audible summaries are sometimes double-encoded — one `html.unescape` pass
   leaves `&amp;` behind, or reveals markup that then still needs stripping.
+  `strip_html` parses the raw string *first* and decodes leftovers in the
+  extracted text afterwards; it reparses only when the input holds an encoded
+  tag (`&lt;p&gt;`). Decoding before parsing turned a correctly encoded
+  `n&lt;m` into a tag that swallowed the rest of the summary.
 - `publishedYear`/`publishedDate` are the *recording's* release date, not the
   work's publication date. That's the honest value for an audiobook library;
   just don't describe it as the book's publication year. `utils.release_date`

@@ -199,8 +199,7 @@ def _description(item: dict) -> str | None:
     for key in _SUMMARY_KEYS:
         raw = item.get(key)
         if isinstance(raw, str) and raw.strip():
-            # strip_html decodes double-encoded entities before stripping
-            # tags, which is what Audible's summaries need
+            # strip_html also handles Audible's double-encoded summaries
             return strip_html(raw) or None
     return None
 

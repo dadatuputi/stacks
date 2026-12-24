@@ -60,10 +60,15 @@ def _freeform(tags, key: str, value, overwrite: bool = True) -> bool:
 
 #: Cover formats an MP4 ``covr`` atom can declare, by Pillow format name.
 _COVER_FORMATS = {"JPEG": MP4Cover.FORMAT_JPEG, "PNG": MP4Cover.FORMAT_PNG}
+#: Pillow's JPEG opener names a JPEG that carries a CIPA multi-picture
+#: (MPF) segment "MPO". Its first image is an ordinary baseline JPEG, which
+#: is all a player decodes, so it is stored as one.
+_PILLOW_ALIASES = {"MPO": "JPEG"}
 
 
 def _image_info(data: bytes) -> tuple[int, int, int] | None:
-    """``(width, height, MP4Cover format)`` of a JPEG or PNG, or None.
+    """``(width, height, MP4Cover format)`` of a JPEG (MPO included) or PNG,
+    or None.
 
     Pillow reads only the header here; no pixels are decoded. Its default
     ``Image.MAX_IMAGE_PIXELS`` guard stays on, so a header claiming an
@@ -71,7 +76,7 @@ def _image_info(data: bytes) -> tuple[int, int, int] | None:
     try:
         with Image.open(BytesIO(data), formats=list(_COVER_FORMATS)) as img:
             width, height = img.size
-            fmt = img.format
+            fmt = _PILLOW_ALIASES.get(img.format or "", img.format)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         return None
     if fmt not in _COVER_FORMATS:
