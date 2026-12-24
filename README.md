@@ -188,20 +188,30 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
-| `activation_bytes` | Cached legacy-AAX activation bytes, when applicable |
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
-than `default` keeps its own library, chapter cache and activation bytes under
-`cache/profile-<name>/` (and `activation_bytes-<name>`), so two accounts never
-overwrite each other's library.
+than `default` keeps its own library and chapter cache under
+`cache/profile-<name>/`, so two accounts never overwrite each other's library.
+
+Older versions also cached the account's activation bytes in
+`activation_bytes` / `activation_bytes-<profile>`. Nothing reads those any
+more, and since they are account key material stacks deletes them the next
+time it opens an existing home folder.
 
 ## How decryption works
 
 Audible's apps decrypt audio locally using a key derived from the device
-identity and a per-book license issued to your account. stacks uses the same
-license endpoint and key derivation through the
-[`audible`](https://github.com/mkb79/Audible) package and ffmpeg's AAX/AAXC
-demuxer. It works only on books your signed-in account owns.
+identity and a per-book license issued to your account. stacks asks the same
+license endpoint for each book, and the license carries an encrypted voucher.
+The [`audible`](https://github.com/mkb79/Audible) package's
+`aescipher.decrypt_voucher_from_licenserequest` (the function audible-cli
+uses) decrypts that voucher with a key derived from your registered device
+and account. The voucher holds the AES key and IV that ffmpeg's AAXC demuxer
+needs (`-audible_key`/`-audible_iv`). Legacy AAX files use your account's
+activation bytes instead. After the remux, stacks decodes the first 30
+seconds of the result to check the decryption: a wrong key gives a file that
+still looks valid to `ffprobe` but does not decode. It works only on books
+your signed-in account owns.
 
 Downloading DRM-protected content programmatically may conflict with Audible's
 Terms of Service. stacks is intended for personal backups of purchased books.

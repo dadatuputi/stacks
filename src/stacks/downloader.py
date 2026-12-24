@@ -12,6 +12,7 @@ Flow per book:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import NAME_BYTES, fit_bytes, sanitize
+from .utils import NAME_BYTES, fit_bytes, is_asin, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -104,17 +105,39 @@ STREAM_ATTEMPTS = 4
 STREAM_BACKOFF_S = 2.0
 
 
+def _require_https(request: httpx.Request) -> None:
+    """Refuse every hop that isn't https, redirects included, before the
+    request is sent: the audio URL is a signed, bearer-style link."""
+    if request.url.scheme != "https":
+        raise DownloadError(f"refusing a non-https URL (host {request.url.host or '?'})")
+
+
 def _http_client() -> httpx.Client:
-    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120))
+    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120),
+                        event_hooks={"request": [_require_https]})
+
+
+_host = api.host_of
+_describe = api.describe_http_error
+
+
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
+
+
+class _RangeMismatch(Exception):
+    """A 206 that doesn't continue where the partial file ends."""
 
 
 def _expected_total(r: httpx.Response, offset: int) -> int:
-    """The full file size, or 0 when the server doesn't say."""
+    """The full file size, or 0 when the server doesn't say.
+
+    For a 206 the Content-Range must start exactly at ``offset`` (the bytes
+    already on disk); anything else would splice the wrong bytes in."""
     if r.status_code == 206:
-        # Content-Range: bytes 1000-4999/5000
-        _, _, size = r.headers.get("content-range", "").rpartition("/")
-        if size.isdigit():
-            return int(size)
+        m = _CONTENT_RANGE.fullmatch(r.headers.get("content-range", "").strip())
+        if not m or int(m.group(1)) != offset:
+            raise _RangeMismatch(f"server resumed at {m.group(1) if m else '?'} instead of {offset}")
+        return int(m.group(3)) if m.group(3).isdigit() else 0
     length = r.headers.get("content-length", "")
     return offset + int(length) if length.isdigit() else 0
 
@@ -128,11 +151,13 @@ def _stream_to_file(
     cancel: Optional[threading.Event] = None,
 ) -> None:
     """Stream ``url`` to ``dest``, resuming with a Range request after a
-    dropped connection or a 5xx, and refusing a short file.
+    dropped connection or a 5xx, and refusing a short or empty file.
 
     A connection that closes early ends the byte iterator without an error,
     so without the length check a truncated book would be handed to ffmpeg,
     which happily remuxes whatever audio arrived."""
+    if httpx.URL(url).scheme != "https":
+        raise DownloadError(f"refusing a non-https download URL (host {_host(url)})")
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.unlink(missing_ok=True)
     if cancel is not None and cancel.is_set():
@@ -151,6 +176,8 @@ def _stream_to_file(
         try:
             with _http_client() as c, c.stream("GET", url, headers=headers) as r:
                 r.raise_for_status()
+                if r.url.scheme != "https":  # belt and braces for a client without the hook
+                    raise DownloadError(f"refusing a non-https redirect (host {_host(r.url)})")
                 if done and r.status_code != 206:
                     done = 0  # server ignored the Range header: start over
                 total = _expected_total(r, done) or total
@@ -167,17 +194,24 @@ def _stream_to_file(
             if total and done > total:
                 tmp.unlink(missing_ok=True)
                 raise DownloadError(f"received {done:,} bytes, more than the {total:,} announced")
+            if done == 0:
+                tmp.unlink(missing_ok=True)
+                raise DownloadError(f"the server sent an empty file (host {_host(url)})")
             tmp.replace(dest)
             return
         except httpx.HTTPStatusError as e:
             if e.response.status_code < 500:
-                raise DownloadError(f"download refused: HTTP {e.response.status_code}") from e
+                raise DownloadError(f"download refused: {_describe(e, url)}") from None
+            last_err = e
+        except _RangeMismatch as e:
+            done, total = 0, 0  # next attempt starts from byte 0
+            tmp.unlink(missing_ok=True)
             last_err = e
         except (httpx.TransportError, _Truncated) as e:
             last_err = e
 
     tmp.unlink(missing_ok=True)
-    raise DownloadError(f"download failed after {attempts} attempts: {last_err}")
+    raise DownloadError(f"download failed after {attempts} attempts: {_describe(last_err, url)}")
 
 
 def _run_ffmpeg(args: list[str]) -> None:
@@ -186,34 +220,47 @@ def _run_ffmpeg(args: list[str]) -> None:
         raise DownloadError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
 
 
+def _input(path: Path, fmt: Optional[str] = None) -> list[str]:
+    """ffmpeg input options for a local file. ``-protocol_whitelist file``
+    stops a crafted container from making ffmpeg open other protocols
+    (http, a reference to another file over the network), and an absolute
+    path can never be read as an option or a ``proto:`` URL."""
+    return ["-protocol_whitelist", "file", *(["-f", fmt] if fmt else []), "-i", _abs(path)]
+
+
+def _abs(path: Path) -> str:
+    return str(Path(path).absolute())
+
+
 def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Path) -> None:
+    out = ["-c", "copy", "-f", "mp4", _abs(out_path)]
     if target.codec.upper() == "AAXC":
         if not (target.key and target.iv):
             raise DownloadError("AAXC download but no decryption key/iv resolved")
-        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, "-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out])
     elif target.codec.upper().startswith("AAX"):
         if not target.activation_bytes:
             raise DownloadError("AAX download but no activation_bytes resolved")
-        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), "-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out])
     else:
         # DRM-free fallback: normalize into an m4b container. MP4 accepts an
         # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
         # MP3-in-M4B, which many audiobook players reject: copy only AAC/ALAC.
         if _audio_codec(raw_path) in ("aac", "alac"):
             try:
-                _run_ffmpeg(["-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+                _run_ffmpeg([*_input(raw_path), *out])
                 return
             except DownloadError:
                 pass
-        _run_ffmpeg(["-i", str(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", str(out_path)])
+        _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)])
 
 
-def _audio_codec(path: Path) -> Optional[str]:
-    """The first audio stream's codec name, or None if ffprobe can't tell."""
+def _probe_audio(path: Path, field: str) -> Optional[str]:
+    """One field of the first audio stream, or None if ffprobe can't tell."""
     try:
         proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
-             "-of", "default=nw=1:nk=1", str(path)],
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
+             "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1", _abs(path)],
             capture_output=True, text=True,
         )
     except OSError:
@@ -221,10 +268,44 @@ def _audio_codec(path: Path) -> Optional[str]:
     return proc.stdout.strip().lower() or None
 
 
+def _audio_codec(path: Path) -> Optional[str]:
+    """The first audio stream's codec name, or None if ffprobe can't tell."""
+    return _probe_audio(path, "codec_name")
+
+
+#: Seconds of audio decoded to prove a decrypt worked.
+VERIFY_SECONDS = 30
+
+
+def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
+    """Prove the output is real audio. For AAX/AAXC that means not a
+    well-formed container around still-encrypted bytes: a wrong key passes
+    ffprobe (the container metadata is intact) but decodes as errors or
+    ~27-channel garbage, so for those the channel count is checked too. Every
+    format has its first ``VERIFY_SECONDS`` decoded; a DRM-free book may
+    legitimately be multichannel, so it gets only that check."""
+    encrypted = codec.upper().startswith("AAX")
+    channels = _probe_audio(path, "channels")
+    if channels is None or not channels.isdigit():
+        raise DownloadError("downloaded file has no readable audio stream")
+    if encrypted and int(channels) > 2:
+        raise DownloadError(f"decrypted audio has {channels} channels — the decryption key was likely wrong")
+    proc = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
+         "-map", "0:a:0", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0 or proc.stderr.strip():
+        detail = proc.stderr.strip()[-300:] or "ffmpeg failed"
+        if encrypted:
+            raise DownloadError(f"decrypted audio doesn't decode cleanly (the decryption key was likely wrong): {detail}")
+        raise DownloadError(f"downloaded audio doesn't decode cleanly (a damaged or unsupported file): {detail}")
+
+
 def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-of", "json", "-show_chapters", str(path)],
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_chapters", _abs(path)],
             capture_output=True, text=True,
         )
         import json as _json
@@ -290,9 +371,9 @@ def _inject_chapters(path: Path, chapter_payload: dict) -> bool:
             meta_path.write_text(meta_text, encoding="utf-8")
             fixed = Path(td) / "fixed.m4b"
             _run_ffmpeg([
-                "-i", str(path), "-i", str(meta_path),
+                *_input(path), *_input(meta_path, "ffmetadata"),
                 "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
-                "-c", "copy", "-f", "mp4", str(fixed),
+                "-c", "copy", "-f", "mp4", _abs(fixed),
             ])
             shutil.copy2(fixed, path)
         return True
@@ -320,8 +401,11 @@ def download_one(
     in a hidden temp folder inside ``dest_dir`` and is renamed into place, so
     an interrupted run never leaves a partial file under the final name (and
     the scratch space is on the destination drive, not a small /tmp)."""
-    asin = item["asin"]
+    asin = item.get("asin")
     title = item.get("title", asin)
+    if not is_asin(asin):
+        # it goes into a scratch path, an output name and URL paths
+        return DownloadResult(asin=str(asin), title=str(title), path=None, ok=False, error="invalid ASIN")
     dest_dir.mkdir(parents=True, exist_ok=True)
     out_path = dest_dir / (filename or _dest_filename(item))
 
@@ -346,6 +430,7 @@ def download_one(
             _stream_to_file(target.url, raw_path, on_progress=on_progress, cancel=cancel)
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
+            _verify_decodes(tmp_out, target.codec)
 
             if fix_chapters and not _has_titled_chapters(tmp_out):
                 try:

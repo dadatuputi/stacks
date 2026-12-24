@@ -15,7 +15,7 @@ import typer
 from rich.markup import escape
 
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
-from .config import Settings, pdf_cache_dir
+from .config import HomeDirError, Settings, pdf_cache_dir
 from .session import open_session
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
 from .utils import norm
@@ -483,7 +483,7 @@ def doctor(
 def main() -> None:
     try:
         app(standalone_mode=True)
-    except auth_mod.AuthError as e:
+    except (auth_mod.AuthError, HomeDirError) as e:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(str(e))
