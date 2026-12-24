@@ -1,8 +1,6 @@
 """Table tests for api.resolve_download's format decision, driven by fake
 licenserequest responses."""
 
-import types
-
 import pytest
 
 from stacks import api

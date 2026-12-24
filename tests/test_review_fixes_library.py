@@ -71,7 +71,7 @@ class _FakeClient:
                 self.flaky[g] -= 1
                 raise RuntimeError("429")
             return {"items": []}
-        return {"items": [{"asin": "B1", "title": "One"}]}
+        return {"items": [{"asin": "B000000001", "title": "One"}]}
 
 
 @pytest.fixture
@@ -83,10 +83,10 @@ def stacks_home(tmp_path, monkeypatch):
 
 def test_damaged_cache_is_refetched_and_written_atomically(stacks_home):
     cache = config.library_cache_file()
-    cache.write_text('{"items": [{"asin": "B1"')  # truncated by an interrupted sync
+    cache.write_text('{"items": [{"asin": "B000000001"')  # truncated by an interrupted sync
     items = api.fetch_library(_FakeClient())
-    assert [i["asin"] for i in items] == ["B1"]
-    assert json.loads(cache.read_text())["items"][0]["asin"] == "B1"
+    assert [i["asin"] for i in items] == ["B000000001"]
+    assert json.loads(cache.read_text())["items"][0]["asin"] == "B000000001"
     assert not cache.with_suffix(".json.tmp").exists()
 
 

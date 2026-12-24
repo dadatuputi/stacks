@@ -96,7 +96,7 @@ def test_pdf_cookies_not_forwarded_on_cross_host_redirect(tmp_path, monkeypatch)
     real = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="co.uk"), website_cookies={"at-main": "t"})
-    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B1", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
+    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
     assert ok
     assert seen == [("www.audible.co.uk", "at-main=t"), ("files.example.net", None)]
 

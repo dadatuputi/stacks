@@ -31,7 +31,14 @@ ROLE_SUFFIX = re.compile(
     re.I,
 )
 
-ASIN_RE = re.compile(r"^[A-Z0-9]{10}$|^\d{10}$")
+#: An Audible ASIN: ten uppercase letters or digits (ISBN-10s are digits).
+#: \Z, not $, so "B000000000\n" doesn't pass. ASINs end up in file names and
+#: URL paths, so anything from the network or a cache must match this first.
+ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
+
+
+def is_asin(value) -> bool:
+    return isinstance(value, str) and ASIN_RE.match(value) is not None
 ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
 
 

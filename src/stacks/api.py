@@ -22,6 +22,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
+from .utils import is_asin
 
 LIBRARY_GROUPS = [
     "badge_types", "category_ladders", "claim_code_url", "contributors",
@@ -48,6 +49,21 @@ class ApiError(RuntimeError):
 
 
 _HEX128 = re.compile(r"[0-9a-fA-F]{32}")
+
+
+def require_asin(asin: Any) -> str:
+    """Refuse anything that isn't a plain ASIN before it goes into a URL path
+    or a file name: library items come from the network or a cache file."""
+    if not is_asin(asin):
+        raise ApiError(f"refusing an invalid ASIN: {str(asin)[:40]!r}")
+    return asin
+
+
+def valid_items(items: Any) -> list[dict]:
+    """The library items that are dicts with a valid ASIN; the rest are dropped."""
+    if not isinstance(items, list):
+        return []
+    return [it for it in items if isinstance(it, dict) and is_asin(it.get("asin"))]
 
 
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
@@ -81,8 +97,10 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
     cache = config.library_cache_file()
     if cache.exists() and not refresh:
         try:
-            return json.loads(cache.read_text())["items"]
-        except (json.JSONDecodeError, KeyError, TypeError, OSError):
+            cached = json.loads(cache.read_text(encoding="utf-8"))["items"]
+            if isinstance(cached, list):
+                return valid_items(cached)
+        except (json.JSONDecodeError, KeyError, TypeError, OSError, UnicodeDecodeError):
             pass  # damaged cache (e.g. an interrupted sync): fetch afresh
 
     groups = probe_groups(client, LIBRARY_GROUPS)
@@ -97,7 +115,9 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
             image_sizes=IMAGE_SIZES,
             sort_by="-PurchaseDate",
         )
-        batch = r.get("items", [])
+        batch = r.get("items", []) if isinstance(r, dict) else []
+        if not isinstance(batch, list):
+            batch = []
         items += batch
         if progress_cb:
             progress_cb(len(items))
@@ -106,7 +126,7 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
         page += 1
 
     seen, out = set(), []
-    for it in items:
+    for it in valid_items(items):
         if it["asin"] not in seen:
             seen.add(it["asin"])
             out.append(it)
@@ -124,6 +144,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
+    require_asin(asin)
     cache = cache if cache is not None else _load_chapters_cache()
     if asin in cache:
         return cache[asin]
@@ -169,6 +190,7 @@ class DownloadTarget:
 
 
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
+    require_asin(asin)
     body = {
         "supported_drm_types": ["Mpeg", "Adrm"],
         "quality": "High" if quality in ("high", "best") else "Normal",
@@ -247,6 +269,8 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     (pre_purchase_docs) and others only to authenticated owners
     (post_purchase_docs, 403s without website cookies) — this tries the
     owner-gated route first since it's the superset."""
+    if not is_asin(item.get("asin")):
+        return False, "invalid ASIN"
     if dest.exists():
         return True, "already on disk"
 
