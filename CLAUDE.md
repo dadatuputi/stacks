@@ -127,19 +127,45 @@ when touching `absmeta.py`:
   just don't describe it as the book's publication year. `utils.release_date`
   is the one place that picks it (release_date → issue_date →
   publication_datetime); the organizer's year rung uses it too, and only a
-  four-digit year ever reaches a folder name.
+  four-digit year ever reaches a folder name. Before 2026-12 the year rung
+  tried the keys in the opposite order (publication_datetime first). The
+  change is deliberate — publication_datetime is a UTC timestamp that can
+  land in the next or previous year — but it means a year-disambiguated
+  folder from an older stacks can get a different name on a new organize.
 - Migration: renaming doesn't clean up files already on disk, so
   `stacks metadata <library>` (menu: 🧾) rewrites the sidecars for an existing
   tree, and `apply_plan` refreshes them even on its `SKIP (exists)` path.
 - `metadata.json` is shared: ABS writes it too ("store metadata with item"),
-  and people edit it. `write_sidecars` replaces an existing one only if it is
-  a legacy raw dump or exactly what stacks built from the `audible.json`
-  beside it; anything else is kept and reported (`force=True` overrides).
-  `audible.json` is stacks' own and always rewritten. Both go through
-  `utils.atomic_write` (temp file, fsync, `os.replace`), so a planted symlink
-  is replaced, never written through.
+  and people edit it. Each time stacks writes one it records the sha256 of
+  the exact bytes in `.stacks-metadata.sha256` (sha256sum format; ABS skips
+  dotfiles). `write_sidecars` replaces an existing `metadata.json` when its
+  bytes match that digest, so a later change to `build_metadata` never
+  freezes stacks' own files. Fallbacks for folders from before the digest:
+  a legacy raw dump; exactly what stacks builds from the `audible.json`
+  beside it; or — only when no digest was ever recorded — a file with this
+  book's `asin`, only ABS-schema keys in stacks' types, and no `chapters`
+  (ABS's own saved file always has `chapters`; stacks has never written
+  one). That last rule would also accept a hand edit of a pre-digest stacks
+  file — a one-time cost of migrating. Anything else is kept and reported;
+  `stacks metadata --force` / `stacks organize --force` (menu: a confirm
+  prompt) replace it. `audible.json` is stacks' own and always rewritten.
+  All of these go through `utils.atomic_write` (temp file, fsync,
+  `os.replace`), so a planted symlink is replaced, never written through.
+- Replace-by-rename has a cost: the new file gets the process's owner/group
+  (not the old file's), and the write needs write permission on the book
+  *directory*, not just the file. A library owned by another user (say, the
+  ABS container's) needs stacks to run as that user or with group write.
+- `organizer._held` also reads `asin` from an existing `metadata.json`, so a
+  folder organized before 2026-08-27 (raw-dump `metadata.json`, no
+  `audible.json`, an .m4b with neither ASIN tag nor `_ASIN` name) is matched
+  and migrated instead of being copied again into an `[ASIN]` folder.
 
 ## Things a next pass might reasonably improve
+
+- `doctor.check_auth` relies on audible's `detect_file_encryption`, which
+  returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
+  as "possibly encrypted" (warn), not "damaged" (fail). The probe can't do
+  better without the password; the message says "encrypted (or not JSON)".
 
 - No CI secrets/mechanism for testing the live download path automatically
   (by nature — it needs a real Audible account). The GitHub Actions
