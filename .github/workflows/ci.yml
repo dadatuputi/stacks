@@ -68,12 +68,24 @@ jobs:
           ffmpeg -hide_banner -version | head -1
       # The exact, hash-checked versions in requirements-dev.txt (pip-compile
       # from pyproject.toml; see README "Development"), then stacks itself
-      # with nothing more resolved. The package job below still installs the
-      # wheel with fresh, unpinned resolution, as a user would get.
+      # with nothing more resolved or fetched: --no-build-isolation builds it
+      # with the locked setuptools instead of downloading an unpinned one.
+      # The package job below still installs the wheel with fresh, unpinned
+      # resolution, as a user would get.
       - name: Install the locked dependencies
         run: |
           python -m pip install --require-hashes -r requirements-dev.txt
-          python -m pip install --no-deps -e .
+          python -m pip install --no-deps --no-build-isolation -e .
+      # The lock drifting from pyproject.toml (a dependency added or its
+      # range moved without regenerating requirements-dev.txt) leaves an
+      # unmet or conflicting requirement; pip check fails on it.
+      - name: pip check
+        run: python -m pip check
+      # Imports vs. declared dependencies: an import of a package that isn't
+      # declared, or a declared one nothing imports. Settings in
+      # pyproject.toml ([tool.deptry]).
+      - name: deptry
+        run: deptry src
       # -rs lists every skip, and none is expected here: ffmpeg is present,
       # so a skip means a test quietly stopped running. Fail on it.
       - name: pytest (no skips allowed)

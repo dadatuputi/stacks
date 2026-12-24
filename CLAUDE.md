@@ -84,17 +84,18 @@ quickest real download to test with.
 
 ```bash
 pip install --require-hashes -r requirements-dev.txt   # the lock CI installs
-pip install --no-deps -e .
+pip install --no-deps --no-build-isolation -e .   # with the locked setuptools
+pip check          # the lock satisfies pyproject.toml
 pytest -q -rs      # all offline; the ffmpeg round-trip tests skip if ffmpeg is absent
 ruff check . && ruff format --check .   # both silent; config in pyproject.toml
 mypy               # checks src; config in pyproject.toml
-deptry .           # no missing, unused or transitive-only imports
+deptry src         # no missing, unused or transitive-only imports
 ```
 
-CI fails on any skipped test, any ruff or mypy finding, and an unformatted
-file. `requirements-dev.txt` is pip-compile output from pyproject.toml; after
-changing a dependency, regenerate it with the command in README.md
-("Development"), from Python 3.11.
+CI fails on any skipped test, any ruff, mypy, deptry or `pip check`
+finding, and an unformatted file. `requirements-dev.txt` is pip-compile
+output from pyproject.toml; after changing a dependency, regenerate it with
+the command in README.md ("Development"), from Python 3.11.
 
 Typing notes: mypy follows `audible` as untyped (its `Client.get`/`post`
 annotate `**kwargs` as `dict[str, Any]`, so every query parameter would be

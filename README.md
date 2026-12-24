@@ -61,7 +61,8 @@ is a layer on top.
 
 ## Requirements
 
-- Python 3.11+
+- Python 3.11 to 3.14. The `audible` releases stacks supports (0.11 to 0.13)
+  require Python below 3.15.
 - [ffmpeg](https://ffmpeg.org/) on `PATH`, version 4.4 or later. Current
   Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
   (its `-audible_key`/`-audible_iv` options); a build without them still
@@ -304,12 +305,13 @@ itself without resolving anything further:
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements-dev.txt
-pip install --no-deps -e .
+pip install --no-deps --no-build-isolation -e .   # builds with the locked setuptools
+pip check                     # the lock satisfies pyproject.toml
 
 pytest -q -rs                 # every test should run; -rs lists any skip
 ruff check . && ruff format --check .
 mypy                          # settings in pyproject.toml
-deptry .                      # imports vs. declared dependencies
+deptry src                    # imports vs. declared dependencies
 ```
 
 (`pip install -e ".[dev]"` also works; it resolves the newest versions that
