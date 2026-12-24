@@ -1,0 +1,58 @@
+import os
+import stat
+import sys
+
+import pytest
+
+from stacks import config
+
+posix = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership check")
+
+
+def test_new_override_is_created_owner_only(tmp_path, monkeypatch):
+    home = tmp_path / "a" / "b"
+    monkeypatch.setenv("STACKS_HOME", str(home))
+    assert config.home_dir() == home
+    assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
+
+
+def test_existing_override_is_not_chmodded(tmp_path, monkeypatch):
+    # e.g. STACKS_HOME pointed at a shared or synced folder: not ours to change
+    home = tmp_path / "mine"
+    home.mkdir()
+    os.chmod(home, 0o750)
+    monkeypatch.setenv("STACKS_HOME", str(home))
+    config.home_dir()
+    assert stat.S_IMODE(os.stat(home).st_mode) == 0o750
+
+
+def test_override_that_is_a_file_is_refused(tmp_path, monkeypatch):
+    f = tmp_path / "f"
+    f.write_text("x")
+    monkeypatch.setenv("STACKS_HOME", str(f))
+    with pytest.raises(config.HomeDirError, match="isn't a folder"):
+        config.home_dir()
+
+
+@posix
+def test_home_owned_by_another_user_is_refused(tmp_path, monkeypatch):
+    home = tmp_path / "theirs"
+    home.mkdir()
+    monkeypatch.setenv("STACKS_HOME", str(home))
+    monkeypatch.setattr(config.os, "getuid", lambda: os.stat(home).st_uid + 1)
+    with pytest.raises(config.HomeDirError, match="another user"):
+        config.home_dir()
+
+
+def test_cli_reports_home_dir_error_cleanly(tmp_path, monkeypatch, capsys):
+    from stacks import cli
+
+    f = tmp_path / "f"
+    f.write_text("x")
+    monkeypatch.setenv("STACKS_HOME", str(f))
+    monkeypatch.setattr(sys, "argv", ["stacks", "auth", "status"])
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    assert ei.value.code == 1
+    out = capsys.readouterr()
+    assert "isn't a folder" in " ".join((out.out + out.err).split())

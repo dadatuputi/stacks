@@ -10,20 +10,47 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 
+class HomeDirError(RuntimeError):
+    """The stacks home folder can't be used safely."""
+
+
 def home_dir() -> Path:
+    """The stacks home folder, created owner-only (0700) if missing: it holds
+    auth files with account tokens.
+
+    Only a folder stacks owns is tightened: one it just created, or the
+    default ``~/.stacks`` (older versions created it with the umask's mode).
+    An existing ``STACKS_HOME`` is the user's choice and is left as it is,
+    and one owned by another user is refused outright, since its owner could
+    read or replace the auth files in it."""
     override = os.environ.get("STACKS_HOME")
     root = Path(override).expanduser() if override else Path.home() / ".stacks"
-    # owner-only: it holds auth files with account tokens
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        if root.stat().st_mode & 0o077:
+        root.mkdir(mode=0o700, parents=True)
+        created = True
+    except FileExistsError:
+        created = False
+    try:
+        st = root.stat()
+    except OSError as e:
+        raise HomeDirError(f"can't use {root} as the stacks home folder: {e.strerror}") from None
+    if not stat.S_ISDIR(st.st_mode):
+        raise HomeDirError(f"{root} isn't a folder — set STACKS_HOME to a folder you own")
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        raise HomeDirError(
+            f"{root} belongs to another user (uid {st.st_uid}), who could read or replace your Audible "
+            "login there — set STACKS_HOME to a folder you own"
+        )
+    if (created or not override) and st.st_mode & 0o077:
+        try:
             root.chmod(0o700)
-    except OSError:
-        pass
+        except OSError:
+            pass
     return root
 
 

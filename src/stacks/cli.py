@@ -480,7 +480,7 @@ def doctor(
 def main() -> None:
     try:
         app(standalone_mode=True)
-    except auth_mod.AuthError as e:
+    except (auth_mod.AuthError, auth_mod.config.HomeDirError) as e:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(str(e))
