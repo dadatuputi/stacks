@@ -308,3 +308,13 @@ def test_organize_defaults_to_src_library(monkeypatch, tmp_path):
     assert r.exit_code == 0, r.output
     assert got["out"] == src / "Library"
     assert "PATH/Library" in CliRunner().invoke(cli.app, ["organize", "--help"]).output
+
+
+@pytest.mark.parametrize("status,code", [
+    ({"profile": "default", "signed_in": False, "locked": True, "path": "/x", "error": "bad password"}, 1),
+    ({"profile": "default", "signed_in": True, "path": "/x", "name": "n", "locale": "us"}, 0),
+    ({"profile": "default", "signed_in": False, "path": "/x"}, 0),
+])
+def test_auth_status_exits_one_when_the_login_cant_be_opened(monkeypatch, status, code):
+    monkeypatch.setattr(cli.auth_mod, "status", lambda profile: status)
+    assert CliRunner().invoke(cli.app, ["auth", "status"]).exit_code == code

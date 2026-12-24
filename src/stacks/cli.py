@@ -112,7 +112,11 @@ def auth_import(
 
 @auth_app.command("status")
 def auth_status(ctx: typer.Context):
-    render_auth_status(auth_mod.status(ctx.obj["profile"]))
+    """Show the saved login. Exits 1 when it exists but can't be opened."""
+    status = auth_mod.status(ctx.obj["profile"])
+    render_auth_status(status)
+    if status.get("locked"):
+        raise typer.Exit(1)
 
 
 @auth_app.command("logout")

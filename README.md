@@ -157,7 +157,8 @@ in these cases:
 |---|---|
 | `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
 | `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
-| `organize` | no file matched a book in the library; with `--apply`, a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `organize` | no file matched a book in the library; with `--apply`, a book couldn't be moved or copied into place, or a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `auth status` | a saved login exists but can't be opened (a mistyped password, a damaged file) |
 | `auth logout` | the device couldn't be deregistered (or the auth file couldn't be opened), so the auth file was kept; `--keep-device` just deletes it |
 | `metadata` | no `.m4b` file under the folder matched a book in the library; a book folder's sidecars couldn't be written |
 | `pdfs` | a companion PDF failed to download |
