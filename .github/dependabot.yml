@@ -1,6 +1,7 @@
 # Weekly update PRs, one per ecosystem per week (grouped), so CI and review
 # see each batch together. The workflows pin actions by commit SHA with the
-# tag in a comment; Dependabot updates both.
+# tag in a comment; Dependabot updates both. The pip entries watch the
+# package's own dependencies and the hash-pinned tools CI installs.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -16,4 +17,11 @@ updates:
       interval: weekly
     groups:
       python:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /.github/ci-tools
+    schedule:
+      interval: weekly
+    groups:
+      ci-tools:
         patterns: ["*"]
