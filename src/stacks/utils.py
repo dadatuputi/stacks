@@ -109,7 +109,12 @@ def _defuse_charrefs(s: str) -> str:
     ValueError past 4300 decimal digits. Any reference with more than 7
     significant decimal or 6 hex digits is above U+10FFFF, which decodes to
     U+FFFD anyway, so it becomes U+FFFD here; leading zeros of a long one are
-    dropped. Short references are left as they are."""
+    dropped. Short references are left as they are.
+
+    Only the decimal branch prevents an error: ``int()``'s digit limit
+    doesn't apply to base 16, so ``html.unescape`` already decodes a long
+    hex reference to U+FFFD. The hex branch is defensive only, and keeps
+    both forms handled the same way."""
 
     def fix(m: re.Match[str]) -> str:
         hexdigits, decimal, semi = m.groups()
@@ -191,40 +196,54 @@ def _escape_stray_lt(s: str) -> str:
     return re.sub("<", keep, s)
 
 
-#: Elements whose end tag ends a line of text, as ``<br>`` does.
-_BLOCK_ENDS = frozenset({"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
+#: Block elements: their start and end tags each begin a new line of text,
+#: unless the text so far already ends one.
+_BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6"})
 
 
 class _TextParser(HTMLParser):
     """Collects the text of a document: data as is (entities decoded once),
-    a line break for ``<br>`` and for the end tag of each element in
-    :data:`_BLOCK_ENDS`. A ``<br>`` right before such an end tag gives one
-    break, not two, as a browser shows it. Other tags, comments and
-    declarations are dropped. No tree is built, so time is linear in the
-    input."""
+    a line break for ``<br>``, and a line break at the start and end tag of
+    each element in :data:`_BLOCKS` unless the text already ends a line
+    there. So ``<p>a</p><p>b</p>`` and ``<li>One<br></li>`` give one break,
+    as a browser shows them, and ``Intro:<ul><li>A<li>B</ul>`` breaks
+    before each item even with no end tags. Whitespace-only data at the
+    start of a line (source indentation between blocks) is dropped, so it
+    adds no blank lines. Other tags, comments and declarations are dropped.
+    No tree is built, so time is linear in the input."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
-        self._after_br = False
+        #: True when the text so far is empty or ends in a newline followed
+        #: only by horizontal whitespace.
+        self._line_start = True
+
+    def _break(self) -> None:
+        if not self._line_start:
+            self.parts.append("\n")
+            self._line_start = True
 
     def handle_data(self, data: str) -> None:
+        if not data or (self._line_start and data.isspace()):
+            return
         self.parts.append(data)
-        self._after_br = False
+        stripped = data.rstrip()
+        self._line_start = "\n" in data[len(stripped) :]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "br":
             self.parts.append("\n")
-            self._after_br = True
+            self._line_start = True
+        elif tag in _BLOCKS:
+            self._break()
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in _BLOCK_ENDS:
-            if not self._after_br:
-                self.parts.append("\n")
-            self._after_br = False
+        if tag in _BLOCKS:
+            self._break()
 
 
 def _parse_text(s: str) -> str:
@@ -252,8 +271,11 @@ def strip_html(s: str | None) -> str:
     is never parsed again, so ``a &lt; b and c &gt; d`` comes out as
     ``a < b and c > d``.
 
-    ``<br>`` and the end of a ``<p>``, ``<div>``, ``<li>`` or heading
-    (``<h1>``-``<h6>``) become line breaks; other tags are dropped and their
+    ``<br>`` becomes a line break, and the start and end of a ``<p>``,
+    ``<div>``, ``<li>``, ``<ul>``, ``<ol>`` or heading (``<h1>``-``<h6>``)
+    begin a new line if the text doesn't already end one. Indentation and
+    trailing spaces around line breaks are removed, and source whitespace
+    between blocks adds no blank lines. Other tags are dropped and their
     text kept, and comments and declarations are dropped. Tags of
     raw-text elements (``<script>``, ``<style>``, ``<title>``, ...) are kept
     as text along with their contents, since parsing them as markup would
@@ -269,7 +291,10 @@ def strip_html(s: str | None) -> str:
             break
         current = text
         text = _parse_text(current)
-    return re.sub(r"\n{3,}", "\n\n", unescape_all(text)).strip()
+    # Horizontal whitespace next to a line break is indentation or trailing
+    # space from the source; whitespace inside a line is left alone.
+    text = "\n".join(line.strip() for line in unescape_all(text).split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 #: Stripped from path components by :func:`sanitize`: the bidi embeddings,

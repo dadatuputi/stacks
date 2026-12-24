@@ -49,7 +49,7 @@ def test_human_size_and_duration():
 @pytest.mark.parametrize(
     "raw, expected",
     [
-        ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry chase"),
+        ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry\nchase"),
         ("Proves that a &lt; b and c &gt; d always.", "Proves that a < b and c > d always."),
         ("<p>One</p><p>Two</p>", "One\nTwo"),
         ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
@@ -67,7 +67,7 @@ def test_human_size_and_duration():
         # Markup encoded twice is still stripped, and entities inside it decoded.
         ("&amp;lt;p&amp;gt;Deep &amp;amp;amp; down&amp;lt;/p&amp;gt;", "Deep & down"),
         # Raw-text elements are text, not markup, so they can't swallow the rest.
-        ("<!-- note --><script>x()</script><p>A<br>B</p>", "<script>x()</script>A\nB"),
+        ("<!-- note --><script>x()</script><p>A<br>B</p>", "<script>x()</script>\nA\nB"),
         # A > inside a quoted attribute value doesn't end the <br>.
         ('<p>a<br title="x>y">b</p>', "a\nb"),
         ("<p>a<br data-x='1>2'>b</p>", "a\nb"),
@@ -75,6 +75,22 @@ def test_human_size_and_duration():
         ("<ul><li>One</li><li>Two</li></ul>", "One\nTwo"),
         ("<ul><li>One<br></li><li>Two</li></ul>", "One\nTwo"),
         ("<h2>Title</h2><p>Body</p>", "Title\nBody"),
+        # Indented source HTML loses its indentation and adds no blank lines.
+        ("<ul>\n  <li>One</li>\n  <li>Two</li>\n</ul>", "One\nTwo"),
+        ("<div>\n\t<p>  First  </p>\n\n\t<p>Second</p>\n</div>", "First\nSecond"),
+        ("<p>a</p>\n\n<p>b</p>", "a\nb"),
+        ("Para one.<br>\n<br>\nPara two.", "Para one.\n\nPara two."),
+        # Whitespace inside a line is not touched.
+        ("<p>Spaced   out\ttext  here.</p>", "Spaced   out\ttext  here."),
+        ("Plain  text, no  tags.", "Plain  text, no  tags."),
+        # Block start tags begin a line too, so missing end tags still break.
+        ("Intro:<ul><li>A<li>B</ul>Outro", "Intro:\nA\nB\nOutro"),
+        ("Text<h3>Sub</h3>", "Text\nSub"),
+        ("Intro: <ol><li>A</li></ol>", "Intro:\nA"),
+        ("<p>a</p><p>b</p>", "a\nb"),
+        ("<p>a<br></p><p>b</p>", "a\nb"),
+        # Inline tags don't break.
+        ("<p>An <b>bold</b> and <i>italic</i> word.</p>", "An bold and italic word."),
         # A numeric reference too large for int() decodes to U+FFFD.
         ("a &#" + "9" * 5000 + "; b", "a \ufffd b"),
         ("a &#x" + "f" * 5000 + "; b", "a \ufffd b"),
@@ -126,6 +142,9 @@ def test_strip_html_keeps_text_after_raw_text_elements(first, expected):
         "<br>" * 50000,
         "&lt;p&gt;" * 50000,
         "<p>" * 60000 + "x" + "</p>" * 60000,
+        "<ul>" * 60000 + "x" + "</ul>" * 60000,
+        " " * 200000 + "x",
+        "\n " * 100000 + "<li>x",
         "<div>" * 60000 + "x" + "</div>" * 60000,
         "<li>" * 60000 + "x" + "</li>" * 60000,
         "<p>x</p>" * 60000,
