@@ -189,8 +189,9 @@ it differs from what stacks last wrote (`KEPT` lines; `--force` replaces it),
 a book placed without its cover image or companion PDF because that file
 couldn't be written, a book placed whose original couldn't be removed after a
 move across drives, an organized copy `--redownload` didn't replace because
-its file doesn't carry the book's ASIN (`WARN` lines), and files that `audit`
-couldn't read.
+stacks couldn't confirm the file there is the book, because it shares a folder
+with other books, or because the book is filed more than once (`WARN` lines),
+and files that `audit` couldn't read.
 
 ### Sign-in verification codes
 

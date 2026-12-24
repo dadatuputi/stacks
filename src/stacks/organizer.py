@@ -154,11 +154,20 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
             by_folder[m4b.parent].add(asin)
         else:
             unmatched.append(m4b)
-    library_root = any(m4b.parent != top for m4b in files)
+    library_root = any(m4b.parent != top for m4b in files) or _has_subfolders(top)
     targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items())
                if len(a) == 1 and not (f == top and library_root)]
     mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or (f == top and library_root)]
     return targets, unmatched, mixed
+
+
+def _has_subfolders(folder: Path) -> bool:
+    """Whether ``folder`` has a subfolder not named with a leading dot: books
+    there that aren't .m4b (an mp3 folder) still make it a library root."""
+    try:
+        return any(not p.name.startswith(".") and p.is_dir() for p in folder.iterdir())
+    except OSError:
+        return False
 
 
 @dataclass
@@ -349,23 +358,36 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def organized_copies(out_root: Path, asins) -> dict[str, Path]:
-    """ASIN -> the .m4b already filed in a book folder under ``out_root``
+def organized_copies(out_root: Path, asins, exclude=()) -> dict[str, list[Path]]:
+    """ASIN -> every .m4b already filed in a book folder under ``out_root``
     (anywhere below the top: a narrator, year or ``[ASIN]`` folder counts),
     for the books in ``asins``. Only the file's own ASIN (tag, else name)
-    counts, never a sidecar: this finds the copy ``replace`` may overwrite."""
+    counts, never a sidecar: these are the copies ``replace`` may overwrite.
+    Files that are one of ``exclude`` (the batch's own new downloads, which
+    may sit inside the out tree) are never a copy.
+
+    The tag is read for every file: it outranks the name, so a renamed file
+    whose name carries this ASIN may be another book, and a file named for
+    another ASIN may be this one."""
     wanted = set(asins)
     top = Path(out_root)
-    found: dict[str, Path] = {}
+    found: dict[str, list[Path]] = {}
     if not wanted or not top.is_dir():
         return found
+    exclude = [Path(x) for x in exclude]
     for m4b in m4b_files(top, recursive=True):
         if m4b.parent == top or m4b.is_symlink():
             continue
         asin = file_asin(m4b)
-        if asin in wanted and asin not in found:
-            found[asin] = m4b
+        if asin in wanted and not any(_same_file(m4b, x) for x in exclude):
+            found.setdefault(asin, []).append(m4b)
     return found
+
+
+def _only_this_book_in(folder: Path, asin: str) -> bool:
+    """Every .m4b in ``folder`` carries ``asin``: the folder's sidecars and
+    cover are this book's alone, so a replace may rewrite them."""
+    return all(file_asin(m4b) == asin for m4b in m4b_files(folder))
 
 
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
@@ -376,29 +398,67 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
     of the same book already in place (``download --redownload``), instead
     of leaving the source where it was. The copy replaced is the one filed
     anywhere under ``out_root`` whose own ASIN tag (or name) is this book's
-    (see :func:`organized_copies`); a sidecar alone never allows it.
+    (see :func:`organized_copies`); a sidecar alone never allows it. It is
+    replaced only when it is the one such copy that sits in a folder of its
+    own (no other book's .m4b beside it, whose sidecars and cover would be
+    overwritten); otherwise the copies are left, the source stays where it
+    is, and a ``WARNED`` line says why.
 
     A filesystem error for one book is logged and the run goes on, so the
     log of books already moved is never lost: a book that couldn't be placed
     is an ``UNPLACED`` failure, a PDF or cover that couldn't be written a
     ``WARNED`` line."""
     log: list[str] = []
-    copies = organized_copies(out_root, {e.asin for e in entries}) if replace else {}
+    copies = organized_copies(out_root, {e.asin for e in entries}, exclude=[e.src for e in entries]) if replace else {}
     for e in entries:
         try:
-            _apply_one(e, out_root, pdf_dir, write_cover, copy, force, replace, copies.get(e.asin), log)
+            _apply_one(e, out_root, pdf_dir, write_cover, copy, force, replace, copies.get(e.asin, []), log)
         except OSError as err:
             log.append(f"{UNPLACED}{out_root / e.dir / e.m4b_name}: couldn't {'copy' if copy else 'move'} "
                        f"{e.src.name} there ({_os_error(err)})")
     return log
 
 
+def _rel(p: Path, root: Path) -> str:
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def _old_copy(e: PlanEntry, out_root: Path, copies: list[Path], log: list[str]) -> tuple[Optional[Path], bool]:
+    """``(copy, found)``: the one organized copy of ``e``'s book that may be
+    replaced, if any, and whether any copy was found at all. Each copy that
+    can't be replaced is logged as a ``WARNED`` line."""
+    copies = [c for c in copies if not _same_file(e.src, c)]
+    if not copies:
+        return None, False
+    eligible = []
+    for c in copies:
+        if _only_this_book_in(c.parent, e.asin):
+            eligible.append(c)
+        else:
+            log.append(f"{WARNED}old copy at {_rel(c, out_root)} shares a folder with other books; not replaced "
+                       f"(the new download stays at {e.src})")
+    if len(eligible) == 1:
+        return eligible[0], True
+    if eligible:
+        log.append(f"{WARNED}{len(eligible)} copies of {e.asin} are filed; not replaced: "
+                   + ", ".join(_rel(c, out_root) for c in eligible) + f" (the new download stays at {e.src})")
+    return None, True
+
+
 def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
-               force: bool, replace: bool, old_copy: Optional[Path], log: list[str]) -> None:
-    """Place one book. With ``replace``, ``old_copy`` is the copy of this
+               force: bool, replace: bool, copies: list[Path], log: list[str]) -> None:
+    """Place one book. With ``replace``, ``copies`` are the copies of this
     book already filed under ``out_root`` (see :func:`organized_copies`):
-    the fresh file goes over it, wherever it is, rather than beside it."""
-    replaced = old_copy is not None and not _same_file(e.src, old_copy)
+    the fresh file goes over the one that may be replaced (see
+    :func:`_old_copy`), wherever it is, rather than beside it. If copies
+    exist but none may be replaced, the fresh file stays where it is."""
+    old_copy, found = _old_copy(e, out_root, copies, log) if replace else (None, False)
+    if found and old_copy is None:
+        return
+    replaced = old_copy is not None
     if replaced:
         d, dest = old_copy.parent, old_copy
     else:
@@ -427,7 +487,7 @@ def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cove
             if replace and not _same_file(e.src, dest):
                 # only a sidecar says the file there is this book: never
                 # overwrite on that alone
-                log.append(f"{WARNED}{dest}: not replaced, the file there doesn't carry this book's ASIN "
+                log.append(f"{WARNED}{dest}: not replaced: couldn't confirm the file there is this book "
                            f"({e.asin}); the new download stays at {e.src}")
             return
     # _place renames over an old copy: it's there until the new one is
