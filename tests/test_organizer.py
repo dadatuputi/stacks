@@ -81,7 +81,7 @@ def test_apply_plan_writes_abs_metadata_and_raw_dump(tmp_path):
     apply_plan(entries, out, pdf_dir=None, write_cover=False, copy=False)
     book_dir = out / entries[0].dir
 
-    assert json.loads((book_dir / "audible.json").read_text()) == item
+    assert json.loads((book_dir / "audible.json").read_text()) == item  # every key is a product field
     meta = json.loads((book_dir / "metadata.json").read_text())
     assert meta["authors"] == ["Bram Stoker"]
     assert meta["series"] == ["Classics #3"]

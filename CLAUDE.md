@@ -98,8 +98,13 @@ validator filters out non-strings, so `authors: [{name: ...}]` validated down
 to `[]` — ABS authoritatively setting every book's authors and series to empty.
 Reported against a real 261-book library.
 
-Now: the raw dump goes to `audible.json` (a name ABS ignores) and `absmeta.py`
-builds a real ABS-schema `metadata.json` alongside it. Things to keep in mind
+Now: the product fields go to `audible.json` (a name ABS ignores) and
+`absmeta.py` builds a real ABS-schema `metadata.json` alongside it. Since
+2026-12 `audible.json` holds only the keys in `absmeta.RAW_KEYS`, not the
+whole library item: the item also carries account data (order details,
+price, listening status, the user's own review) and ABS serves book folders
+to every user of the server. A key `build_metadata` or an ASIN reader starts
+using must be added to `RAW_KEYS`, or it will be missing from `audible.json`. Things to keep in mind
 when touching `absmeta.py`:
 
 - Only keys in `ABS_KEYS` may be written, in ABS's expected types — a wrong

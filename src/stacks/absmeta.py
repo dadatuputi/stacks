@@ -8,9 +8,9 @@ silently drops mismatches — a ``stringArray`` key holding objects validates
 down to ``[]``, which is not "ignored" but "authoritatively empty".
 
 So a raw Audible product dump written as ``metadata.json`` actively erases
-authors and series in ABS. This module keeps the raw dump (under the
-ABS-invisible name ``audible.json``) and additionally emits a real ABS
-``metadata.json`` built from it.
+authors and series in ABS. This module keeps the book's Audible product
+fields (under the ABS-invisible name ``audible.json``, see :data:`RAW_KEYS`)
+and additionally emits a real ABS ``metadata.json`` built from them.
 
 Only the keys in ``ABS_KEYS`` are ever written, in the types ABS expects:
 
@@ -33,10 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from .utils import atomic_write, read_json, read_small, release_date, strip_html, unescape_all, valid_asin, write_json
+from .utils import RELEASE_DATE_KEYS, atomic_write, read_json, read_small, release_date, strip_html, unescape_all, valid_asin, write_json
 
-#: Raw Audible product dump — deliberately *not* ``metadata.json``, so ABS
-#: ignores it entirely.
+#: The book's Audible product record — deliberately *not* ``metadata.json``,
+#: so ABS ignores it entirely.
 RAW_FILENAME = "audible.json"
 #: The ABS-schema sidecar.
 ABS_FILENAME = "metadata.json"
@@ -63,6 +63,24 @@ _SAFE_SEQUENCE = re.compile(r"^[^#\s]+$")
 _ABRIDGED_BY_FORMAT = {"abridged": True, "unabridged": False, "original_recording": False}
 
 _SUMMARY_KEYS = ("publisher_summary", "merchandising_summary", "extended_product_description")
+
+#: The only keys of a library item that go into ``audible.json``: product
+#: metadata, and exactly what :func:`build_metadata` and the ASIN readers in
+#: ``organizer`` use. A library item also carries the account's own data
+#: (``order_details``, ``price``, ``customer_rights``, ``listening_status``,
+#: ``provided_review``, ``percent_complete``...), and Audiobookshelf serves a
+#: book folder to every user of the server, so anything not listed here stays
+#: in the private library cache.
+RAW_KEYS = (
+    "asin", "title", "subtitle", "authors", "narrators", "series",
+    "publisher_name", *_SUMMARY_KEYS, *RELEASE_DATE_KEYS,
+    "isbn", "language", "is_adult_product", "format_type", "category_ladders",
+)
+
+
+def product_record(item: dict) -> dict:
+    """``item`` cut down to :data:`RAW_KEYS`: what ``audible.json`` holds."""
+    return {k: item[k] for k in RAW_KEYS if k in item}
 
 
 def _text(value: Any) -> Optional[str]:
@@ -368,9 +386,12 @@ class Sidecars:
 
 
 def write_sidecars(book_dir: Path, item: dict, chapters: Any = None, force: bool = False) -> Sidecars:
-    """Write ``audible.json`` (raw dump) and ``metadata.json`` (ABS schema).
+    """Write ``audible.json`` (the product record) and ``metadata.json`` (ABS
+    schema).
 
-    ``audible.json`` is stacks' own file and is always rewritten.
+    ``audible.json`` is stacks' own file and is always rewritten, with only
+    the product fields in :data:`RAW_KEYS`: an older one that still holds the
+    whole library item, account data included, is replaced on the next run.
     ``metadata.json`` is shared with Audiobookshelf, which writes it too when
     "store metadata with item" is on, and with anyone who edits it by hand —
     so an existing one is replaced only when it is stacks' own unedited work
@@ -389,7 +410,7 @@ def write_sidecars(book_dir: Path, item: dict, chapters: Any = None, force: bool
         # what stacks built from the audible.json that was there"
         if not _ours(book_dir, read_small(meta_path), read_json(raw_path), valid_asin(item.get("asin"))):
             kept = KEPT_REASON
-    raw = write_json(raw_path, item)
+    raw = write_json(raw_path, product_record(item))
     if kept:
         return Sidecars(raw, None, kept)
     data = json.dumps(build_metadata(item, chapters), indent=1, ensure_ascii=False).encode("utf-8")

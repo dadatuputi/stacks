@@ -403,7 +403,7 @@ def metadata(
     """Write Audiobookshelf sidecars next to every .m4b in a folder tree.
 
     Each book folder gets a `metadata.json` in Audiobookshelf's schema plus the
-    full Audible record as `audible.json`. `stacks organize` already does this;
+    book's Audible product fields as `audible.json`. `stacks organize` already does this;
     run this command to refresh a library in place — in particular to repair
     one organized by stacks <= 0.1.0, which wrote the raw Audible dump *as*
     `metadata.json`, where Audiobookshelf read it as authoritative and blanked
