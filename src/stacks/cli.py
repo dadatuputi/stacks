@@ -289,7 +289,10 @@ def enrich(
     force_covers: bool = typer.Option(False, help="Replace existing covers even if not smaller."),
     cover_size: int = typer.Option(2400, min=100, max=4000, help="Cover width to ask Audible for, in pixels."),
 ):
-    """Match local .m4b files to your Audible library and stamp full metadata."""
+    """Match local .m4b files to your Audible library and stamp full metadata.
+
+    Files are edited in place, and growing the tags can move the audio within
+    the file: back up books you have no other copy of first."""
     items = catalog.load_cached_items()
     if not items:
         error("no cached library — run `stacks library sync` first")

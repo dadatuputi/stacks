@@ -318,3 +318,8 @@ def test_organize_defaults_to_src_library(monkeypatch, tmp_path):
 def test_auth_status_exits_one_when_the_login_cant_be_opened(monkeypatch, status, code):
     monkeypatch.setattr(cli.auth_mod, "status", lambda profile: status)
     assert CliRunner().invoke(cli.app, ["auth", "status"]).exit_code == code
+
+
+def test_enrich_help_says_files_are_edited_in_place():
+    out = " ".join(CliRunner().invoke(cli.app, ["enrich", "--help"]).output.split())
+    assert "edited in place" in out and "back up" in out

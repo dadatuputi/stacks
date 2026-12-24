@@ -42,6 +42,12 @@ your Audible library, downloaded · decrypted · tagged · shelved
   and removes everything. The Audible rating is now stored as
   `AUDIBLE_RATING`; the old `RATING` atom stacks wrote is removed on the next
   run, and a `RATING` from another tool is left alone.
+  Enrich edits each file in place, with no copy kept. When the new tags
+  don't fit in the room the file has for them, the tagging library
+  ([mutagen](https://mutagen.readthedocs.io/)) moves the audio further into
+  the file to make space, and a crash or power cut during that move can leave
+  the book damaged. Back up files you have no other copy of before you enrich
+  them; a book downloaded with stacks can be downloaded again.
 - **Organize** — lays files out as `Author/Author - Title/`, resolving
   same-author/same-title collisions with a narrator → year → ASIN ladder and
   merging author-name variants (`J.R.R. Tolkien` / `J. R. R. Tolkien`) through
