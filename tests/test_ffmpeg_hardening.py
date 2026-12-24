@@ -48,6 +48,20 @@ def test_more_than_two_channels_fails(tmp_path):
 
 
 @needs_ffmpeg
+def test_multichannel_drm_free_book_passes(tmp_path):
+    downloader._verify_decodes(_make(tmp_path / "six.m4b", channels=6, seconds=2), codec="MP3")
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("codec,blames_key", [("AAXC", True), ("AAX_22_64", True), ("MP3", False)])
+def test_decode_failure_message_fits_the_format(tmp_path, codec, blames_key):
+    bad = _garble_audio(_make(tmp_path / "bad.m4b"))
+    with pytest.raises(downloader.DownloadError, match="decode") as ei:
+        downloader._verify_decodes(bad, codec=codec)
+    assert ("key" in str(ei.value)) is blames_key
+
+
+@needs_ffmpeg
 def test_no_audio_stream_fails(tmp_path):
     f = tmp_path / "v.mp4"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=16x16:d=1",

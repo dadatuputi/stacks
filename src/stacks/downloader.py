@@ -277,15 +277,18 @@ def _audio_codec(path: Path) -> Optional[str]:
 VERIFY_SECONDS = 30
 
 
-def _verify_decodes(path: Path) -> None:
-    """Prove the output is real audio, not a well-formed container around
-    still-encrypted bytes. A wrong key passes ffprobe (the container metadata
-    is intact) but decodes as errors or ~27-channel garbage, so decode the
-    first ``VERIFY_SECONDS`` and check the channel count."""
+def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
+    """Prove the output is real audio. For AAX/AAXC that means not a
+    well-formed container around still-encrypted bytes: a wrong key passes
+    ffprobe (the container metadata is intact) but decodes as errors or
+    ~27-channel garbage, so for those the channel count is checked too. Every
+    format has its first ``VERIFY_SECONDS`` decoded; a DRM-free book may
+    legitimately be multichannel, so it gets only that check."""
+    encrypted = codec.upper().startswith("AAX")
     channels = _probe_audio(path, "channels")
     if channels is None or not channels.isdigit():
-        raise DownloadError("decrypted file has no readable audio stream")
-    if int(channels) > 2:
+        raise DownloadError("downloaded file has no readable audio stream")
+    if encrypted and int(channels) > 2:
         raise DownloadError(f"decrypted audio has {channels} channels — the decryption key was likely wrong")
     proc = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
@@ -293,7 +296,10 @@ def _verify_decodes(path: Path) -> None:
         capture_output=True, text=True,
     )
     if proc.returncode != 0 or proc.stderr.strip():
-        raise DownloadError(f"decrypted audio doesn't decode cleanly: {proc.stderr.strip()[-300:] or 'ffmpeg failed'}")
+        detail = proc.stderr.strip()[-300:] or "ffmpeg failed"
+        if encrypted:
+            raise DownloadError(f"decrypted audio doesn't decode cleanly (the decryption key was likely wrong): {detail}")
+        raise DownloadError(f"downloaded audio doesn't decode cleanly (a damaged or unsupported file): {detail}")
 
 
 def _has_titled_chapters(path: Path) -> bool:
@@ -424,7 +430,7 @@ def download_one(
             _stream_to_file(target.url, raw_path, on_progress=on_progress, cancel=cancel)
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
-            _verify_decodes(tmp_out)
+            _verify_decodes(tmp_out, target.codec)
 
             if fix_chapters and not _has_titled_chapters(tmp_out):
                 try:
