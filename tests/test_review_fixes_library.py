@@ -6,7 +6,7 @@ import httpx
 
 import pytest
 
-from stacks import absmeta, api, audit, catalog, config, doctor, matcher, organizer
+from stacks import absmeta, api, audit, catalog, config, doctor, organizer
 from stacks.utils import strip_html
 
 
@@ -51,7 +51,6 @@ def test_missing_ffprobe_does_not_crash(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", boom)
     f = tmp_path / "x.m4b"
     f.write_bytes(b"x")
-    assert matcher.probe_duration_minutes(f) is None
     assert "ffprobe unavailable" in audit.inspect(f)["error"]
 
 
@@ -71,7 +70,7 @@ class _FakeClient:
                 self.flaky[g] -= 1
                 raise RuntimeError("429")
             return {"items": []}
-        return {"items": [{"asin": "B1", "title": "One"}]}
+        return {"items": [{"asin": "B000000001", "title": "One"}]}
 
 
 @pytest.fixture
@@ -83,11 +82,11 @@ def stacks_home(tmp_path, monkeypatch):
 
 def test_damaged_cache_is_refetched_and_written_atomically(stacks_home):
     cache = config.library_cache_file()
-    cache.write_text('{"items": [{"asin": "B1"')  # truncated by an interrupted sync
+    cache.write_text('{"items": [{"asin": "B000000001"')  # truncated by an interrupted sync
     items = api.fetch_library(_FakeClient())
-    assert [i["asin"] for i in items] == ["B1"]
-    assert json.loads(cache.read_text())["items"][0]["asin"] == "B1"
-    assert not cache.with_suffix(".json.tmp").exists()
+    assert [i["asin"] for i in items] == ["B000000001"]
+    assert json.loads(cache.read_text())["items"][0]["asin"] == "B000000001"
+    assert [p.name for p in cache.parent.iterdir() if p.name.endswith(".tmp")] == []
 
 
 def test_probe_groups_drops_only_rejected_names(stacks_home):
@@ -105,14 +104,14 @@ def test_probe_groups_raises_on_persistent_failure(stacks_home):
 def test_doctor_fails_when_missing_dir_cannot_be_created(tmp_path, monkeypatch):
     volumes = tmp_path / "Volumes"
     volumes.mkdir()
-    real_touch = Path.touch
+    real_tmp = doctor.tempfile.TemporaryFile
 
-    def touch(self, *a, **k):
-        if self.parent == volumes:
+    def temporary_file(*a, dir=None, **k):
+        if Path(dir) == volumes:
             raise PermissionError(13, "Permission denied")
-        return real_touch(self, *a, **k)
+        return real_tmp(*a, dir=dir, **k)
 
-    monkeypatch.setattr(Path, "touch", touch)
+    monkeypatch.setattr(doctor.tempfile, "TemporaryFile", temporary_file)
     c = doctor.check_download_dir(str(volumes / "Drive" / "Audiobooks"))
     assert c.status == "fail" and "can't be created" in c.detail
 

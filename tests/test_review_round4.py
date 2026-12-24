@@ -23,7 +23,6 @@ def test_profiles_have_separate_library_caches(home):
     config.set_profile("spouse")
     assert config.library_cache_file() != default_cache
     assert config.chapters_cache_file().parent == config.library_cache_file().parent
-    assert config.activation_bytes_file() != home / "activation_bytes"
     assert catalog.load_cached_items() == []
     config.library_cache_file().write_text('{"items": [{"asin": "B1"}]}')
 
@@ -74,7 +73,7 @@ def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch):
         f.add_tags()
     f.tags["covr"] = [MP4Cover(png(3000, b"custom"), imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), "image/png", (2400, 2400)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), (2400, 2400)))
     item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
 
     changed = tagger.stamp(book, item, tagger.TagOptions(force=True))

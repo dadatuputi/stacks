@@ -78,7 +78,7 @@ def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch):
         f.add_tags()
     f.tags["covr"] = [MP4Cover(png(b"old"), imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(b"new"), "image/png", (100, 100)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(b"new"), (100, 100)))
     item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
 
     tagger.stamp(book, item, tagger.TagOptions())

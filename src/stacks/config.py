@@ -10,22 +10,77 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 
 
+class HomeDirError(RuntimeError):
+    """The stacks home folder can't be used safely."""
+
+
 def home_dir() -> Path:
+    """The stacks home folder, created owner-only (0700) if missing: it holds
+    auth files with account tokens.
+
+    Only a folder stacks owns is tightened: one it just created, or the
+    default ``~/.stacks`` (older versions created it with the umask's mode).
+    An existing ``STACKS_HOME`` is the user's choice and is left as it is,
+    and one owned by another user is refused outright, since its owner could
+    read or replace the auth files in it."""
     override = os.environ.get("STACKS_HOME")
     root = Path(override).expanduser() if override else Path.home() / ".stacks"
-    # owner-only: it holds auth files with account tokens
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        if root.stat().st_mode & 0o077:
+        root.mkdir(mode=0o700, parents=True)
+        created = True
+    except FileExistsError:
+        created = False
+    try:
+        st = root.stat()
+    except OSError as e:
+        raise HomeDirError(f"can't use {root} as the stacks home folder: {e.strerror}") from None
+    if not stat.S_ISDIR(st.st_mode):
+        raise HomeDirError(f"{root} isn't a folder — set STACKS_HOME to a folder you own")
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        raise HomeDirError(
+            f"{root} belongs to another user (uid {st.st_uid}), who could read or replace your Audible "
+            "login there — set STACKS_HOME to a folder you own"
+        )
+    if (created or not override) and st.st_mode & 0o077:
+        try:
             root.chmod(0o700)
-    except OSError:
-        pass
+        except OSError:
+            pass
+    if not created:
+        _remove_legacy_key_files(root)
     return root
+
+
+#: Home folders already swept for legacy key files in this process.
+_swept: set[Path] = set()
+
+
+def _remove_legacy_key_files(root: Path) -> None:
+    """Delete the account activation-bytes files older versions cached in the
+    home folder (``activation_bytes``, ``activation_bytes-<profile>``). They
+    are account key material and nothing reads them any more. Best-effort,
+    once per folder per run; only regular files with exactly those names."""
+    if root in _swept:
+        return
+    _swept.add(root)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for p in entries:
+        if not (p.name == "activation_bytes" or p.name.startswith("activation_bytes-")):
+            continue
+        try:
+            if stat.S_ISREG(p.lstat().st_mode):
+                p.unlink()
+        except OSError:
+            pass
 
 
 def auth_file(profile: str = "default") -> Path:
@@ -38,7 +93,7 @@ def cache_dir() -> Path:
     return d
 
 
-#: The profile whose per-account files (library, chapters, activation bytes)
+#: The profile whose per-account files (library, chapters)
 #: are in use. Set once per run by the CLI from --profile.
 _active_profile = "default"
 
@@ -86,13 +141,6 @@ def pdf_cache_dir() -> Path:
     d = cache_dir() / "pdfs"
     d.mkdir(parents=True, exist_ok=True)
     return d
-
-
-def activation_bytes_file() -> Path:
-    # activation bytes belong to an account, like the library
-    if _active_profile == "default":
-        return home_dir() / "activation_bytes"
-    return home_dir() / f"activation_bytes-{_active_profile}"
 
 
 def log_file() -> Path:

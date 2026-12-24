@@ -68,6 +68,7 @@ def test_other_edition_on_disk_gets_asin_name(tmp_path, fake_mp3_download):
 
     again = downloader.download_one(None, None, DUNE, dest, fix_chapters=False)
     assert again.error == "already downloaded" and again.path == first.path
+    assert again.existing and not first.existing and not second.existing
 
 
 def test_force_replaces_an_existing_file(tmp_path, fake_mp3_download):
@@ -78,7 +79,7 @@ def test_force_replaces_an_existing_file(tmp_path, fake_mp3_download):
 
     assert downloader.download_one(None, None, DUNE, dest, fix_chapters=False).error == "already downloaded"
     r = downloader.download_one(None, None, DUNE, dest, fix_chapters=False, force=True)
-    assert r.ok and r.error is None and _codec(broken) == "aac"
+    assert r.ok and r.error is None and not r.existing and _codec(broken) == "aac"
 
 
 def test_download_many_dedupes_and_names_editions(tmp_path, fake_mp3_download, monkeypatch):

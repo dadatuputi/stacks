@@ -24,32 +24,57 @@ def _ffprobe(p: Path) -> dict:
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
-            capture_output=True, text=True,
+            capture_output=True, text=True, errors="replace",
         )
     except OSError as e:  # ffprobe not installed
         return {"_error": f"ffprobe unavailable: {e.strerror or e}"}
     if r.returncode:
-        return {"_error": r.stderr.strip()[:200]}
-    return json.loads(r.stdout)
+        return {"_error": r.stderr.strip()[:200] or f"ffprobe exited {r.returncode}"}
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        return {"_error": "ffprobe output was not JSON"}
+    return d if isinstance(d, dict) else {"_error": "ffprobe output was not a JSON object"}
+
+
+def _dicts(value) -> list[dict]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
 
 def inspect(p: Path) -> dict:
-    out = {"file": p.name, "size": p.stat().st_size}
+    """One file's report. Never raises for a bad file: a broken symlink, an
+    unreadable file or ffprobe output missing the usual keys becomes an
+    ``error`` entry, so one file can't abort an audit of a whole library."""
+    try:
+        return _inspect(p)
+    except Exception as e:  # noqa: BLE001 — report the file, keep auditing
+        return {"file": p.name, "error": f"{type(e).__name__}: {e}"[:200]}
+
+
+def _inspect(p: Path) -> dict:
+    try:
+        out = {"file": p.name, "size": p.stat().st_size}
+    except OSError as e:  # e.g. a symlink whose target is gone
+        return {"file": p.name, "error": f"unreadable: {e.strerror or e}"}
     d = _ffprobe(p)
     if "_error" in d:
         out["error"] = d["_error"]
         return out
 
-    chapters = d.get("chapters") or []
+    chapters = _dicts(d.get("chapters"))
     out["chapters"] = len(chapters)
     out["chapter_titles"] = sum(1 for c in chapters if (c.get("tags") or {}).get("title"))
     if chapters:
         out["first_chapter"] = (chapters[0].get("tags") or {}).get("title")
 
-    streams = d.get("streams") or []
-    out["audio"] = [s["codec_name"] for s in streams if s["codec_type"] == "audio"]
-    out["video"] = [s["codec_name"] for s in streams if s["codec_type"] == "video"]
-    out["duration_h"] = round(float(d["format"].get("duration", 0)) / 3600, 2)
+    streams = _dicts(d.get("streams"))
+    out["audio"] = [s.get("codec_name") or "?" for s in streams if s.get("codec_type") == "audio"]
+    out["video"] = [s.get("codec_name") or "?" for s in streams if s.get("codec_type") == "video"]
+    fmt = d.get("format") if isinstance(d.get("format"), dict) else {}
+    try:
+        out["duration_h"] = round(float(fmt.get("duration") or 0) / 3600, 2)
+    except (TypeError, ValueError):
+        out["duration_h"] = 0.0
 
     try:
         t = MP4(p).tags or {}

@@ -16,7 +16,7 @@ from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
 from rich.text import Text
 
-from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
+from . import api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
 from .config import Quality, Settings, pdf_cache_dir
 from .session import open_session
 from .ui import (THEME, banner, console, detail_line, download_progress, error, info, literal, make_table, panel, plain, print_traceback,
@@ -456,10 +456,13 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
         tag_failed = []
         with step_progress("Stamping metadata") as p:
             t = p.add_task("tag", total=len(downloaded))
-            opts = tagger.TagOptions()
+            # A fresh download carries whatever ffmpeg copied from Audible's
+            # container, so it is stamped with force. A file that was already
+            # on disk may hold the user's own edits: stamp it without force.
+            fresh, existing = tagger.TagOptions(force=True), tagger.TagOptions()
             for r, item in downloaded:
                 try:
-                    tagger.stamp(r.path, item, opts)
+                    tagger.stamp(r.path, item, existing if r.existing else fresh)
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     tag_failed.append((r.title, str(e)))
                 p.advance(t)
@@ -506,9 +509,21 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
             error(f"organizing failed: {plain(e)}")
             run.step_failures.append(f"organizing: {strip_control(e)}")
         else:
-            success(f"organized {len(entries)} book(s)")
+            problems = organizer.problems(log)
+            failures = organizer.failures(log)
+            done = f"organized {len(entries) - organizer.skipped_count(log)} book(s)"
+            if failures:
+                error(f"{done}; couldn't write sidecars for {len(failures)}")
+            else:
+                success(done)
             for line in log:
-                console.print(literal(f"    {line}", style="dim"))
+                if line not in problems:
+                    console.print(literal(f"    {line}", style="dim"))
+            # a skipped book or a kept metadata.json is a warning; a sidecar
+            # that couldn't be written is a failure of the run
+            for line in problems:
+                warn(plain(line))
+            run.step_failures += [f"organizing: {strip_control(line)}" for line in failures]
 
     return run
 
@@ -530,20 +545,21 @@ def _menu_enrich(settings: Settings) -> None:
         warn("no cached library — run 'Refresh library cache' first")
         return
 
+    force = bool(_confirm("Overwrite tags you've edited? (like --force)", default=False))
     dry_run = _confirm("Dry run first (show what would change, write nothing)?", default=True)
-    _run_enrich(d, items, dry_run)
+    _run_enrich(d, items, dry_run, force)
     if dry_run and _confirm("Apply for real now?", default=False):
-        _run_enrich(d, items, False)
+        _run_enrich(d, items, False, force)
 
 
-def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
+def _run_enrich(directory: Path, items: list[dict], dry_run: bool, force: bool = False) -> None:
     by_asin, by_title = matcher.build_index(items)
     files = sorted(directory.glob("*.m4b"))
     if not files:
         warn(f"no .m4b files in {plain(directory)}")
         return
 
-    opts = tagger.TagOptions(dry_run=dry_run)
+    opts = tagger.TagOptions(dry_run=dry_run, force=force)
     failed: list = []
     matched, unmatched = 0, []
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
@@ -575,6 +591,8 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
 
 # ------------------------------------------------------------------ organize
 
+_FORCE_PROMPT = "Replace any metadata.json that differs from what stacks last wrote (e.g. edited in Audiobookshelf)?"
+
 
 def _menu_organize(settings: Settings) -> None:
     src = _text("Folder of .m4b files to organize:", default=settings.download_dir)
@@ -597,9 +615,7 @@ def _menu_organize(settings: Settings) -> None:
     if not aliases and _confirm("No author-alias file yet — suggest one now?", default=True):
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
-        import json
-
-        suggested_path.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
+        organizer.write_suggested_aliases(suggested_path, suggested)
         info(f"wrote {len(suggested)} proposed merges to {plain(suggested_path)} — review, then rename to author_aliases.json")
 
     files, unmatched = {}, []
@@ -624,8 +640,11 @@ def _menu_organize(settings: Settings) -> None:
     if not _confirm(f"Move {len(entries)} book(s) into {strip_control(out_dir)}?", default=False):
         return
     copy = _confirm("Copy instead of move (uses ~2x disk, leaves originals in place)?", default=False)
-    organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy)
-    success(f"organized {len(entries)} book(s) into {plain(out_dir)}")
+    force = _confirm(_FORCE_PROMPT, default=False)
+    log = organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy, force=force)
+    for line in organizer.problems(log):
+        warn(plain(line))
+    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {plain(out_dir)}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -644,18 +663,23 @@ def _menu_metadata(profile: str) -> None:
 
     items = _ensure_library(profile)
     by_asin = {i["asin"]: i for i in items}
+    force = _confirm(_FORCE_PROMPT, default=False)
 
     with console.status(f"Writing metadata.json + audible.json under {plain(root)}...", spinner="dots12"):
         targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
-        for folder, item in targets:
-            absmeta.write_sidecars(folder, item)
-    written = len(targets)
+        written, kept, failed = organizer.write_metadata(targets, force=force)
+
+    if kept:
+        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
+             "re-run and answer yes to replace them")
+    for folder, reason in failed:
+        warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match — enrich them first")
-    if not written:
+    if not targets:
         error(f"no matching .m4b files under {plain(root)}")
         return
     success(f"wrote metadata.json + audible.json for {written} book(s)")
@@ -732,6 +756,11 @@ def _menu_audit(settings: Settings) -> None:
         style = "success" if n == s["total_files"] else ("warn" if n else "danger")
         table.add_row(literal(label), f"[{style}]{n}/{s['total_files']}[/{style}]")
     console.print(table)
+
+    if s["errors"]:
+        warn(f"{len(s['errors'])} unreadable file(s):")
+        for name, why in s["errors"][:10]:
+            console.print(detail_line(name, why, style="dim"))
 
     if s["no_chapters"]:
         warn(f"{len(s['no_chapters'])} file(s) with no chapters:")

@@ -17,8 +17,8 @@ from typing import List, Optional
 import typer
 from rich.text import Text
 
-from . import __version__, absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
-from .config import Quality, Settings, pdf_cache_dir
+from . import __version__, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
+from .config import HomeDirError, Quality, Settings, pdf_cache_dir
 from .session import open_session
 from .ui import (console, detail_line, error, info, literal, make_table, panel, plain, print_traceback, render_doctor, step_progress,
                  strip_control, success, warn)
@@ -270,7 +270,10 @@ def download(
 def enrich(
     path: Path = typer.Argument(..., **_DIR, help="Folder of .m4b files to match + tag."),
     dry_run: bool = typer.Option(False, "--dry-run"),
-    force: bool = typer.Option(False, help="Overwrite tags that already have a value."),
+    force: bool = typer.Option(False, help=(
+        "Overwrite tags that already have a value, and remove series tags you set by hand when the book "
+        "has left its series. Without it only missing tags are filled in, "
+        "except the ASIN, album, grouping and series tags, which always follow your library.")),
     covers: bool = typer.Option(True, help="Fetch/upgrade cover art."),
     force_covers: bool = typer.Option(False, help="Replace existing covers even if not smaller."),
     cover_size: int = typer.Option(2400, min=100, max=4000, help="Cover width to ask Audible for, in pixels."),
@@ -331,6 +334,7 @@ def organize(
     apply_: bool = typer.Option(False, "--apply", help="Actually move/copy files. Without this, only a plan is printed."),
     copy: bool = typer.Option(False, help="Copy instead of move."),
     cover_file: bool = typer.Option(True, help="Extract a cover.jpg/png alongside each book."),
+    force: bool = typer.Option(False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."),
 ):
     """Lay out .m4b files as Author/Author - Title/, resolving collisions."""
     out = out or path / "Library"
@@ -342,7 +346,7 @@ def organize(
     if suggest_aliases:
         suggested = organizer.suggest_aliases(items)
         dest = path / "author_aliases.suggested.json"
-        dest.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
+        organizer.write_suggested_aliases(dest, suggested)
         success(f"wrote {len(suggested)} proposed merges to {plain(dest)}")
         return
 
@@ -371,8 +375,12 @@ def organize(
     if not apply_:
         info("dry run — pass --apply to actually move files")
         return
-    organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy)
-    success(f"organized {len(entries)} book(s) into {plain(out)}")
+    log = organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
+    for line in organizer.problems(log):
+        warn(plain(line))
+    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {plain(out)}")
+    if organizer.failures(log):
+        raise typer.Exit(1)
 
 
 # ------------------------------------------------------------------ metadata
@@ -381,6 +389,7 @@ def organize(
 @app.command()
 def metadata(
     path: Path = typer.Argument(..., **_DIR, help="An organized library, or any folder tree containing .m4b files."),
+    force: bool = typer.Option(False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."),
 ):
     """Write Audiobookshelf sidecars next to every .m4b in a folder tree.
 
@@ -398,19 +407,24 @@ def metadata(
     by_asin = {i["asin"]: i for i in items}
 
     targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
-    for folder, item in targets:
-        absmeta.write_sidecars(folder, item)
-    written = len(targets)
+    written, kept, failed = organizer.write_metadata(targets, force=force)
+    if kept:
+        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
+             "use --force to replace: " + ", ".join(plain(f) for f in kept[:5]))
+    for folder, reason in failed:
+        warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
              + ", ".join(plain(f) for f in mixed[:5]))
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(plain(p.name) for p in unmatched[:5]))
-    if not written:
+    if not targets:
         error(f"no matching .m4b files under {plain(path)}")
         raise typer.Exit(1)
     success(f"wrote metadata.json + audible.json for {written} book(s)")
+    if failed:
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------- pdfs
@@ -475,6 +489,8 @@ def audit(
     for label, n in s["tag_coverage"].items():
         table.add_row(literal(label), f"{n}/{s['total_files']}")
     console.print(table)
+    for name, why in s["errors"][:20]:
+        warn(f"unreadable: {plain(name)} — {plain(why)}")
 
     if json_out:
         json_out.write_text(json.dumps(rows, indent=1, ensure_ascii=False))
@@ -499,7 +515,7 @@ def doctor(
 def main() -> None:
     try:
         app(standalone_mode=True)
-    except auth_mod.AuthError as e:
+    except (auth_mod.AuthError, HomeDirError) as e:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(plain(e))

@@ -96,7 +96,7 @@ def test_pdf_cookies_only_go_to_audible(tmp_path, monkeypatch):
     real_client = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="com"), website_cookies={"session-token": '"abc"'})
-    ok, how = api.fetch_companion_pdf(auth, {"asin": "B1", "pdf_url": "https://cdn.example.net/b1.pdf"}, tmp_path / "b1.pdf")
+    ok, how = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b1.pdf"}, tmp_path / "b1.pdf")
 
     assert ok, how
     assert seen[0] == ("www.audible.com", "session-token=abc")

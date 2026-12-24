@@ -79,7 +79,7 @@ def test_check_auth_no_file_fails(tmp_path):
 
 def test_check_auth_encrypted_is_warn_not_fail(tmp_path):
     path = tmp_path / "auth.json"
-    path.write_text("{}")
+    path.write_text('{"ciphertext": "AAAA", "salt": "BBBB", "iv": "CCCC"}')  # audible's json encryption
 
     def loader(_):
         raise ValueError("encrypted")

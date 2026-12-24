@@ -31,7 +31,14 @@ your Audible library, downloaded · decrypted · tagged · shelved
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. The album tag is the book's own title, so players
   that group by album keep each book separate; the series goes in the grouping
-  tag as `"Redwall #2"`, the form Audiobookshelf uses.
+  tag as `"Redwall #2"`, the form Audiobookshelf uses. Re-running enrich
+  without `--force` only fills in missing tags, so hand edits such as a
+  title or author are kept. The ASIN, album, grouping and series tags always
+  follow your library, but when a book leaves its series only the series tags
+  stacks wrote are removed; ones you set by hand stay. `--force` overwrites
+  and removes everything. The Audible rating is now stored as
+  `AUDIBLE_RATING`; the old `RATING` atom stacks wrote is removed on the next
+  run, and a `RATING` from another tool is left alone.
 - **Organize** — lays files out as `Author/Author - Title/`, resolving
   same-author/same-title collisions with a narrator → year → ASIN ladder and
   merging author-name variants (`J.R.R. Tolkien` / `J. R. R. Tolkien`) through
@@ -95,7 +102,7 @@ stacks library sync                        # cache the library (also runs on fir
 stacks library list --search "sanderson"   # browse the cache
 
 stacks download --all --out ~/Audiobooks   # download everything
-stacks download B002V1O3XG B00ABCXYZ       # specific ASINs
+stacks download B002V1O3XG B00ABCXYZ0      # specific ASINs
 stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
@@ -141,10 +148,10 @@ in these cases:
 
 | Command | Exits 1 when |
 |---|---|
-| `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book; an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
-| `enrich` | a matched file couldn't be tagged; the folder has no `.m4b` files |
-| `organize` | no file matched a book in the library |
-| `metadata` | no `.m4b` file under the folder matched a book in the library |
+| `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
+| `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
+| `organize` | no file matched a book in the library; with `--apply`, a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `metadata` | no `.m4b` file under the folder matched a book in the library; a book folder's sidecars couldn't be written |
 | `pdfs` | a companion PDF failed to download |
 | `audit` | the folder has no `.m4b` files |
 | `doctor` | a check failed (warnings alone exit 0) |
@@ -153,11 +160,15 @@ in these cases:
 
 `enrich`, `organize`, `metadata`, `pdfs` and `library list` also exit 1 when
 there is no cached library yet. Any command exits 1 when its saved login can't
-be opened (for example, a mistyped auth-file password) or an unexpected error
-occurs. Some things are reported without changing the exit status: books
-skipped because they are already on disk, files that `enrich` couldn't match
-to a book, files that `organize` or `metadata` couldn't match while others did
-match, and files that `audit` couldn't read.
+be opened (for example, a mistyped auth-file password), when the stacks home
+folder can't be used safely (for example, it belongs to another user), or when
+an unexpected error occurs. Some things are reported without changing the exit
+status: books skipped because they are already on disk, files that `enrich`
+couldn't match to a book, files that `organize` or `metadata` couldn't match
+while others did match, books `organize` left in place because their
+destination holds another book (`SKIP` lines), a `metadata.json` kept because
+it differs from what stacks last wrote (`KEPT` lines; `--force` replaces it),
+and files that `audit` couldn't read.
 
 ### Sign-in verification codes
 
@@ -223,7 +234,6 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
-| `activation_bytes` | Cached legacy-AAX activation bytes, when applicable |
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
@@ -247,17 +257,28 @@ Check it for file paths and book titles before you share it.
 ### Multiple accounts
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
-than `default` keeps its own library, chapter cache and activation bytes under
-`cache/profile-<name>/` (and `activation_bytes-<name>`), so two accounts never
-overwrite each other's library.
+than `default` keeps its own library and chapter cache under
+`cache/profile-<name>/`, so two accounts never overwrite each other's library.
+
+Older versions also cached the account's activation bytes in
+`activation_bytes` / `activation_bytes-<profile>`. Nothing reads those any
+more, and since they are account key material stacks deletes them the next
+time it opens an existing home folder.
 
 ## How decryption works
 
 Audible's apps decrypt audio locally using a key derived from the device
-identity and a per-book license issued to your account. stacks uses the same
-license endpoint and key derivation through the
-[`audible`](https://github.com/mkb79/Audible) package and ffmpeg's AAX/AAXC
-demuxer. It works only on books your signed-in account owns.
+identity and a per-book license issued to your account. stacks asks the same
+license endpoint for each book, and the license carries an encrypted voucher.
+The [`audible`](https://github.com/mkb79/Audible) package's
+`aescipher.decrypt_voucher_from_licenserequest` (the function audible-cli
+uses) decrypts that voucher with a key derived from your registered device
+and account. The voucher holds the AES key and IV that ffmpeg's AAXC demuxer
+needs (`-audible_key`/`-audible_iv`). Legacy AAX files use your account's
+activation bytes instead. After the remux, stacks decodes the first 30
+seconds of the result to check the decryption: a wrong key gives a file that
+still looks valid to `ffprobe` but does not decode. It works only on books
+your signed-in account owns.
 
 Downloading DRM-protected content programmatically may conflict with Audible's
 Terms of Service. stacks is intended for personal backups of purchased books.
