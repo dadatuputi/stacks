@@ -15,6 +15,7 @@ from typing import Optional, Union
 
 import audible
 import questionary
+from audible.exceptions import Unauthorized
 from rich.console import Console
 
 from . import config
@@ -283,8 +284,17 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
         try:
             auth.deregister_device()
             note = "deregistered the device with Amazon and removed local auth"
-        except Exception as e:  # noqa: BLE001 — a failed API call still removes the local file
-            note = f"removed local auth (couldn't deregister with Amazon: {str(e)[:80]})"
+        except Unauthorized:
+            # The token is already dead: the file can no longer deregister
+            # anything, so keeping it would only strand the user.
+            note = "removed local auth (Amazon no longer accepts this login, so there was nothing to deregister)"
+        except Exception as e:  # noqa: BLE001
+            # A network hiccup or server error: the file is still the only
+            # credential that can deregister this device. Keep it.
+            return False, (
+                f"couldn't deregister the device with Amazon ({type(e).__name__}) — kept the auth file; "
+                "try again, or `stacks auth logout --keep-device` to just delete it"
+            )
     dest.unlink()
     return True, note
 
