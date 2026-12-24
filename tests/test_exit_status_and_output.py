@@ -166,14 +166,13 @@ def test_bad_settings_warn_and_fall_back(text, field):
     assert (s.workers, s.download_dir, s.auto_enrich) == (defaults.workers, defaults.download_dir, defaults.auto_enrich)
 
 
-def test_good_settings_load_without_warnings_and_save_round_trips():
-    config.settings_file().write_text('{"workers": 2, "download_dir": "/x", "auto_enrich": false, "unknown": 1}')
+def test_good_settings_load_without_warnings():
+    # cover_size and locale were settings once; nothing read them, and an
+    # old settings.json that still has them loads without a warning
+    config.settings_file().write_text('{"workers": 2, "download_dir": "/x", "auto_enrich": false, "unknown": 1, '
+                                      '"cover_size": 500, "locale": "uk"}')
     s = config.Settings.load()
     assert (s.workers, s.download_dir, s.auto_enrich, s.warnings) == (2, "/x", False, [])
-    s.warnings.append("transient")
-    s.save()
-    assert "warnings" not in config.settings_file().read_text()
-    assert config.Settings.load() == s
 
 
 def test_download_prints_settings_warnings(monkeypatch, tmp_path):

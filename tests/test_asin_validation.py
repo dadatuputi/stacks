@@ -60,4 +60,4 @@ def test_license_and_chapter_requests_refuse_an_invalid_asin():
     with pytest.raises(api.ApiError, match="invalid ASIN"):
         api.get_license(None, "../x")
     with pytest.raises(api.ApiError, match="invalid ASIN"):
-        api.fetch_chapters(None, "../x", cache={})
+        api.fetch_chapters(None, "../x")

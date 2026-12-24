@@ -381,9 +381,6 @@ class Sidecars:
     metadata: Optional[Path]
     kept: str = ""
 
-    def __iter__(self):  # ``raw, meta = write_sidecars(...)`` still works
-        return iter((self.raw, self.metadata))
-
 
 def write_sidecars(book_dir: Path, item: dict, chapters: Any = None, force: bool = False) -> Sidecars:
     """Write ``audible.json`` (the product record) and ``metadata.json`` (ABS

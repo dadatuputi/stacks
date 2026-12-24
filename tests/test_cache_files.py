@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from stacks import api, config, utils
+from stacks import utils
 
 
 def test_write_atomic_writes_and_leaves_no_temp(tmp_path):
@@ -42,24 +42,3 @@ def test_write_atomic_fsyncs(tmp_path, monkeypatch):
     monkeypatch.setattr(utils.os, "fsync", lambda fd: (synced.append(fd), real(fd))[1])
     utils.atomic_write(tmp_path / "c.json", "{}")
     assert synced
-
-
-@pytest.mark.parametrize("content", [
-    b"{broken",              # damaged JSON
-    b"\xff\xfe\x00garbage",  # not UTF-8
-    b"[1, 2, 3]",            # valid JSON, wrong top level
-    b'"just a string"',
-])
-def test_damaged_chapters_cache_is_ignored(stacks_home, content):
-    config.chapters_cache_file().write_bytes(content)
-    assert api._load_chapters_cache() == {}
-
-
-def test_unreadable_chapters_cache_is_ignored(stacks_home):
-    config.chapters_cache_file().mkdir()
-    assert api._load_chapters_cache() == {}
-
-
-def test_good_chapters_cache_loads(stacks_home):
-    config.chapters_cache_file().write_text('{"B000000001": {"chapter_info": {}}}')
-    assert api._load_chapters_cache() == {"B000000001": {"chapter_info": {}}}

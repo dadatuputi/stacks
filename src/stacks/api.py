@@ -174,11 +174,11 @@ def _fetch_pages(client: audible.Client, groups: list[str], progress_cb=None) ->
         page += 1
 
 
-def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
+def fetch_chapters(client: audible.Client, asin: str) -> dict:
+    """The book's ``content_metadata`` (chapters under ``chapter_info``).
+    Not cached: it is asked for only when a fresh download's container has
+    no titled chapters."""
     require_asin(asin)
-    cache = cache if cache is not None else _load_chapters_cache()
-    if asin in cache:
-        return cache[asin]
     r = client.get(
         f"1.0/content/{asin}/metadata",
         response_groups="chapter_info, content_reference, always-returned",
@@ -188,22 +188,7 @@ def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = No
         # children.
         chapter_titles_type="Flat",
     )
-    data = r.get("content_metadata", {})
-    cache[asin] = data
-    return data
-
-
-def _load_chapters_cache() -> dict:
-    p = config.chapters_cache_file()
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}  # missing, unreadable or damaged: refetch on demand
-    return data if isinstance(data, dict) else {}
-
-
-def save_chapters_cache(cache: dict) -> None:
-    atomic_write(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
+    return r.get("content_metadata", {})
 
 
 # --------------------------------------------------------------- licensing
@@ -223,7 +208,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     require_asin(asin)
     body = {
         "supported_drm_types": ["Mpeg", "Adrm"],
-        "quality": "High" if quality in ("high", "best") else "Normal",
+        "quality": "High" if quality == "high" else "Normal",
         "consumption_type": "Download",
         "response_groups": "last_position_heard, pdf_url, content_reference, chapter_info",
     }

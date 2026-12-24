@@ -248,7 +248,6 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
 | `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
-| `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
 
 Settings that are missing take their defaults. A value of the wrong type in
@@ -273,7 +272,7 @@ Check it for file paths and book titles before you share it.
 ### Multiple accounts
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
-than `default` keeps its own library and chapter cache under
+than `default` keeps its own library cache under
 `cache/profile-<name>/`, so two accounts never overwrite each other's library.
 
 Older versions also cached the account's activation bytes in
