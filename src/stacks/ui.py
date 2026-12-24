@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import random
 import sys
-from typing import Iterable, Optional, Union
+from contextlib import contextmanager
+from typing import Callable, Iterable, Iterator, Optional, Union
 
 import pyfiglet
 from rich.console import Console
@@ -159,6 +160,132 @@ def step_progress(description: str) -> Progress:
         console=console,
         transient=False,
     )
+
+
+@contextmanager
+def ticking(task: str, total: int) -> Iterator[Callable[[], None]]:
+    """A :func:`step_progress` bar with one task of ``total`` steps; yields
+    the function that advances it one step."""
+    with step_progress(task) as p:
+        t = p.add_task(task, total=total)
+        yield lambda: p.advance(t)
+
+
+# ------------------------------------------------- shared result renderers
+#
+# One renderer per operation in ops.py, used by both the CLI and the menu, so
+# the two print the same thing. Exit codes stay with the CLI.
+
+
+def _names(names, limit: int = 5) -> str:
+    """``a, b, c`` (escaped) for the first ``limit`` names, then ``(+N more)``."""
+    names = [str(n) for n in names]
+    shown = ", ".join(plain(n) for n in names[:limit])
+    return shown + (f" (+{len(names) - limit} more)" if len(names) > limit else "")
+
+
+def render_enrich(result, dry_run: bool) -> None:
+    table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
+    for r in result.rows:
+        if r.item is None:
+            table.add_row(literal(r.file.name[:50]), "[danger]no match[/danger]", literal(r.how[:40]))
+            continue
+        if r.error is not None:
+            changed = literal(f"failed: {r.error[:50]}", style="danger")
+        else:
+            changed = literal(", ".join(r.changes)[:60] or "-")
+        table.add_row(literal(r.file.name[:50]), literal(r.how, style="success"), changed)
+    console.print(table)
+    total = len(result.rows)
+    (success if result.matched == total else warn)(f"{result.matched}/{total} matched")
+    if result.failed:
+        warn(f"{len(result.failed)} file(s) couldn't be tagged (read-only? disk full?)")
+    if result.unmatched:
+        warn(f"{len(result.unmatched)} unmatched:")
+        for r in result.unmatched:
+            console.print(detail_line(r.file.name, r.how))
+
+
+def render_unmatched_files(unmatched, hint: str) -> None:
+    """Files with no ASIN match, before an organize or a metadata run."""
+    if unmatched:
+        warn(f"{len(unmatched)} file(s) have no ASIN match ({hint}): {_names(p.name for p in unmatched)}")
+
+
+def render_organize_plan(entries) -> None:
+    table = make_table("Organize plan", ["Destination", "Source file"])
+    for e in sorted(entries, key=lambda e: str(e.dir)):
+        table.add_row(literal(f"{e.dir}/{e.m4b_name}"), literal(e.src.name[:50]))
+    console.print(table)
+
+
+def render_organize(result, out_root) -> None:
+    """Skipped books and kept sidecars are warnings; a sidecar that couldn't
+    be written is a failure, so the summary line is an error then."""
+    for line in result.problems:
+        warn(plain(line))
+    (error if result.failures else success)(f"organized {result.organized} book(s) into {plain(out_root)}")
+
+
+def render_metadata(result, root, kept_hint: str, enrich_hint: str) -> None:
+    if result.kept:
+        warn(f"{len(result.kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) "
+             f"— kept; {kept_hint}: {_names(result.kept)}")
+    for folder, reason in result.failed:
+        warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
+    if result.mixed:
+        warn(f"skipped {len(result.mixed)} folder(s) holding more than one book (organize them first): "
+             f"{_names(result.mixed)}")
+    render_unmatched_files(result.unmatched, enrich_hint)
+    if not result.targets:
+        error(f"no matching .m4b files under {plain(root)}")
+        return
+    (error if result.failed else success)(f"wrote metadata.json + audible.json for {result.written} book(s)")
+
+
+def render_pdfs(result) -> None:
+    where = f"{result.fetched}/{result.tried} PDFs in {plain(result.out_dir)}"
+    if result.failed:
+        error(f"{where}; {len(result.failed)} failed:")
+        for title, reason in result.failed:
+            console.print(detail_line(title, reason, style="dim"))
+    else:
+        success(where)
+
+
+def render_audit(result, path) -> None:
+    s = result.summary
+    panel(
+        f"[bold]{s['n']}[/bold] files, [danger]{len(s['errors'])}[/danger] unreadable\n"
+        f"chapters present: [bold]{s['with_chapters']}/{s['total_files']}[/bold] "
+        f"([bold]{s['fully_titled_chapters']}[/bold] fully titled)\n"
+        f"cover art: [bold]{s['covers']}/{s['total_files']}[/bold]",
+        title=Text.assemble("Audit — ", literal(path)),
+    )
+    table = make_table("Tag coverage", ["Tag", "Coverage"])
+    for label, n in s["tag_coverage"].items():
+        style = "success" if n == s["total_files"] else ("warn" if n else "danger")
+        table.add_row(literal(label), f"[{style}]{n}/{s['total_files']}[/{style}]")
+    console.print(table)
+    if s["errors"]:
+        warn(f"{len(s['errors'])} unreadable file(s):")
+        for name, why in s["errors"][:20]:
+            console.print(detail_line(name, why, style="dim"))
+    if s["no_chapters"]:
+        warn(f"{len(s['no_chapters'])} file(s) with no chapters:")
+        for f in s["no_chapters"][:20]:
+            console.print(Text.assemble("    ", literal(f), style="dim"))
+
+
+def imported_message(path, profile: str) -> str:
+    return f"imported {plain(path)} into profile '{plain(profile)}'"
+
+
+def render_auth_status(status: dict) -> None:
+    table = make_table("Account", ["Field", "Value"])
+    for k, v in status.items():
+        table.add_row(literal(k), literal(v))
+    console.print(table)
 
 
 _DOCTOR_STATUS = {

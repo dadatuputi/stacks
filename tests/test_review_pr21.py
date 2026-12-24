@@ -48,7 +48,7 @@ def test_legacy_organized_book_is_skipped_and_migrated_not_copied_again(tmp_path
     assert [p.name for p in (lib / entries[0].author).iterdir()] == [entries[0].book]
     assert (folder / entries[0].m4b_name).read_bytes() == b"old copy"
     assert _meta(folder)["authors"] == ["Brian Jacques"]  # ABS schema now
-    assert json.loads((folder / "audible.json").read_text()) == MOSS
+    assert json.loads((folder / "audible.json").read_text()) == absmeta.product_record(MOSS)
 
 
 def test_metadata_json_asin_still_sends_another_edition_to_the_asin_rung(tmp_path):

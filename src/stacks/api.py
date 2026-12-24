@@ -24,14 +24,32 @@ from . import config
 from .crypto import decrypt_voucher
 from .utils import atomic_open, atomic_write, valid_asin
 
+#: The response groups every library sync asks for, in one request, the way
+#: audible-cli's ``library export`` does (it passes one fixed list too). Every
+#: name here is in audible-cli 0.6.0's export list, the list stacks used
+#: before (ported from a script run against a real 262-book account), or both.
+#:
+#: Where stacks' fields come from (the API documents no exact mapping, so
+#: this is approximate): ``contributors`` (authors, narrators),
+#: ``product_attrs``/``product_desc``/``product_extended_attrs``/
+#: ``product_details`` (title, subtitle, dates, publisher, language, format,
+#: ISBN, copyright, summaries), ``media`` (cover images, runtime), ``series``
+#: and ``relationships`` (series and sequence), ``category_ladders`` (genres),
+#: ``rating`` and ``reviews``/``review_attrs`` (tags), ``pdf_url`` (companion
+#: PDFs). The rest are product fields kept from the earlier list.
+#:
+#: Account-only groups (``order_details``, ``price``, ``customer_rights``,
+#: ``listening_status``, ``provided_review``, ``percent_complete``,
+#: ``is_finished``, ``is_downloaded``, ``is_returnable``, ``claim_code_url``)
+#: are left out: nothing in stacks reads them.
+#:
+#: If Audible ever rejects a name here (HTTP 400 fails the whole request),
+#: :func:`fetch_library` falls back to :func:`probe_groups` for that sync.
 LIBRARY_GROUPS = [
-    "badge_types", "category_ladders", "claim_code_url", "contributors",
-    "customer_rights", "is_downloaded", "is_finished", "is_returnable",
-    "listening_status", "media", "order_details", "origin_asin", "pdf_url",
-    "percent_complete", "price", "product_attrs", "product_desc",
-    "product_details", "product_extended_attrs", "product_plan_details",
-    "product_plans", "provided_review", "rating", "relationships",
-    "review_attrs", "reviews", "series",
+    "badge_types", "category_ladders", "contributors", "media", "origin_asin",
+    "pdf_url", "product_attrs", "product_desc", "product_details",
+    "product_extended_attrs", "product_plan_details", "product_plans",
+    "rating", "relationships", "review_attrs", "reviews", "series",
 ]
 IMAGE_SIZES = "252,315,360,408,500,558,570,882,1024,2400"
 BROWSER_UA = (
@@ -68,7 +86,8 @@ def valid_items(items: Any) -> list[dict]:
 
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
     """Drop any response group the API rejects — one bad name fails the whole
-    request. Only a 400 (the API refusing that name) drops a group: a
+    request. Only the fallback when the fixed :data:`LIBRARY_GROUPS` request
+    is refused: one call per group is slow. Only a 400 (the API refusing that name) drops a group: a
     throttle, timeout or server error is retried, and re-raised if it
     persists, rather than silently caching a library without series or
     authors."""
@@ -92,8 +111,11 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
 
 
 def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=None) -> list[dict]:
-    """Fetch (or load-from-cache) the full library with every useful
-    response group. Cached to disk so repeated CLI runs are instant."""
+    """Fetch (or load-from-cache) the full library with the response groups
+    in :data:`LIBRARY_GROUPS`. Cached to disk so repeated CLI runs are
+    instant."""
+    from audible.exceptions import BadRequest
+
     cache = config.library_cache_file()
     if cache.exists() and not refresh:
         try:
@@ -103,7 +125,25 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
         except (json.JSONDecodeError, KeyError, TypeError, OSError, UnicodeDecodeError):
             pass  # damaged cache (e.g. an interrupted sync): fetch afresh
 
-    groups = probe_groups(client, LIBRARY_GROUPS)
+    groups = list(LIBRARY_GROUPS)
+    try:
+        items = _fetch_pages(client, groups, progress_cb)
+    except BadRequest:
+        # Audible refused a group name: find the ones it still accepts
+        groups = probe_groups(client, LIBRARY_GROUPS)
+        items = _fetch_pages(client, groups, progress_cb)
+
+    seen, out = set(), []
+    for it in valid_items(items):
+        if it["asin"] not in seen:
+            seen.add(it["asin"])
+            out.append(it)
+
+    atomic_write(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
+    return out
+
+
+def _fetch_pages(client: audible.Client, groups: list[str], progress_cb=None) -> list[dict]:
     items: list[dict] = []
     page = 1
     while True:
@@ -122,17 +162,8 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
         if progress_cb:
             progress_cb(len(items))
         if len(batch) < 1000:
-            break
+            return items
         page += 1
-
-    seen, out = set(), []
-    for it in valid_items(items):
-        if it["asin"] not in seen:
-            seen.add(it["asin"])
-            out.append(it)
-
-    atomic_write(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
-    return out
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:

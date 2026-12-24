@@ -44,7 +44,7 @@ your Audible library, downloaded · decrypted · tagged · shelved
   merging author-name variants (`J.R.R. Tolkien` / `J. R. R. Tolkien`) through
   a reviewable alias file. Each book folder also gets an
   [Audiobookshelf](https://www.audiobookshelf.org/)-compatible `metadata.json`
-  (see below) and the full Audible product record as `audible.json`.
+  (see below) and the book's Audible product details as `audible.json`.
 - **Companion PDFs** — downloads the reference PDFs some titles ship alongside
   the audio, including owner-gated files.
 - **Audit** — read-only health report for a folder of `.m4b` files: chapter
@@ -186,7 +186,7 @@ generated locally and does not depend on email or SMS delivery.
 | File | Read by | Contents |
 |---|---|---|
 | `metadata.json` | Audiobookshelf (`absMetadata`) | Title, subtitle, authors, narrators, series (`"Redwall #2"`), genres, tags, published year/date, publisher, description, ISBN, ASIN, language, explicit, abridged |
-| `audible.json` | nothing — informational | The complete Audible product record, every field, unmodified |
+| `audible.json` | stacks (to recognise the book) | The book's Audible product fields, unmodified: ASIN, title, subtitle, authors, narrators, series, publisher, summaries, release dates, ISBN, language, format, categories |
 
 Audiobookshelf reads a book folder's `metadata.json` as its highest-priority
 metadata source, above folder structure and embedded audio tags, and discards
@@ -197,6 +197,13 @@ is why it lives under a filename ABS ignores.
 
 The `asin` field is included, so a later Quick Match in Audiobookshelf is an
 exact lookup rather than a title guess.
+
+`audible.json` holds product fields only. Your library cache also has
+account data for each book (order details, price, listening progress, your
+own review), and Audiobookshelf can serve a book folder to every user of the
+server, so none of that is written into the folder. Running `stacks metadata`
+over a library written by an older stacks replaces any `audible.json` that
+still holds it.
 
 Two details of that mapping are worth knowing:
 

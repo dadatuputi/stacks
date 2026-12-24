@@ -17,12 +17,12 @@ from typing import Optional
 from mutagen.mp4 import MP4
 
 from . import absmeta
+from .matcher import existing_asin
 from .utils import (
     ASIN_IN_NAME, NAME_BYTES, atomic_copy, atomic_write, fit_bytes, read_json,
     release_date, sanitize, same_person, valid_asin, write_json,
 )
 
-FF = "com.apple.iTunes"
 
 
 def suggest_aliases(items: list[dict]) -> dict:
@@ -77,18 +77,10 @@ def write_suggested_aliases(path: Path, suggested: dict) -> Path:
 def tag_asin(path: Path) -> Optional[str]:
     """The ASIN in the file's own freeform ASIN tag, if it is a valid one."""
     try:
-        t = MP4(path).tags or {}
+        tags = MP4(path).tags
     except Exception:  # noqa: BLE001
         return None
-    v = t.get(f"----:{FF}:ASIN")
-    if not v:
-        return None
-    raw = v[0]
-    try:
-        text = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
-    except UnicodeDecodeError:
-        return None
-    return valid_asin(text, strip=True)
+    return existing_asin(tags)
 
 
 def name_asin(path: Path) -> Optional[str]:

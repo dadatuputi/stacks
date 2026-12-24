@@ -180,9 +180,51 @@ def test_chapters_key_omitted_when_unusable():
 def test_write_sidecars_names_the_raw_dump_audible_json(tmp_path: Path):
     raw, meta = absmeta.write_sidecars(tmp_path, MOSSFLOWER)
     assert raw.name == "audible.json" and meta.name == "metadata.json"
-    assert json.loads(raw.read_text()) == MOSSFLOWER
+    assert json.loads(raw.read_text()) == absmeta.product_record(MOSSFLOWER)
     assert json.loads(meta.read_text())["authors"] == ["Brian Jacques"]
     assert "order_id" not in json.loads(meta.read_text())
+
+
+#: Account data a real library item carries beside the product fields.
+ACCOUNT_FIELDS = {
+    "order_details": {"order_id": "D01-1234567-1234567", "purchase_date": "2020-01-01"},
+    "price": {"list_price": {"base": 24.95, "currency_code": "USD"}},
+    "customer_rights": {"is_consumable": True, "is_consumable_offline": True},
+    "listening_status": {"is_finished": False, "percent_complete": 41.2, "time_remaining_seconds": 3600},
+    "provided_review": {"overall_rating": 2, "title": "my own review"},
+    "percent_complete": 41.2,
+    "is_finished": False,
+    "purchase_date": "2020-01-01T00:00:00Z",
+    "library_status": {"date_added": "2020-01-01T00:00:00Z"},
+    "order_id": "D01-1234567-1234567",
+    "plans": [{"plan_name": "Radio"}],
+    "customer_reviews": [{"rating": 5}],
+}
+
+
+def test_account_fields_never_reach_audible_json(tmp_path: Path):
+    item = {**MOSSFLOWER, **ACCOUNT_FIELDS}
+    raw, _ = absmeta.write_sidecars(tmp_path, item)
+    written = json.loads(raw.read_text())
+    assert set(written) <= set(absmeta.RAW_KEYS)
+    assert not set(ACCOUNT_FIELDS) & set(written)
+    for value in ("D01-1234567-1234567", "my own review", "24.95", "41.2"):
+        assert value not in raw.read_text()
+    # nothing build_metadata needs is lost
+    assert written["asin"] == MOSSFLOWER["asin"]
+    assert absmeta.build_metadata(written) == absmeta.build_metadata(item)
+
+
+def test_an_old_full_audible_json_is_rewritten_and_metadata_json_still_ours(tmp_path: Path):
+    """A folder from before the allow-list: audible.json holds the whole item.
+    The next run replaces it, and still recognises metadata.json as stacks'
+    own (built from the old audible.json), so it is refreshed, not KEPT."""
+    item = {**MOSSFLOWER, **ACCOUNT_FIELDS}
+    (tmp_path / "audible.json").write_text(json.dumps(item))
+    (tmp_path / "metadata.json").write_text(json.dumps(absmeta.build_metadata(item), indent=1))
+    result = absmeta.write_sidecars(tmp_path, item)
+    assert result.metadata is not None and not result.kept
+    assert not set(ACCOUNT_FIELDS) & set(json.loads((tmp_path / "audible.json").read_text()))
 
 
 def test_write_sidecars_overwrites_a_poisoned_legacy_metadata_json(tmp_path: Path):

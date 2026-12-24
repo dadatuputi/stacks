@@ -27,7 +27,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import NAME_BYTES, fit_bytes, valid_asin, sanitize
+from .utils import FF, NAME_BYTES, fit_bytes, valid_asin, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -87,7 +87,7 @@ def _tag_asin(path: Path, asin: str) -> None:
         f = MP4(path)
         if f.tags is None:
             f.add_tags()
-        f.tags["----:com.apple.iTunes:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
+        f.tags[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
         f.save()
     except Exception:  # noqa: BLE001 — a missing tag only weakens edition detection
         pass
@@ -217,8 +217,37 @@ def _stream_to_file(
     raise DownloadError(f"download failed after {attempts} attempts: {_describe(last_err, url)}")
 
 
-def _run_ffmpeg(args: list[str]) -> None:
-    proc = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True)
+#: Every ffprobe call, and the decode check: each reads a few headers or
+#: ``VERIFY_SECONDS`` of audio, so two minutes means a hung process (a stalled
+#: network mount, a crafted file that sends ffmpeg into a loop).
+PROBE_TIMEOUT_S = 120
+#: A remux or chapter injection is a stream copy, bound by disk speed, and a
+#: book can be over a gigabyte on a slow network share. Its limit is this
+#: base plus the input's size at ``COPY_MIN_BYTES_PER_S``: a stall still ends,
+#: a slow disk never cuts off a healthy run.
+FFMPEG_BASE_TIMEOUT_S = 300
+COPY_MIN_BYTES_PER_S = 1 << 20  # 1 MiB/s: a 1 GB book gets ~22 minutes
+#: The DRM-free fallback re-encodes to AAC, which is CPU-bound and far slower
+#: than a copy: allow it a much lower rate (a 600 MB book gets ~2.7 hours).
+ENCODE_MIN_BYTES_PER_S = 64 << 10
+
+
+def scaled_timeout(path: Path, min_bytes_per_s: int = COPY_MIN_BYTES_PER_S) -> float:
+    """Seconds to allow an ffmpeg run over ``path``: see ``FFMPEG_BASE_TIMEOUT_S``."""
+    try:
+        size = Path(path).stat().st_size
+    except OSError:
+        size = 0
+    return FFMPEG_BASE_TIMEOUT_S + size / min_bytes_per_s
+
+
+def _run_ffmpeg(args: list[str], timeout: float) -> None:
+    try:
+        proc = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # subprocess.run has already killed ffmpeg
+        raise DownloadError(f"ffmpeg was stopped after {timeout:.0f} s without finishing") from None
     if proc.returncode != 0:
         raise DownloadError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
 
@@ -237,25 +266,32 @@ def _abs(path: Path) -> str:
 
 def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Path) -> None:
     out = ["-c", "copy", "-f", "mp4", _abs(out_path)]
+    copy_timeout = scaled_timeout(raw_path)
     if target.codec.upper() == "AAXC":
         if not (target.key and target.iv):
             raise DownloadError("AAXC download but no decryption key/iv resolved")
-        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out])
+        # The key and iv are on ffmpeg's command line (visible in the process
+        # list) for the length of this run: ffmpeg has no other way to take
+        # them. See "Known exceptions" in CLAUDE.md.
+        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out],
+                    copy_timeout)
     elif target.codec.upper().startswith("AAX"):
         if not target.activation_bytes:
             raise DownloadError("AAX download but no activation_bytes resolved")
-        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out])
+        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out],
+                    copy_timeout)
     else:
         # DRM-free fallback: normalize into an m4b container. MP4 accepts an
         # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
         # MP3-in-M4B, which many audiobook players reject: copy only AAC/ALAC.
         if _audio_codec(raw_path) in ("aac", "alac"):
             try:
-                _run_ffmpeg([*_input(raw_path), *out])
+                _run_ffmpeg([*_input(raw_path), *out], copy_timeout)
                 return
             except DownloadError:
                 pass
-        _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)])
+        _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)],
+                    scaled_timeout(raw_path, ENCODE_MIN_BYTES_PER_S))
 
 
 def _probe_audio(path: Path, field: str) -> Optional[str]:
@@ -264,9 +300,9 @@ def _probe_audio(path: Path, field: str) -> Optional[str]:
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
              "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1", _abs(path)],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return proc.stdout.strip().lower() or None
 
@@ -293,11 +329,15 @@ def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
         raise DownloadError("downloaded file has no readable audio stream")
     if encrypted and int(channels) > 2:
         raise DownloadError(f"decrypted audio has {channels} channels — the decryption key was likely wrong")
-    proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
-         "-map", "0:a:0", "-f", "null", "-"],
-        capture_output=True, text=True,
-    )
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
+             "-map", "0:a:0", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise DownloadError(f"decoding the first {VERIFY_SECONDS} s of audio took over {PROBE_TIMEOUT_S} s "
+                            "and was stopped") from None
     if proc.returncode != 0 or proc.stderr.strip():
         detail = proc.stderr.strip()[-300:] or "ffmpeg failed"
         if encrypted:
@@ -309,12 +349,12 @@ def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_chapters", _abs(path)],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
         )
         import json as _json
         chapters = _json.loads(proc.stdout).get("chapters", [])
         return bool(chapters) and all((c.get("tags") or {}).get("title") for c in chapters)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — TimeoutExpired included
         return True  # don't block on a probe failure
 
 
@@ -377,7 +417,7 @@ def _inject_chapters(path: Path, chapter_payload: dict) -> bool:
                 *_input(path), *_input(meta_path, "ffmetadata"),
                 "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
                 "-c", "copy", "-f", "mp4", _abs(fixed),
-            ])
+            ], scaled_timeout(path))
             shutil.copy2(fixed, path)
         return True
     except Exception:  # noqa: BLE001

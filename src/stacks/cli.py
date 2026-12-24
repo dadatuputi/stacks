@@ -17,11 +17,12 @@ from typing import List, Optional
 import typer
 from rich.text import Text
 
-from . import __version__, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
+from . import __version__, api, auth as auth_mod, catalog, doctor as doctor_mod, ops, organizer, tagger
 from .config import HomeDirError, Quality, Settings, auth_file, pdf_cache_dir
 from .session import open_session
-from .ui import (console, detail_line, error, info, literal, make_table, panel, plain, print_traceback, render_doctor, step_progress,
-                 strip_control, success, warn)
+from .ui import (console, error, imported_message, info, literal, make_table, panel, plain, print_traceback, render_audit,
+                 render_auth_status, render_doctor, render_enrich, render_metadata, render_organize, render_organize_plan,
+                 render_pdfs, render_unmatched_files, strip_control, success, ticking, warn)
 from .utils import norm
 
 # Typer's own traceback printer is off: it would print the exception text as
@@ -106,16 +107,12 @@ def auth_import(
     except auth_mod.AuthError as e:
         error(plain(e))
         raise typer.Exit(1)
-    success(f"imported {plain(path)} into profile '{profile}'")
+    success(imported_message(path, profile))
 
 
 @auth_app.command("status")
 def auth_status(ctx: typer.Context):
-    s = auth_mod.status(ctx.obj["profile"])
-    table = make_table("Account", ["Field", "Value"])
-    for k, v in s.items():
-        table.add_row(literal(k), literal(v))
-    console.print(table)
+    render_auth_status(auth_mod.status(ctx.obj["profile"]))
 
 
 @auth_app.command("logout")
@@ -292,41 +289,16 @@ def enrich(
     if not items:
         error("no cached library — run `stacks library sync` first")
         raise typer.Exit(1)
-    by_asin, by_title = matcher.build_index(items)
-    files = sorted(path.glob("*.m4b"))
+    files = ops.m4b_files(path)
     if not files:
         warn(f"no .m4b files in {plain(path)}")
         raise typer.Exit(1)
 
     opts = tagger.TagOptions(force=force, covers=covers, force_covers=force_covers, cover_size=cover_size, dry_run=dry_run)
-    failed: list = []
-    matched, unmatched = 0, []
-    table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
-    with step_progress("Matching + tagging") as p:
-        t = p.add_task("enrich", total=len(files))
-        for f in files:
-            result = matcher.match_file(f, by_asin, by_title)
-            if result.item is None:
-                unmatched.append((f, result.how))
-                table.add_row(literal(f.name[:50]), "no match", literal(result.how[:40]))
-            else:
-                matched += 1
-                try:
-                    changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
-                except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
-                    failed.append(f)
-                    changed = f"failed: {str(e)[:50]}"
-                table.add_row(literal(f.name[:50]), literal(result.how), literal(changed))
-            p.advance(t)
-    console.print(table)
-    (success if matched == len(files) else warn)(f"{matched}/{len(files)} matched")
-    if failed:
-        warn(f"{len(failed)} file(s) couldn't be tagged (read-only? disk full?)")
-    if unmatched:
-        warn(f"{len(unmatched)} unmatched:")
-        for f, why in unmatched:
-            console.print(detail_line(f.name, why))
-    if failed:
+    with ticking("enrich", len(files)) as tick:
+        result = ops.enrich(files, items, opts, on_item=tick)
+    render_enrich(result, dry_run)
+    if result.failed:
         raise typer.Exit(1)
 
 
@@ -359,36 +331,20 @@ def organize(
         success(f"wrote {len(suggested)} proposed merges to {plain(dest)}")
         return
 
-    by_asin = {i["asin"]: i for i in items}
     aliases = organizer.load_aliases(aliases_file or (path / "author_aliases.json"))
-
-    files, unmatched = {}, []
-    for p in sorted(path.glob("*.m4b")):
-        asin = organizer.file_asin(p)
-        if asin and asin in by_asin:
-            files[p] = asin
-        else:
-            unmatched.append(p)
-    if unmatched:
-        warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(plain(p.name) for p in unmatched[:5]))
-    if not files:
+    planned = ops.plan_organize(ops.m4b_files(path), items, aliases)
+    render_unmatched_files(planned.unmatched, "run `stacks enrich` first")
+    if not planned.entries:
         error("nothing to organize")
         raise typer.Exit(1)
-
-    entries = organizer.plan(by_asin, files, aliases)
-    table = make_table("Organize plan", ["Destination", "Source file"])
-    for e in sorted(entries, key=lambda e: str(e.dir)):
-        table.add_row(literal(f"{e.dir}/{e.m4b_name}"), literal(e.src.name[:50]))
-    console.print(table)
+    render_organize_plan(planned.entries)
 
     if not apply_:
         info("dry run — pass --apply to actually move files")
         return
-    log = organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
-    for line in organizer.problems(log):
-        warn(plain(line))
-    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {plain(out)}")
-    if organizer.failures(log):
+    result = ops.apply_organize(planned.entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
+    render_organize(result, out)
+    if result.failures:
         raise typer.Exit(1)
 
 
@@ -403,7 +359,7 @@ def metadata(
     """Write Audiobookshelf sidecars next to every .m4b in a folder tree.
 
     Each book folder gets a `metadata.json` in Audiobookshelf's schema plus the
-    full Audible record as `audible.json`. `stacks organize` already does this;
+    book's Audible product fields as `audible.json`. `stacks organize` already does this;
     run this command to refresh a library in place — in particular to repair
     one organized by stacks <= 0.1.0, which wrote the raw Audible dump *as*
     `metadata.json`, where Audiobookshelf read it as authoritative and blanked
@@ -413,26 +369,9 @@ def metadata(
     if not items:
         error("no cached library — run `stacks library sync` first")
         raise typer.Exit(1)
-    by_asin = {i["asin"]: i for i in items}
-
-    targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
-    written, kept, failed = organizer.write_metadata(targets, force=force)
-    if kept:
-        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
-             "use --force to replace: " + ", ".join(plain(f) for f in kept[:5]))
-    for folder, reason in failed:
-        warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
-
-    if mixed:
-        warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
-             + ", ".join(plain(f) for f in mixed[:5]))
-    if unmatched:
-        warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(plain(p.name) for p in unmatched[:5]))
-    if not targets:
-        error(f"no matching .m4b files under {plain(path)}")
-        raise typer.Exit(1)
-    success(f"wrote metadata.json + audible.json for {written} book(s)")
-    if failed:
+    result = ops.write_metadata(path, items, force=force)
+    render_metadata(result, path, kept_hint="use --force to replace", enrich_hint="run `stacks enrich` first")
+    if not result.targets or result.failed:
         raise typer.Exit(1)
 
 
@@ -451,24 +390,12 @@ def pdfs(ctx: typer.Context, out: Optional[Path] = typer.Option(None, "--out", "
         info("no titles have a companion PDF")
         return
     out = out or pdf_cache_dir()
-    out.mkdir(parents=True, exist_ok=True)
-
     with open_session(ctx.obj["profile"]) as (auth, client):
-        ok, fail = 0, []
-        with step_progress("Fetching companion PDFs") as p:
-            t = p.add_task("pdf", total=len(have_pdf))
-            for item in have_pdf:
-                got, reason = api.fetch_companion_pdf(auth, item, out / f"{item['asin']}.pdf")
-                ok += int(got)
-                if not got:
-                    fail.append((item.get("title", item["asin"]), reason))
-                p.advance(t)
-    if fail:
-        error(f"{ok}/{len(have_pdf)} PDFs in {plain(out)}; {len(fail)} failed:")
-        for title, reason in fail:
-            console.print(detail_line(title, reason, style="dim"))
+        with ticking("pdf", len(have_pdf)) as tick:
+            result = ops.fetch_pdfs(auth, have_pdf, out, on_item=tick)
+    render_pdfs(result)
+    if result.failed:
         raise typer.Exit(1)
-    success(f"{ok}/{len(have_pdf)} PDFs in {plain(out)}")
 
 
 # --------------------------------------------------------------------- audit
@@ -481,28 +408,14 @@ def audit(
 ):
     """Report chapter/cover/tag health for a folder of .m4b files. Read-only."""
     with console.status(f"Probing .m4b files in {plain(path)}...", spinner="dots12"):
-        rows = audit_mod.audit_dir(path)
-    if not rows:
+        result = ops.audit(path)
+    if not result.rows:
         warn("no .m4b files found")
         raise typer.Exit(1)
-    s = audit_mod.summarize(rows)
-
-    panel(
-        f"[bold]{s['n']}[/bold] files, [danger]{len(s['errors'])}[/danger] unreadable\n"
-        f"chapters present: [bold]{s['with_chapters']}/{s['total_files']}[/bold] "
-        f"([bold]{s['fully_titled_chapters']}[/bold] fully titled)\n"
-        f"cover art: [bold]{s['covers']}/{s['total_files']}[/bold]",
-        title=Text.assemble("Audit — ", literal(path)),
-    )
-    table = make_table("Tag coverage", ["Tag", "Coverage"])
-    for label, n in s["tag_coverage"].items():
-        table.add_row(literal(label), f"{n}/{s['total_files']}")
-    console.print(table)
-    for name, why in s["errors"][:20]:
-        warn(f"unreadable: {plain(name)} — {plain(why)}")
+    render_audit(result, path)
 
     if json_out:
-        json_out.write_text(json.dumps(rows, indent=1, ensure_ascii=False))
+        json_out.write_text(json.dumps(result.rows, indent=1, ensure_ascii=False))
         success(f"wrote {plain(json_out)}")
 
 

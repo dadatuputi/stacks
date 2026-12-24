@@ -28,8 +28,9 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `absmeta.py` | Maps an Audible product dict onto Audiobookshelf's `metadata.json` schema, and writes it plus the raw dump as `audible.json`. Pure, no network. |
 | `audit.py` | Read-only ffprobe/mutagen report on a folder of `.m4b`s. |
 | `doctor.py` | Preflight diagnostics (ffmpeg+AAXC support, auth/device-identity, library cache, download-dir writability/space, optional live API probe). Pure/injectable check functions, testable without a real environment. |
+| `ops.py` | One implementation per shared operation (enrich, organize plan/apply, metadata, PDFs, audit), returning result objects. Never prompts, prints or exits; `cli.py` and `interactive.py` gather inputs, call it, and print with the `render_*` functions in `ui.py`. |
 | `catalog.py` | Presentation-layer search/labeling over the cached library, used by both `cli.py` and `interactive.py`. |
-| `ui.py` | Rich theme, banner, table/progress-bar factories — all the "snazzy" visuals live here. |
+| `ui.py` | Rich theme, banner, table/progress-bar factories — all the "snazzy" visuals live here — plus the shared renderers for `ops.py` results and doctor checks. |
 | `interactive.py` | The menu-driven flow. Two functions (`pick_books`, `run_downloads`) are deliberately public because `cli.py`'s `download` command reuses them when invoked without explicit ASINs. |
 | `cli.py` | Typer app; every subcommand is a thin wrapper calling into the modules above. |
 
@@ -98,8 +99,13 @@ validator filters out non-strings, so `authors: [{name: ...}]` validated down
 to `[]` — ABS authoritatively setting every book's authors and series to empty.
 Reported against a real 261-book library.
 
-Now: the raw dump goes to `audible.json` (a name ABS ignores) and `absmeta.py`
-builds a real ABS-schema `metadata.json` alongside it. Things to keep in mind
+Now: the product fields go to `audible.json` (a name ABS ignores) and
+`absmeta.py` builds a real ABS-schema `metadata.json` alongside it. Since
+2026-12 `audible.json` holds only the keys in `absmeta.RAW_KEYS`, not the
+whole library item: the item also carries account data (order details,
+price, listening status, the user's own review) and ABS serves book folders
+to every user of the server. A key `build_metadata` or an ASIN reader starts
+using must be added to `RAW_KEYS`, or it will be missing from `audible.json`. Things to keep in mind
 when touching `absmeta.py`:
 
 - Only keys in `ABS_KEYS` may be written, in ABS's expected types — a wrong
@@ -209,3 +215,95 @@ when touching `absmeta.py`:
   adds a live single-item library call to confirm the token isn't expired.
   Exit code is nonzero only on a hard `fail`. It notably catches the gap
   `downloader.require_ffmpeg()` misses: an ffmpeg that exists but can't do AAXC.
+
+## Design decisions and known exceptions (2026-12)
+
+These record why stacks keeps code that an off-the-shelf tool might seem to
+cover, and where it knowingly falls short of the zero-trust defaults.
+
+### Why not an audible-cli plugin
+
+audible-cli (checked: the 0.6.0 wheel from PyPI, and its GitHub README)
+already does the license request, the download with resume, cover/chapter/PDF
+fetches, library export and login, and it loads plugins from the
+`audible.cli_plugins` entry point. stacks keeps its own versions because:
+
+- **What stacks is for isn't in audible-cli.** audible-cli stops at the
+  encrypted `.aaxc` plus a voucher file; it never runs ffmpeg (no call to it
+  in the 0.6.0 package). stacks' value is everything after that: the
+  ffmpeg remux to `.m4b`, the decode check that catches a wrong key
+  (a bad decrypt passes ffprobe), chapter injection, tagging, matching files
+  from elsewhere, the `Author/Title` layout with collision handling, ABS
+  sidecars, audit and doctor. As a plugin, all of that would still be
+  stacks' own code; only the download half would move.
+- **The download half is small and already leans on `audible`.** Login,
+  token refresh, the API client and voucher decryption are the `audible`
+  package's (audible-cli is built on the same package). What stacks adds
+  is the request shapes (copied from audible-cli), https-only and
+  truncation checks on the stream, and a cookie jar scoped to Audible's own
+  domain for owner-gated PDFs.
+- **One tool, one config.** A plugin would make users install and
+  configure audible-cli (its own profiles and auth files) to get a stacks
+  feature; stacks would also have to track audible-cli's plugin interface
+  and its async download internals, which are not a documented API.
+- **Licence.** audible-cli is AGPL-3.0-only, so vendoring or importing it
+  would bring AGPL terms into stacks, which is MIT. That is not a reason
+  unique to audible-cli, though: the `audible` package stacks already
+  imports is AGPL-3.0-only too (checked in its 0.13.1 metadata). Whether
+  that is compatible with distributing stacks under MIT is an open question
+  for the owner, not settled here.
+
+Revisit if audible-cli grows a documented download API, or if stacks'
+download code needs a fix audible-cli already has.
+
+### Why stacks writes ABS sidecars and tags itself
+
+The alternative is to stamp only the ASIN and let Audiobookshelf's Quick
+Match and Embed Metadata fill in the rest. stacks doesn't rely on that
+because:
+
+- **It works without ABS.** Players that read the `.m4b` directly (phones,
+  Rockbox, Plex/Jellyfin) see only embedded tags; many stacks libraries have
+  no ABS server at all.
+- **It works offline of ABS and with ABS's own data off.** The sidecar and
+  tags are there at the first scan, without a match step per book or per
+  library.
+- **The data is the user's own library record.** ABS's Audible provider
+  (`server/providers/Audible.js`, checked on GitHub) looks an ASIN up on
+  `api.audnex.us`, a third-party mirror of the public catalog, and searches
+  `api.audible.<tld>/1.0/catalog/products`, with no authentication. stacks
+  already holds the same product record from the user's library, so it
+  needs no extra service and no catalog lookup per book.
+- **ABS's sidecar precedence is the reason the sidecar exists.** ABS ranks
+  `metadata.json` above embedded tags, and stacks once wrote the wrong shape
+  there (see "Audiobookshelf sidecars" above), so writing a correct one is
+  also the repair path for libraries organized by older versions.
+
+Not verified here: whether Quick Match would produce the same series,
+narrator and genre values as `absmeta.build_metadata` for a real library,
+and how ABS's prober reads a freeform `----:com.apple.iTunes:ASIN` atom.
+
+### Known exception: long-lived Audible credentials on disk
+
+The auth file holds Audible's refresh token and device private key.
+Audible's device-registration model issues no short-lived alternative: the
+refresh token lasts until the device is deregistered, and every library
+call, license request and voucher decrypt needs it. stacks allows the file
+to be saved unencrypted (declining encryption at login, or
+`stacks auth import --no-encrypt`), protected only by mode 0600 in a 0700
+folder. With a password
+it is encrypted at rest, but the password is asked on every run. Storing
+that password in the OS keyring (the `keyring` package) would give
+encryption at rest without the prompt; it is not done yet. `stacks auth
+logout` deregisters the device, which is the kill switch for a leaked file.
+
+### Known exception: AAXC key on ffmpeg's command line
+
+ffmpeg takes the AAXC key and iv only as the `-audible_key`/`-audible_iv`
+options; it has no option to read them from a file, stdin or the
+environment. So for the length of each remux they are visible to other
+local users in the process list (`/proc/<pid>/cmdline`). The exposure is
+limited: the key decrypts that one book only, and the book itself is being
+written to disk in the clear moments later. Legacy AAX `-activation_bytes`
+has the same exposure, and that value is per account.
+

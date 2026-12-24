@@ -62,6 +62,10 @@ class _FakeClient:
 
     def get(self, path, **params):
         g = params.get("response_groups", "")
+        self.calls = getattr(self, "calls", []) + [params]
+        if params.get("num_results") != 1 and set(g.split(", ")) & self.bad_groups:
+            from audible.exceptions import BadRequest
+            raise BadRequest(httpx.Response(400), {"message": "bad group"})
         if params.get("num_results") == 1:
             if g in self.bad_groups:
                 from audible.exceptions import BadRequest
@@ -87,6 +91,43 @@ def test_damaged_cache_is_refetched_and_written_atomically(stacks_home):
     assert [i["asin"] for i in items] == ["B000000001"]
     assert json.loads(cache.read_text())["items"][0]["asin"] == "B000000001"
     assert [p.name for p in cache.parent.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_sync_asks_for_the_fixed_groups_in_one_request(stacks_home):
+    client = _FakeClient()
+    api.fetch_library(client, refresh=True)
+    (call,) = client.calls
+    assert call["response_groups"] == ", ".join(api.LIBRARY_GROUPS)
+    assert json.loads(config.library_cache_file().read_text())["response_groups"] == api.LIBRARY_GROUPS
+
+
+def test_sync_asks_for_no_account_only_group():
+    for group in ("order_details", "price", "customer_rights", "listening_status", "provided_review",
+                  "percent_complete", "is_finished"):
+        assert group not in api.LIBRARY_GROUPS
+
+
+def test_sync_falls_back_to_probing_only_on_a_400(stacks_home):
+    client = _FakeClient(bad_groups={"badge_types"})
+    items = api.fetch_library(client, refresh=True)
+    assert [i["asin"] for i in items] == ["B000000001"]
+    full = [c for c in client.calls if c.get("num_results") != 1]
+    probes = [c for c in client.calls if c.get("num_results") == 1]
+    assert len(full) == 2 and len(probes) == len(api.LIBRARY_GROUPS)
+    assert "badge_types" not in full[-1]["response_groups"].split(", ")
+    assert "badge_types" not in json.loads(config.library_cache_file().read_text())["response_groups"]
+
+
+def test_sync_error_other_than_400_is_not_probed(stacks_home):
+    class Down(_FakeClient):
+        def get(self, path, **params):
+            self.calls = getattr(self, "calls", []) + [params]
+            raise RuntimeError("503")
+
+    client = Down()
+    with pytest.raises(RuntimeError, match="503"):
+        api.fetch_library(client, refresh=True)
+    assert len(client.calls) == 1
 
 
 def test_probe_groups_drops_only_rejected_names(stacks_home):
