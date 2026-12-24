@@ -5,12 +5,6 @@ import pytest
 from stacks import api, config, utils
 
 
-@pytest.fixture
-def stacks_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    return tmp_path / "h"
-
-
 def test_write_atomic_writes_and_leaves_no_temp(tmp_path):
     p = tmp_path / "c.json"
     utils.atomic_write(p, '{"a": 1}')

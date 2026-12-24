@@ -10,13 +10,6 @@ GOOD = "B06Y4G67WB"
 HOSTILE = ["../../etc/x", "B06Y4G67W", "B06Y4G67WB\n", "b06y4g67wb", "B06Y4G67W/", "", None, 1234567890]
 
 
-@pytest.fixture
-def stacks_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    monkeypatch.setattr(api.time, "sleep", lambda s: None)
-    return tmp_path / "h"
-
-
 @pytest.mark.parametrize("value", HOSTILE)
 def test_valid_asin_rejects(value):
     assert not valid_asin(value)

@@ -1,3 +1,4 @@
+from stacks import catalog
 from stacks.catalog import author_of, label_for, search_items, series_of
 
 
@@ -31,3 +32,15 @@ def test_label_for_includes_author_and_title():
     label = label_for(ITEMS[0])
     assert "Brandon Sanderson" in label
     assert "The Way of Kings" in label
+
+
+DUNES = [
+    {"asin": "B3", "title": "Dune Messiah", "authors": [{"name": "Frank Herbert"}]},
+    {"asin": "B1", "title": "Children of Dune", "authors": [{"name": "Frank Herbert"}]},
+    {"asin": "B2", "title": "Dune", "authors": [{"name": "Frank Herbert"}]},
+    {"asin": "B4", "title": "Something", "series": [{"title": "Dune Saga"}], "authors": [{"name": "X"}]},
+]
+
+
+def test_search_ranks_exact_then_prefix_then_contains():
+    assert [i["asin"] for i in catalog.search_items(DUNES, "dune")] == ["B2", "B3", "B1", "B4"]

@@ -1,6 +1,30 @@
 import pytest
 
-from stacks import config
+from stacks import api, config
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path, monkeypatch):
+    """No test may read or write the real ~/.stacks or home folder:
+    STACKS_HOME and HOME point into the test's tmp_path. A test that needs
+    another STACKS_HOME sets its own over this one."""
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("STACKS_DEBUG", raising=False)
+    return tmp_path / "h"
+
+
+@pytest.fixture
+def home(_isolated_home):
+    """The test's STACKS_HOME folder (not created until stacks writes to it)."""
+    return _isolated_home
+
+
+@pytest.fixture
+def stacks_home(home, monkeypatch):
+    """``home``, with the API's retry back-off made instant."""
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    return home
 
 
 @pytest.fixture(autouse=True)
