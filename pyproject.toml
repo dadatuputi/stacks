@@ -108,10 +108,3 @@ warn_unused_configs = true
 check_untyped_defs = true
 no_implicit_optional = true
 strict_equality = true
-
-[[tool.mypy.overrides]]
-# audible ships py.typed, but annotates Client.get/post's **kwargs as
-# dict[str, Any] (each keyword's type), so every query parameter stacks
-# passes reads as an error. Treat the package as untyped instead.
-module = ["audible", "audible.*"]
-follow_imports = "skip"

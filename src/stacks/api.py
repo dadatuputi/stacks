@@ -24,6 +24,12 @@ from . import config
 from .crypto import decrypt_voucher
 from .utils import atomic_open, atomic_write, valid_asin
 
+# audible types Client.get's query parameters as ``**kwargs: dict[str, Any]``
+# (that annotates each keyword's value, not the mapping), so every parameter
+# passed below reads to mypy as the wrong type. Each such line carries
+# ``# type: ignore[arg-type]``; warn_unused_ignores flags them once audible
+# fixes the annotation.
+
 #: The response groups every library sync asks for, in one request, the way
 #: audible-cli's ``library export`` does (it passes one fixed list too). Every
 #: name here is in audible-cli 0.6.0's export list, the list stacks used
@@ -110,7 +116,7 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
     for g in groups:
         for attempt in range(3):
             try:
-                client.get("1.0/library", num_results=1, response_groups=g)
+                client.get("1.0/library", num_results=1, response_groups=g)  # type: ignore[arg-type]
                 good.append(g)
                 break
             except BadRequest:
@@ -172,11 +178,11 @@ def _fetch_pages(client: audible.Client, groups: list[str], progress_cb=None) ->
     while True:
         r = client.get(
             "1.0/library",
-            num_results=1000,
-            page=page,
-            response_groups=", ".join(groups),
-            image_sizes=IMAGE_SIZES,
-            sort_by="-PurchaseDate",
+            num_results=1000,  # type: ignore[arg-type]
+            page=page,  # type: ignore[arg-type]
+            response_groups=", ".join(groups),  # type: ignore[arg-type]
+            image_sizes=IMAGE_SIZES,  # type: ignore[arg-type]
+            sort_by="-PurchaseDate",  # type: ignore[arg-type]
         )
         batch = r.get("items", []) if isinstance(r, dict) else []
         if not isinstance(batch, list):
@@ -196,12 +202,12 @@ def fetch_chapters(client: audible.Client, asin: str, cache: dict | None = None)
         return cache[asin]
     r = client.get(
         f"1.0/content/{asin}/metadata",
-        response_groups="chapter_info, content_reference, always-returned",
-        quality="High",
+        response_groups="chapter_info, content_reference, always-returned",  # type: ignore[arg-type]
+        quality="High",  # type: ignore[arg-type]
         # Flat, not the nested Tree default: a flat list maps one-to-one onto
         # container chapters, with no parent "Part" entry overlapping its
         # children.
-        chapter_titles_type="Flat",
+        chapter_titles_type="Flat",  # type: ignore[arg-type]
     )
     data = r.get("content_metadata", {})
     cache[asin] = data
