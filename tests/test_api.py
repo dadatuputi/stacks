@@ -192,3 +192,17 @@ def test_fetch_chapters_asks_audible_every_time():
     for _ in range(2):
         assert api.fetch_chapters(Client(), "B000000001") == {"chapter_info": {"chapters": []}}
     assert calls == [("1.0/content/B000000001/metadata", "Flat")] * 2
+
+
+def test_every_http_client_is_https_only_and_keeps_its_error_type():
+    """api, downloader and tagger used to build their https-only clients by
+    hand; they now share utils.https_client, each with its own error."""
+    from stacks import downloader, tagger, utils
+    seen = []
+    transport = httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200))
+    for client, err in [(utils.https_client(api._PdfRefused, transport=transport), api._PdfRefused),
+                        (downloader._http_client(transport=transport), downloader.DownloadError),
+                        (tagger._cover_client(transport=transport), httpx.UnsupportedProtocol)]:
+        with client, pytest.raises(err, match=r"host example\.net"):
+            client.get("http://example.net/x?sig=SECRET")
+    assert seen == []

@@ -22,7 +22,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
-from .utils import atomic_open, atomic_write, valid_asin
+from .utils import atomic_open, atomic_write, https_client, valid_asin
 
 #: The response groups every library sync asks for, in one request, the way
 #: audible-cli's ``library export`` does (it passes one fixed list too). Every
@@ -332,8 +332,8 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
         try:
             if httpx.URL(url).scheme != "https":
                 raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
-            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60,
-                              event_hooks={"request": [_require_https]}) as c, c.stream("GET", url) as r:
+            with https_client(_PdfRefused, cookies=jar, headers=headers, timeout=60) as c, \
+                    c.stream("GET", url) as r:
                 r.raise_for_status()
                 if r.url.scheme != "https":
                     raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")
@@ -361,13 +361,6 @@ PDF_MAX_BYTES = 200 * 1024 * 1024
 
 class _PdfRefused(Exception):
     pass
-
-
-def _require_https(request: httpx.Request) -> None:
-    """Refuse every hop that isn't https, redirects included, before the
-    request is sent."""
-    if request.url.scheme != "https":
-        raise _PdfRefused(f"refusing a non-https redirect (host {request.url.host or '?'})")
 
 
 def _stream_pdf(r: httpx.Response, f: Any) -> None:

@@ -18,7 +18,9 @@ import tempfile
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
+
+import httpx
 
 #: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
 #: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
@@ -406,3 +408,22 @@ def read_json(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Any:
         return json.loads(raw.decode("utf-8"))
     except ValueError:
         return None
+
+
+# ------------------------------------------------------------ https only
+
+
+def https_client(error: Callable[[str], BaseException], **kw: Any) -> httpx.Client:
+    """An ``httpx.Client`` that follows redirects but refuses every request
+    that isn't https before it is sent. httpx runs request hooks for each
+    hop, so a redirect to ``http://`` is stopped too, and a signed URL or a
+    cookie never goes out in cleartext. The refusal is ``error(message)``,
+    so each caller keeps its own exception type; the message names only the
+    host, never the URL (Audible's are signed, bearer-style links). ``kw``
+    goes to ``httpx.Client`` (timeout, headers, cookies, a test transport)."""
+
+    def require_https(request: httpx.Request) -> None:
+        if request.url.scheme != "https":
+            raise error(f"refusing a non-https URL (host {request.url.host or '?'})")
+
+    return httpx.Client(follow_redirects=True, event_hooks={"request": [require_https]}, **kw)

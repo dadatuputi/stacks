@@ -27,7 +27,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import FF, NAME_BYTES, fit_bytes, valid_asin, sanitize
+from .utils import FF, NAME_BYTES, fit_bytes, https_client, valid_asin, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -116,16 +116,9 @@ STREAM_ATTEMPTS = 4
 STREAM_BACKOFF_S = 2.0
 
 
-def _require_https(request: httpx.Request) -> None:
-    """Refuse every hop that isn't https, redirects included, before the
-    request is sent: the audio URL is a signed, bearer-style link."""
-    if request.url.scheme != "https":
-        raise DownloadError(f"refusing a non-https URL (host {request.url.host or '?'})")
-
-
-def _http_client() -> httpx.Client:
-    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120),
-                        event_hooks={"request": [_require_https]})
+def _http_client(**kw) -> httpx.Client:
+    """https only, redirects included: the audio URL is a signed, bearer-style link."""
+    return https_client(DownloadError, timeout=httpx.Timeout(30, read=120), **kw)
 
 
 _host = api.host_of
