@@ -11,16 +11,16 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
-from typing import Optional
 
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+from PIL import Image
 
 from .absmeta import names
 from .api import BROWSER_UA
-from .utils import FF, https_client, release_date, strip_audible, strip_html
-
+from .utils import FF, https_client, mp4_tags, release_date, strip_audible, strip_html
 
 #: Largest cover we will download. Audible's 2400 px JPEGs are well under
 #: 2 MB; anything near this is not a cover.
@@ -58,27 +58,30 @@ def _freeform(tags, key: str, value, overwrite: bool = True) -> bool:
     return True
 
 
-def _image_size(data: bytes) -> Optional[tuple[int, int]]:
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big"))
-    if data[:2] == b"\xff\xd8":
-        i = 2
-        while i < len(data) - 9:
-            if data[i] != 0xFF:
-                i += 1
-                continue
-            m = data[i + 1]
-            if m == 0xFF:
-                i += 1
-                continue
-            if m in (0x01, 0xD8, 0xD9) or 0xD0 <= m <= 0xD7:
-                i += 2
-                continue
-            seglen = int.from_bytes(data[i + 2 : i + 4], "big")
-            if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
-                return (int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big"))
-            i += 2 + seglen
-    return None
+#: Cover formats an MP4 ``covr`` atom can declare, by Pillow format name.
+_COVER_FORMATS = {"JPEG": MP4Cover.FORMAT_JPEG, "PNG": MP4Cover.FORMAT_PNG}
+#: Pillow's JPEG opener names a JPEG that carries a CIPA multi-picture
+#: (MPF) segment "MPO". Its first image is an ordinary baseline JPEG, which
+#: is all a player decodes, so it is stored as one.
+_PILLOW_ALIASES = {"MPO": "JPEG"}
+
+
+def _image_info(data: bytes) -> tuple[int, int, int] | None:
+    """``(width, height, MP4Cover format)`` of a JPEG (MPO included) or PNG,
+    or None.
+
+    Pillow reads only the header here; no pixels are decoded. Its default
+    ``Image.MAX_IMAGE_PIXELS`` guard stays on, so a header claiming an
+    absurd size is refused rather than reported."""
+    try:
+        with Image.open(BytesIO(data), formats=list(_COVER_FORMATS)) as img:
+            width, height = img.size
+            fmt = _PILLOW_ALIASES.get(img.format or "", img.format)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+    if fmt not in _COVER_FORMATS:
+        return None
+    return width, height, _COVER_FORMATS[fmt]
 
 
 def _cover_candidates(item: dict, want: int) -> list[str]:
@@ -101,10 +104,14 @@ def _cover_candidates(item: dict, want: int) -> list[str]:
     return out
 
 
-def _cover_client(timeout: float = 30, transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
+def _cover_client(timeout: float = 30, transport: httpx.BaseTransport | None = None) -> httpx.Client:
     # a refused URL is an httpx error, which _best_cover skips like any other
-    return https_client(httpx.UnsupportedProtocol, headers={"User-Agent": BROWSER_UA, "Accept-Encoding": "identity"},
-                        timeout=timeout, transport=transport)
+    return https_client(
+        httpx.UnsupportedProtocol,
+        headers={"User-Agent": BROWSER_UA, "Accept-Encoding": "identity"},
+        timeout=timeout,
+        transport=transport,
+    )
 
 
 def _fetch(client: httpx.Client, url: str) -> bytes:
@@ -122,7 +129,7 @@ def _fetch(client: httpx.Client, url: str) -> bytes:
         return bytes(buf)
 
 
-def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int]]]:
+def _best_cover(item: dict, want: int) -> tuple[bytes, tuple[int, int, int]] | None:
     best = None
     with _cover_client() as client:
         for url in _cover_candidates(item, want):
@@ -130,12 +137,12 @@ def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int]]
                 data = _fetch(client, url)
             except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
                 continue
-            dims = _image_size(data)
-            if dims is None:
+            info = _image_info(data)
+            if info is None:
                 continue
-            if best is None or dims[0] > best[1][0]:
-                best = (data, dims)
-            if dims[0] >= want:
+            if best is None or info[0] > best[1][0]:
+                best = (data, info)
+            if info[0] >= want:
                 break
     return best
 
@@ -157,12 +164,12 @@ def _pick_series(item: dict) -> dict:
     return series[0] if series else {}
 
 
-def _series_name(series: dict) -> Optional[str]:
+def _series_name(series: dict) -> str | None:
     name = series.get("title")
     return name.strip() or None if isinstance(name, str) else None
 
 
-def _grouping(series: dict) -> Optional[str]:
+def _grouping(series: dict) -> str | None:
     """``"Redwall #2"``, or just ``"Redwall"`` without a sequence."""
     name = _series_name(series)
     if not name:
@@ -171,7 +178,7 @@ def _grouping(series: dict) -> Optional[str]:
     return f"{name} #{seq}" if seq else name
 
 
-def _series_number(series: dict) -> Optional[int]:
+def _series_number(series: dict) -> int | None:
     """The sequence as an integer that fits trkn's and ©mvi's 16 bits, or
     None for "1.5", "inf", "-2", "70000" and the like (the grouping atom
     still carries the textual sequence)."""
@@ -187,8 +194,11 @@ def _genres(item: dict) -> list[str]:
     for lad in item.get("category_ladders") or []:
         if not isinstance(lad, dict):
             continue
-        steps = [n["name"] for n in lad.get("ladder") or []
-                 if isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"]]
+        steps = [
+            n["name"]
+            for n in lad.get("ladder") or []
+            if isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"]
+        ]
         if steps:
             out.append(" / ".join(steps))
     return out
@@ -209,7 +219,7 @@ def _is_stacks_rating(values) -> bool:
 _STACKS_GROUPING = re.compile(r".+ #\S+$")
 
 
-def _legacy_number(part: Optional[str]) -> Optional[int]:
+def _legacy_number(part: str | None) -> int | None:
     """The trkn number stacks used to write for SERIES-PART ``part``: before
     the series atoms were validated it stored ``int(float(sequence))``, so
     "1.5" became 1 and "0.5" became 0. None when ``part`` is not a finite
@@ -239,18 +249,19 @@ def _stacks_series(t, force: bool):
     SERIES-PART, see :func:`_legacy_number`). A SERIES/SERIES-PART pair counts as stacks' own
     when the grouping or ©mvn repeats it. Keys that are not series atoms are
     always removable (their callers decide)."""
+
     def text(key):
         v = t.get(key)
         if not v:
             return None
         raw = v[0]
-        return (bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray, MP4FreeForm))
-                else str(raw)).strip()
+        return (
+            bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray, MP4FreeForm)) else str(raw)
+        ).strip()
 
     name, part, grp = text(f"----:{FF}:SERIES"), text(f"----:{FF}:SERIES-PART"), text("\xa9grp")
     number = int(part) if part and part.isascii() and part.isdigit() else None
-    pair = name is not None and (grp in (name, f"{name} #{part}" if part else name)
-                                 or text("\xa9mvn") == name)
+    pair = name is not None and (grp in (name, f"{name} #{part}" if part else name) or text("\xa9mvn") == name)
 
     def ours(key: str) -> bool:
         if force:
@@ -267,6 +278,7 @@ def _stacks_series(t, force: bool):
         if key in (f"----:{FF}:SERIES", f"----:{FF}:SERIES-PART"):
             return pair
         return True
+
     return ours
 
 
@@ -288,9 +300,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     only if stacks wrote them (see :func:`_stacks_series`); a grouping or
     movement the user set by hand is kept unless ``opts.force``."""
     f = MP4(path)
-    if f.tags is None:
-        f.add_tags()
-    t = f.tags
+    t = mp4_tags(f)
 
     authors = names(item.get("authors"))
     narrators = names(item.get("narrators"))
@@ -298,8 +308,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     summary = strip_html(item.get("publisher_summary"))
     changed: list[str] = []
     # Decide before stamping: only a file stacks stamped before carries both.
-    legacy_rating = (f"----:{FF}:ASIN" in t and _LEGACY_RATING in t
-                     and _is_stacks_rating(t[_LEGACY_RATING]))
+    legacy_rating = f"----:{FF}:ASIN" in t and _LEGACY_RATING in t and _is_stacks_rating(t[_LEGACY_RATING])
     ours = _stacks_series(t, opts.force)
     stamped_before = f"----:{FF}:ASIN" in t
 
@@ -399,23 +408,22 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         ff("EDITORIAL_REVIEW", strip_html(reviews[0])[:2000])
     want_cover = opts.covers and (opts.force or opts.force_covers or "covr" not in t)
     if want_cover:
-        existing = _image_size(bytes(t["covr"][0])) if "covr" in t else None
+        existing = _image_info(bytes(t["covr"][0])) if "covr" in t else None
         got = _best_cover(item, opts.cover_size)
         if got is None:
             changed.append("cover-UNAVAILABLE")
         else:
-            data, (w, h) = got
+            data, (w, h, fmt) = got
             # only --force-covers may swap in a cover that isn't larger;
             # --force is for text tags and must not downgrade custom art
             if existing and w <= existing[0] and not opts.force_covers:
                 changed.append(f"cover-kept({existing[0]}px, offered {w}px)")
             else:
-                # by the bytes, not the server's Content-Type: _image_size
-                # accepted only PNG or JPEG
-                fmt = MP4Cover.FORMAT_PNG if data[:8] == b"\x89PNG\r\n\x1a\n" else MP4Cover.FORMAT_JPEG
+                # fmt is what Pillow read from the bytes, not the server's
+                # Content-Type
                 t["covr"] = [MP4Cover(data, imageformat=fmt)]
                 was = f" was {existing[0]}px" if existing else ""
-                changed.append(f"cover({w}x{h}, {len(data)//1024}kB{was})")
+                changed.append(f"cover({w}x{h}, {len(data) // 1024}kB{was})")
 
     if changed and not opts.dry_run:
         f.save()

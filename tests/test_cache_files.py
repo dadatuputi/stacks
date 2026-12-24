@@ -44,12 +44,15 @@ def test_write_atomic_fsyncs(tmp_path, monkeypatch):
     assert synced
 
 
-@pytest.mark.parametrize("content", [
-    b"[1]",                  # valid JSON, wrong top level
-    b'{"items": 3}',         # items not a list
-    b"{broken",              # damaged JSON
-    b"\xff\xfe\x00garbage",  # not UTF-8
-])
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"[1]",  # valid JSON, wrong top level
+        b'{"items": 3}',  # items not a list
+        b"{broken",  # damaged JSON
+        b"\xff\xfe\x00garbage",  # not UTF-8
+    ],
+)
 def test_a_damaged_library_cache_is_no_cache(stacks_home, content):
     config.library_cache_file().write_bytes(content)
     assert api.load_cached_library() is None
@@ -70,6 +73,7 @@ def test_fetch_library_refetches_over_a_damaged_cache(stacks_home):
     class Client:
         def get(self, path, **kw):
             return {"items": [{"asin": "B000000001"}]}
+
     assert api.fetch_library(Client()) == [{"asin": "B000000001"}]
     assert api.load_cached_library() == [{"asin": "B000000001"}]
     # and a valid cache is read without asking Audible

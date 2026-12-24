@@ -11,14 +11,15 @@ Nothing here prompts, prints or exits.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 from . import api, audit as audit_mod, matcher, organizer, tagger, utils
 
 #: Called once per item processed, to advance a progress bar.
-Tick = Optional[Callable[[], None]]
+Tick = Callable[[], None] | None
 
 
 def _tick(on_item: Tick) -> None:
@@ -33,11 +34,12 @@ def _tick(on_item: Tick) -> None:
 class EnrichRow:
     """One file of an enrich run. ``item`` is None when it matched no book;
     ``how`` is then the reason. ``error`` is set when tagging failed."""
+
     file: Path
     how: str
-    item: Optional[dict] = None
+    item: dict | None = None
     changes: list[str] = field(default_factory=list)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -106,6 +108,7 @@ def plan_organize(files: list[Path], items: list[dict], aliases: dict) -> Organi
 @dataclass
 class OrganizeResult:
     """:func:`organizer.apply_plan`'s log, read the way both front ends need it."""
+
     entries: list[organizer.PlanEntry]
     log: list[str]
 
@@ -122,11 +125,19 @@ class OrganizeResult:
         return len(self.entries) - organizer.skipped_count(self.log)
 
 
-def apply_organize(entries: list[organizer.PlanEntry], out_root: Path, pdf_dir: Optional[Path], *,
-                   write_cover: bool = True, copy: bool = False, force: bool = False,
-                   replace: bool = False) -> OrganizeResult:
-    log = organizer.apply_plan(entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force,
-                               replace=replace)
+def apply_organize(
+    entries: list[organizer.PlanEntry],
+    out_root: Path,
+    pdf_dir: Path | None,
+    *,
+    write_cover: bool = True,
+    copy: bool = False,
+    force: bool = False,
+    replace: bool = False,
+) -> OrganizeResult:
+    log = organizer.apply_plan(
+        entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force, replace=replace
+    )
     return OrganizeResult(entries, log)
 
 

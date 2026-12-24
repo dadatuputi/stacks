@@ -1,7 +1,11 @@
 # Weekly update PRs, one per ecosystem per week (grouped), so CI and review
 # see each batch together. The workflows pin actions by commit SHA with the
 # tag in a comment; Dependabot updates both. The pip entries watch the
-# package's own dependencies and the hash-pinned tools CI installs.
+# package's own dependencies (pyproject.toml and the hash-pinned lock
+# requirements-dev.txt beside it, both in /) and the hash-pinned tools CI
+# installs. The lock has no .in file, so Dependabot edits its pins and
+# hashes in place rather than re-running pip-compile; regenerate it as the
+# README says if a bump needs a new transitive dependency.
 version: 2
 updates:
   - package-ecosystem: github-actions

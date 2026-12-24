@@ -1,5 +1,6 @@
 """ops.py: the one implementation of each operation the CLI and the menu
 share, and the shared renderers both front ends print it with."""
+
 from pathlib import Path
 
 import pytest
@@ -22,8 +23,11 @@ def _files(tmp_path, *names):
 def test_enrich_counts_matches_misses_and_failures(tmp_path, monkeypatch):
     d = _files(tmp_path, "good.m4b", "broken.m4b", "stranger.m4b")
     by_name = {"good.m4b": BOOK, "broken.m4b": OTHER}
-    monkeypatch.setattr(matcher, "match_file", lambda f, *a: matcher.MatchResult(by_name.get(f.name), "title"
-                                                                                 if f.name in by_name else "no title match"))
+    monkeypatch.setattr(
+        matcher,
+        "match_file",
+        lambda f, *a: matcher.MatchResult(by_name.get(f.name), "title" if f.name in by_name else "no title match"),
+    )
 
     def stamp(f, item, opts):
         if f.name == "broken.m4b":
@@ -51,8 +55,11 @@ def test_plan_organize_splits_matched_from_unmatched(tmp_path, monkeypatch):
 
 def test_fetch_pdfs_counts_each_outcome(tmp_path, monkeypatch):
     bad = {**OTHER, "pdf_url": "https://x/two.pdf"}
-    monkeypatch.setattr(api, "fetch_companion_pdf",
-                        lambda auth, item, dest: (True, "downloaded") if item is BOOK else (False, "HTTP 500"))
+    monkeypatch.setattr(
+        api,
+        "fetch_companion_pdf",
+        lambda auth, item, dest: (True, "downloaded") if item is BOOK else (False, "HTTP 500"),
+    )
     result = ops.fetch_pdfs(None, [BOOK, bad, {"asin": "B000000003", "title": "None"}], tmp_path / "pdfs")
     assert (result.fetched, result.none, result.failed, result.tried) == (1, 1, [("Two", "HTTP 500")], 2)
     assert (tmp_path / "pdfs").is_dir()
@@ -132,8 +139,17 @@ def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monke
     """ops.m4b_files picked up macOS's ._Book.m4b companions and ignored
     Book.M4B; every listing of books now goes through utils.m4b_files."""
     from stacks import audit, utils
-    for name in ["a.m4b", "B.M4B", "._a.m4b", ".hidden.m4b", "notes.txt",
-                 "Author/Book/c_B000000003.M4b", "Author/Book/._c_B000000003.M4b", ".stacks-x/d.m4b"]:
+
+    for name in [
+        "a.m4b",
+        "B.M4B",
+        "._a.m4b",
+        ".hidden.m4b",
+        "notes.txt",
+        "Author/Book/c_B000000003.M4b",
+        "Author/Book/._c_B000000003.M4b",
+        ".stacks-x/d.m4b",
+    ]:
         p = tmp_path / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"x")
@@ -145,6 +161,6 @@ def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monke
     assert [r["file"] for r in audit.audit_dir(tmp_path)] == deep
     monkeypatch.setattr(organizer, "tag_asin", lambda p: None)
     assert organizer.asins_on_disk([tmp_path]) == {"B000000003": tmp_path / "Author/Book/c_B000000003.M4b"}
-    targets, unmatched, mixed = organizer.sidecar_targets(tmp_path, {"B000000003": BOOK})
+    targets, unmatched, _mixed = organizer.sidecar_targets(tmp_path, {"B000000003": BOOK})
     assert targets == [(tmp_path / "Author/Book", BOOK)]
     assert sorted(p.name for p in unmatched) == ["B.M4B", "a.m4b"]

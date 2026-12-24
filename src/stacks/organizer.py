@@ -10,26 +10,36 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any
 
 from mutagen.mp4 import MP4
 
 from . import absmeta
 from .matcher import existing_asin
 from .utils import (
-    ASIN_IN_NAME, NAME_BYTES, atomic_copy, atomic_write, fit_bytes, m4b_files, read_json,
-    release_date, sanitize, same_person, valid_asin, write_json,
+    ASIN_IN_NAME,
+    NAME_BYTES,
+    atomic_copy,
+    atomic_write,
+    fit_bytes,
+    m4b_files,
+    read_json,
+    release_date,
+    same_person,
+    sanitize,
+    valid_asin,
+    write_json,
 )
-
 
 
 def suggest_aliases(items: list[dict]) -> dict:
     """Group author-name spelling variants into clusters and propose a
     canonical spelling for each. Conservative by design — review the
     output; under-merging is safer than merging two real people."""
-    names = Counter()
+    names: Counter[str] = Counter()
     for it in items:
         for a in it.get("authors") or []:
             names[a["name"]] += 1
@@ -74,7 +84,7 @@ def write_suggested_aliases(path: Path, suggested: dict) -> Path:
     return write_json(path, suggested)
 
 
-def tag_asin(path: Path) -> Optional[str]:
+def tag_asin(path: Path) -> str | None:
     """The ASIN in the file's own freeform ASIN tag, if it is a valid one."""
     try:
         tags = MP4(path).tags
@@ -83,13 +93,13 @@ def tag_asin(path: Path) -> Optional[str]:
     return existing_asin(tags)
 
 
-def name_asin(path: Path) -> Optional[str]:
+def name_asin(path: Path) -> str | None:
     """An ASIN embedded in a stacks download's ``..._<ASIN>.m4b`` filename."""
     m = ASIN_IN_NAME.search(path.name)
     return m.group(1) if m else None
 
 
-def file_asin(path: Path) -> Optional[str]:
+def file_asin(path: Path) -> str | None:
     """ASIN from the file's tag, else from its filename."""
     return tag_asin(path) or name_asin(path)
 
@@ -106,9 +116,8 @@ def asins_on_disk(roots) -> dict[str, Path]:
     so it never overrides the tag. Invalid values and unreadable files are
     ignored."""
     found: dict[str, Path] = {}
-    seen_dirs: dict[Path, Optional[str]] = {}
-    for root in roots:
-        root = Path(root)
+    seen_dirs: dict[Path, str | None] = {}
+    for root in map(Path, roots):
         if not root.is_dir():
             continue
         for m4b in m4b_files(root, recursive=True):
@@ -121,7 +130,7 @@ def asins_on_disk(roots) -> dict[str, Path]:
     return found
 
 
-def _sidecar_asin(path: Path) -> Optional[str]:
+def _sidecar_asin(path: Path) -> str | None:
     data = read_json(path)
     return valid_asin(data.get("asin"), strip=True) if isinstance(data, dict) else None
 
@@ -157,10 +166,14 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
             unmatched.append(m4b)
     # the top is one book's folder only with no subfolder (an Extras/ one
     # too, as a precaution) and no loose .m4b that isn't that book
-    top_mixed = (any(m4b.parent != top for m4b in files) or _has_subfolders(top)
-                 or any(m4b.parent == top for m4b in unmatched))
-    targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items())
-               if len(a) == 1 and not (f == top and top_mixed)]
+    top_mixed = (
+        any(m4b.parent != top for m4b in files) or _has_subfolders(top) or any(m4b.parent == top for m4b in unmatched)
+    )
+    targets = [
+        (f, by_asin[next(iter(a))])
+        for f, a in sorted(by_folder.items())
+        if len(a) == 1 and not (f == top and top_mixed)
+    ]
     mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or (f == top and top_mixed)]
     return targets, unmatched, mixed
 
@@ -223,13 +236,24 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
         title = sanitize(it.get("title") or asin, 90)
         narrators = [n["name"] for n in it.get("narrators") or []]
         year = release_date(it)[0] or ""
-        entries.append(PlanEntry(src=p, asin=asin, item=it, author=author, title=title, narrators=narrators, year=year, base=f"{author} - {title}"))
+        entries.append(
+            PlanEntry(
+                src=p,
+                asin=asin,
+                item=it,
+                author=author,
+                title=title,
+                narrators=narrators,
+                year=year,
+                base=f"{author} - {title}",
+            )
+        )
 
     groups: dict[tuple, list[PlanEntry]] = defaultdict(list)
     for e in entries:
         groups[(e.author, e.base)].append(e)
 
-    for (author, base), grp in groups.items():
+    for (_author, base), grp in groups.items():
         if len(grp) == 1:
             grp[0].book, grp[0].why = book_name(base), ""
             continue
@@ -245,7 +269,7 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
                     suffix = f" [{e.asin}]"
                 names.append(book_name(base, suffix))
             if len(set(names)) == len(grp) and all(n != book_name(base) for n in names):
-                for e, n in zip(grp, names):
+                for e, n in zip(grp, names, strict=True):
                     e.book, e.why = n, level
                 break
         else:
@@ -255,9 +279,9 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
     return entries
 
 
-def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Optional[Path]:
+def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Path | None:
     try:
-        t = MP4(m4b_path).tags or {}
+        t: Mapping[str, Any] = MP4(m4b_path).tags or {}
     except Exception:  # noqa: BLE001
         return None
     if "covr" not in t:
@@ -267,7 +291,7 @@ def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Optional[Path]:
     return atomic_write(dest_no_ext.with_suffix(ext), bytes(art))
 
 
-def _place(src: Path, dest: Path, copy: bool) -> Optional[str]:
+def _place(src: Path, dest: Path, copy: bool) -> str | None:
     """Copy or move ``src`` to ``dest`` via a ``.part`` sibling and an atomic
     rename. A cross-drive move is copy-then-delete, so writing straight to
     ``dest`` would leave a truncated book there after an interruption, and
@@ -292,7 +316,7 @@ def _place(src: Path, dest: Path, copy: bool) -> Optional[str]:
     return None
 
 
-def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
+def _held(d: Path, dest: Path) -> tuple[bool, str | None]:
     """``(occupied, asin)`` for a destination folder: whether it already holds
     a book (the .m4b, or a sidecar naming one), and that book's ASIN if
     known — from the file's tag or name, else the folder's ``audible.json``,
@@ -301,8 +325,11 @@ def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
     ``metadata.json``, and often an .m4b with neither tag nor ``_ASIN`` name.
     Both that dump and the ABS schema carry ``asin``."""
     occupied = os.path.lexists(dest)
-    asin = ((file_asin(dest) if occupied else None) or _sidecar_asin(d / absmeta.RAW_FILENAME)
-            or _sidecar_asin(d / absmeta.ABS_FILENAME))
+    asin = (
+        (file_asin(dest) if occupied else None)
+        or _sidecar_asin(d / absmeta.RAW_FILENAME)
+        or _sidecar_asin(d / absmeta.ABS_FILENAME)
+    )
     return occupied or asin is not None, asin
 
 
@@ -383,7 +410,7 @@ def organized_copies(out_root: Path, asins, exclude=()) -> dict[str, list[Path]]
         if m4b.parent == top or m4b.is_symlink():
             continue
         asin = file_asin(m4b)
-        if asin in wanted and not any(_same_file(m4b, x) for x in exclude):
+        if asin is not None and asin in wanted and not any(_same_file(m4b, x) for x in exclude):
             found.setdefault(asin, []).append(m4b)
     return found
 
@@ -393,13 +420,22 @@ def _only_this_book_in(folder: Path, asin: str) -> bool:
     and cover: every .m4b in it carries ``asin``, its sidecars name no other
     book (another book there may not be an .m4b), and it has no subfolders
     (the rule :func:`sidecar_targets` applies to the folder it is given)."""
-    return (all(file_asin(m4b) == asin for m4b in m4b_files(folder))
-            and all(_sidecar_asin(folder / name) in (None, asin) for name in (absmeta.RAW_FILENAME, absmeta.ABS_FILENAME))
-            and not _has_subfolders(folder))
+    return (
+        all(file_asin(m4b) == asin for m4b in m4b_files(folder))
+        and all(_sidecar_asin(folder / name) in (None, asin) for name in (absmeta.RAW_FILENAME, absmeta.ABS_FILENAME))
+        and not _has_subfolders(folder)
+    )
 
 
-def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
-               force: bool = False, replace: bool = False) -> list[str]:
+def apply_plan(
+    entries: list[PlanEntry],
+    out_root: Path,
+    pdf_dir: Path | None,
+    write_cover: bool,
+    copy: bool,
+    force: bool = False,
+    replace: bool = False,
+) -> list[str]:
     """Place each planned book and write its sidecars. ``force`` replaces a
     ``metadata.json`` that stacks did not write (see
     :func:`absmeta.write_sidecars`). ``replace`` puts the source over a copy
@@ -422,8 +458,10 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
         try:
             _apply_one(e, out_root, pdf_dir, write_cover, copy, force, replace, copies.get(e.asin, []), log)
         except OSError as err:
-            log.append(f"{UNPLACED}{out_root / e.dir / e.m4b_name}: couldn't {'copy' if copy else 'move'} "
-                       f"{e.src.name} there ({_os_error(err)})")
+            log.append(
+                f"{UNPLACED}{out_root / e.dir / e.m4b_name}: couldn't {'copy' if copy else 'move'} "
+                f"{e.src.name} there ({_os_error(err)})"
+            )
     return log
 
 
@@ -434,7 +472,7 @@ def _rel(p: Path, root: Path) -> str:
         return str(p)
 
 
-def _old_copy(e: PlanEntry, out_root: Path, copies: list[Path], log: list[str]) -> tuple[Optional[Path], bool]:
+def _old_copy(e: PlanEntry, out_root: Path, copies: list[Path], log: list[str]) -> tuple[Path | None, bool]:
     """``(copy, found)``: the one organized copy of ``e``'s book that may be
     replaced, if any, and whether any copy was found at all. Each copy that
     can't be replaced is logged as a ``WARNED`` line."""
@@ -445,18 +483,32 @@ def _old_copy(e: PlanEntry, out_root: Path, copies: list[Path], log: list[str]) 
         if _only_this_book_in(c.parent, e.asin):
             eligible.append(c)
         else:
-            log.append(f"{WARNED}old copy at {_rel(c, out_root)} shares a folder with other books; not replaced "
-                       f"(the new download stays at {e.src})")
+            log.append(
+                f"{WARNED}old copy at {_rel(c, out_root)} shares a folder with other books; not replaced "
+                f"(the new download stays at {e.src})"
+            )
     if len(eligible) == 1:
         return eligible[0], True
     if eligible:
-        log.append(f"{WARNED}{len(eligible)} copies of {e.asin} are filed; not replaced: "
-                   + ", ".join(_rel(c, out_root) for c in eligible) + f" (the new download stays at {e.src})")
+        log.append(
+            f"{WARNED}{len(eligible)} copies of {e.asin} are filed; not replaced: "
+            + ", ".join(_rel(c, out_root) for c in eligible)
+            + f" (the new download stays at {e.src})"
+        )
     return None, True
 
 
-def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
-               force: bool, replace: bool, copies: list[Path], log: list[str]) -> None:
+def _apply_one(
+    e: PlanEntry,
+    out_root: Path,
+    pdf_dir: Path | None,
+    write_cover: bool,
+    copy: bool,
+    force: bool,
+    replace: bool,
+    copies: list[Path],
+    log: list[str],
+) -> None:
     """Place one book. With ``replace``, ``copies`` are the copies of this
     book already filed under ``out_root`` (see :func:`organized_copies`):
     the fresh file goes over the one that may be replaced (see
@@ -466,7 +518,7 @@ def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cove
     if found and old_copy is None:
         return
     replaced = old_copy is not None
-    if replaced:
+    if old_copy is not None:
         d, dest = old_copy.parent, old_copy
     else:
         d = out_root / e.dir
@@ -494,8 +546,10 @@ def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cove
             if replace and not _same_file(e.src, dest):
                 # only a sidecar says the file there is this book: never
                 # overwrite on that alone
-                log.append(f"{WARNED}{dest}: not replaced: couldn't confirm the file there is this book "
-                           f"({e.asin}); the new download stays at {e.src}")
+                log.append(
+                    f"{WARNED}{dest}: not replaced: couldn't confirm the file there is this book "
+                    f"({e.asin}); the new download stays at {e.src}"
+                )
             return
     # _place renames over an old copy: it's there until the new one is
     left = _place(e.src, dest, copy)
@@ -524,8 +578,9 @@ def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cove
     log.append(where + (" (replaced the copy already there)" if replaced else ""))
 
 
-def write_metadata(targets: list[tuple[Path, dict]],
-                   force: bool = False) -> tuple[int, list[Path], list[tuple[Path, str]]]:
+def write_metadata(
+    targets: list[tuple[Path, dict]], force: bool = False
+) -> tuple[int, list[Path], list[tuple[Path, str]]]:
     """Write sidecars for :func:`sidecar_targets`' ``(folder, item)`` pairs.
     Returns ``(written, kept, failed)``: how many folders got sidecars, the
     ``metadata.json`` files left alone because stacks didn't write them

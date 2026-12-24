@@ -18,9 +18,11 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any
 
 from . import config
 
@@ -47,7 +49,7 @@ class Check:
 # --------------------------------------------------------------- pure helpers
 
 
-def parse_ffmpeg_version(version_output: str) -> Optional[str]:
+def parse_ffmpeg_version(version_output: str) -> str | None:
     """Pull the version token out of `ffmpeg -version`'s first line.
 
     'ffmpeg version 6.1.1 Copyright ...' -> '6.1.1'
@@ -97,7 +99,7 @@ def _capture(cmd: list[str]) -> str:
     """Run a command, returning combined stdout (empty string on any failure).
     ffmpeg prints `-h`/`-version` to stdout; we don't care about the rc."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT_S)
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT_S)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout or ""
@@ -107,13 +109,15 @@ def _capture(cmd: list[str]) -> str:
 
 
 def check_ffmpeg(
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Callable[[str], str | None] = shutil.which,
     capture: Callable[[list[str]], str] = _capture,
 ) -> Check:
     path = which("ffmpeg")
     if not path:
         return Check(
-            "ffmpeg", "fail", "not found on PATH",
+            "ffmpeg",
+            "fail",
+            "not found on PATH",
             hint="install it — macOS: `brew install ffmpeg`, Debian/Ubuntu: `apt install ffmpeg`",
         )
     version = parse_ffmpeg_version(capture(["ffmpeg", "-version"])) or "unknown version"
@@ -121,20 +125,24 @@ def check_ffmpeg(
         # Audible serves AAXC for every modern download, so this ffmpeg can't
         # decrypt any of them: a failure, not a warning.
         return Check(
-            "ffmpeg", "fail", f"{version} at {path} — no Audible AAXC decrypt support",
+            "ffmpeg",
+            "fail",
+            f"{version} at {path} — no Audible AAXC decrypt support",
             hint="this build lacks the `-audible_key` demuxer option, so downloads can't be decrypted; "
-                 "a standard ffmpeg from the last several years has it",
+            "a standard ffmpeg from the last several years has it",
         )
     return Check("ffmpeg", "ok", f"{version} at {path}, AAXC decrypt supported")
 
 
-def check_ffprobe(which: Callable[[str], Optional[str]] = shutil.which) -> Check:
+def check_ffprobe(which: Callable[[str], str | None] = shutil.which) -> Check:
     path = which("ffprobe")
     if not path:
         return Check(
-            "ffprobe", "fail", "not found on PATH",
+            "ffprobe",
+            "fail",
+            "not found on PATH",
             hint="ships with ffmpeg — every download is checked with it after decrypting, so downloads fail "
-                 "without it; `stacks audit` needs it too",
+            "without it; `stacks audit` needs it too",
         )
     return Check("ffprobe", "ok", f"found at {path}")
 
@@ -154,8 +162,9 @@ def _detect_encryption(path: Path):
     return detect_file_encryption(path)
 
 
-def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
-               detect: Callable[[Path], object] = _detect_encryption) -> Check:
+def check_auth(
+    profile: str, loader: Callable[[Path], object], path: Path, detect: Callable[[Path], object] = _detect_encryption
+) -> Check:
     """Verify a usable auth file exists for `profile`, offline.
 
     `loader` loads an Authenticator from a path WITHOUT prompting for a
@@ -166,7 +175,9 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
     same to the probe as real ciphertext."""
     if not path.exists():
         return Check(
-            f"auth ({profile})", "fail", "no saved login",
+            f"auth ({profile})",
+            "fail",
+            "no saved login",
             hint="run `stacks auth login`, or `stacks auth import <auth.txt>` to adopt an existing file",
         )
     try:
@@ -178,11 +189,15 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
             encryption = None
         if encryption in ("json", "bytes", "unknown"):
             return Check(
-                f"auth ({profile})", "warn", "present but encrypted (or not JSON) — can't verify device identity without its password",
+                f"auth ({profile})",
+                "warn",
+                "present but encrypted (or not JSON) — can't verify device identity without its password",
                 hint="run `stacks auth status` (it will prompt) to confirm it's healthy",
             )
         return Check(
-            f"auth ({profile})", "fail", "present but damaged — not a readable Audible auth file",
+            f"auth ({profile})",
+            "fail",
+            "present but damaged — not a readable Audible auth file",
             hint="re-run `stacks auth login`, or `stacks auth import <auth.txt>` from a good copy",
         )
 
@@ -196,7 +211,8 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
     missing = [f for f in VOUCHER_IDENTITY_FIELDS if not have[f]]
     if missing:
         return Check(
-            f"auth ({profile})", "warn",
+            f"auth ({profile})",
+            "warn",
             "signed in, but missing device identity: " + ", ".join(missing),
             hint="AAXC decryption derives its key from these — re-run `stacks auth login` to refresh the file",
         )
@@ -206,30 +222,36 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
     return Check(f"auth ({profile})", "ok", f"signed in as {name} ({locale})")
 
 
-def check_library_cache(path: Path, now: Optional[float] = None,
-                        loader: Optional[Callable[[Path], Optional[list]]] = None) -> Check:
+def check_library_cache(
+    path: Path, now: float | None = None, loader: Callable[[Path], list | None] | None = None
+) -> Check:
     """``loader`` reads the cache the way every command does
     (``api.load_cached_library``): None means unusable."""
     if not path.exists():
         return Check(
-            "library cache", "warn", "not synced yet",
+            "library cache",
+            "warn",
+            "not synced yet",
             hint="run `stacks library sync` (download will also fetch it on first use)",
         )
     now = time.time() if now is None else now
     if loader is None:
-        from .api import load_cached_library as loader
+        from .api import load_cached_library
+
+        loader = load_cached_library
     items = loader(path)
     if items is None:
         return Check(
-            "library cache", "warn", "present but unreadable or damaged",
+            "library cache",
+            "warn",
+            "present but unreadable or damaged",
             hint="re-run `stacks library sync` to rebuild it",
         )
     when = _staleness(path.stat().st_mtime, now)
     return Check("library cache", "ok", f"{len(items)} titles, synced {when}")
 
 
-def check_download_dir(download_dir: str,
-                      disk_usage: Callable[[str], object] = shutil.disk_usage) -> Check:
+def check_download_dir(download_dir: str, disk_usage: Callable[[str], Any] = shutil.disk_usage) -> Check:
     """Confirm the configured download directory is writable and has room.
 
     Walks up to the nearest existing ancestor to measure free space, since the
@@ -251,7 +273,9 @@ def check_download_dir(download_dir: str,
     except OSError:
         where = f"{target} is not writable" if existing == target else f"{target} can't be created under {existing}"
         return Check(
-            "download dir", "fail", where,
+            "download dir",
+            "fail",
+            where,
             hint="is the drive mounted? pick another with `--out` or set `download_dir` in settings.json",
         )
 
@@ -264,7 +288,7 @@ def check_download_dir(download_dir: str,
     return Check("download dir", status, f"{target}, {human_size(free)} free{note}")
 
 
-def check_online(session_factory: Callable[[], object]) -> Check:
+def check_online(session_factory: Callable[[], AbstractContextManager[tuple[Any, Any]]]) -> Check:
     """Live API probe: a single-item library call to confirm the token works.
 
     `session_factory()` is a context manager yielding (auth, client). Only run
@@ -274,7 +298,9 @@ def check_online(session_factory: Callable[[], object]) -> Check:
             client.get("1.0/library", num_results=1, response_groups="product_desc")
     except Exception as e:  # noqa: BLE001
         return Check(
-            "audible api", "fail", f"live request failed: {str(e)[:80]}",
+            "audible api",
+            "fail",
+            f"live request failed: {str(e)[:80]}",
             hint="your token may be expired — re-run `stacks auth login`",
         )
     return Check("audible api", "ok", "library request succeeded — auth token is live")
@@ -284,8 +310,9 @@ def check_settings(problems: list) -> Check:
     """Report settings.json values that ``Settings.load`` replaced with defaults."""
     if not problems:
         return Check("settings", "ok", "settings.json absent or valid")
-    return Check("settings", "warn", "; ".join(problems),
-                 hint="fix settings.json, or delete it to go back to the defaults")
+    return Check(
+        "settings", "warn", "; ".join(problems), hint="fix settings.json, or delete it to go back to the defaults"
+    )
 
 
 # --------------------------------------------------------------- orchestration

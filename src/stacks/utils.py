@@ -16,11 +16,14 @@ import shutil
 import stat
 import tempfile
 import unicodedata
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, cast
 
 import httpx
+from mutagen.mp4 import MP4, MP4Tags
 
 #: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
 #: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
@@ -52,7 +55,7 @@ ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
 ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.[mM]4[bB]$")
 
 
-def valid_asin(value: Any, *, strip: bool = False) -> Optional[str]:
+def valid_asin(value: Any, *, strip: bool = False) -> str | None:
     """``value`` if it is exactly a well-formed ASIN, otherwise None.
 
     Exact by default: a value that goes into a URL path or a file name must
@@ -83,36 +86,216 @@ def norm(s: str | None) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
 
 
-#: Something shaped like an HTML tag: ``<p>``, ``</b>``, ``<a href="x">``,
-#: ``<br/>``. A bare ``<`` followed by a space (``a < b``) is not one.
-_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
 _MAX_UNESCAPE = 5
+
+
+def mp4_tags(f: MP4) -> MP4Tags:
+    """The file's tags, adding an empty set first if it has none. (mutagen
+    declares ``tags = None`` on the base class, so a type checker sees only
+    None without the cast.)"""
+    if f.tags is None:
+        f.add_tags()
+    return cast(MP4Tags, f.tags)
+
+
+#: A numeric character reference: decimal digits or ``x`` and hex digits,
+#: and the optional ``;``.
+_CHARREF = re.compile(r"&#(?:[xX]([0-9a-fA-F]+)|([0-9]+))(;?)")
+
+
+def _defuse_charrefs(s: str) -> str:
+    """Make every numeric character reference safe to decode.
+
+    ``html.unescape`` converts the digits with ``int()``, which raises
+    ValueError past 4300 decimal digits. Any reference with more than 7
+    significant decimal or 6 hex digits is above U+10FFFF, which decodes to
+    U+FFFD anyway, so it becomes U+FFFD here; leading zeros of a long one are
+    dropped. Short references are left as they are.
+
+    Only the decimal branch prevents an error: ``int()``'s digit limit
+    doesn't apply to base 16, so ``html.unescape`` already decodes a long
+    hex reference to U+FFFD. The hex branch is defensive only, and keeps
+    both forms handled the same way."""
+
+    def fix(m: re.Match[str]) -> str:
+        hexdigits, decimal, semi = m.groups()
+        digits = hexdigits or decimal
+        if len(digits) <= 7:
+            return m[0]
+        significant = digits.lstrip("0")
+        if len(significant) > (6 if hexdigits else 7):
+            return "\ufffd"
+        return f"&#{'x' if hexdigits else ''}{significant or '0'}{semi}"
+
+    return _CHARREF.sub(fix, s)
 
 
 def unescape_all(s: str) -> str:
     """``html.unescape`` until the string stops changing (bounded). Audible
     sometimes double-encodes (``&amp;amp;``), which one pass leaves as
-    ``&amp;``."""
+    ``&amp;``. A numeric reference too large to decode becomes U+FFFD."""
     for _ in range(_MAX_UNESCAPE):
-        decoded = html.unescape(s)
+        decoded = html.unescape(_defuse_charrefs(s))
         if decoded == s:
             break
         s = decoded
     return s
 
 
-def strip_html(s: str | None) -> str:
-    """Markup to plain text.
+#: Elements whose content html.parser reads as raw text (``script``,
+#: ``style``) or that some Python versions treat specially (``title``,
+#: ``textarea``, ``xmp``, ``iframe``, ``noembed``, ``noframes``,
+#: ``noscript``, ``plaintext``, ``template``). A start tag for one would
+#: swallow the rest of the summary as raw text, so these
+#: tags are never treated as markup: their ``<`` is escaped and they come
+#: out as text.
+_RAW_TEXT = r"(?!(?i:script|style|title|textarea|xmp|iframe|noembed|noframes|noscript|plaintext|template)\b)"
 
-    Entities are decoded until stable *first* (Audible summaries are
-    sometimes double-encoded: ``&amp;amp;``, or a whole ``&lt;p&gt;`` tag
-    encoded as text), then tag-shaped markup is removed once. Decoding after
-    stripping would turn a literal ``a &lt; b and c &gt; d`` into ``a < b and
-    c > d`` and a second strip would then eat ``< b and c >``."""
-    s = unescape_all(s or "")
-    s = re.sub(r"<(br|/p|/div)\s*/?>", "\n", s, flags=re.I)
-    s = _TAG.sub("", s)
-    return re.sub(r"\n{3,}", "\n\n", s).strip()
+#: A ``<`` that begins something html.parser will read as markup: a start
+#: or end tag whose name and attributes are well formed, or a declaration.
+#: Any other ``<`` is text (``x<y``, ``I <3 NY``, ``5 < 6``), and is
+#: escaped before parsing so the parser can't swallow what follows it.
+#: Comments are decided in :func:`_escape_stray_lt`, not here, so that an
+#: unclosed ``<!--`` costs one search rather than a scan per ``<``. Every
+#: branch stops at the next ``<`` or ``>``, except a quoted attribute
+#: value, which stops at its closing quote; that quote closes the scan of
+#: any earlier opening quote too, so the matches stay linear in total.
+_MARKUP = re.compile(
+    r"""<(?:
+        ![^<>-][^<>]*>
+      | /"""
+    + _RAW_TEXT
+    + r"""[A-Za-z][A-Za-z0-9-]*\s*>
+      | """
+    + _RAW_TEXT
+    + r"""[A-Za-z][A-Za-z0-9-]*
+        (?:\s+[^\s<>"'=/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s<>"'=`]+))?)*
+        \s*/?>
+    )""",
+    re.X,
+)
+
+#: A tag encoded as text (``&lt;p&gt;``, ``&lt;/i&gt;``): what a summary that
+#: was HTML-escaped once too often looks like.
+_ENCODED_TAG = re.compile(r"&lt;/?[A-Za-z][A-Za-z0-9-]*(?:\s[^&]*)?/?&gt;", re.I)
+
+
+def _escape_stray_lt(s: str) -> str:
+    """Escape every ``<`` that doesn't begin markup (see :data:`_MARKUP`).
+
+    A ``<!--`` is a comment only if a ``-->`` follows it; the position of
+    the last ``-->`` answers that for every ``<!--`` at once, which keeps
+    this linear in the length of ``s``."""
+    last_close = s.rfind("-->")
+
+    def keep(m: re.Match[str]) -> str:
+        i = m.start()
+        if s.startswith("<!--", i):
+            return "<" if last_close >= i + 4 else "&lt;"
+        return "<" if _MARKUP.match(s, i) else "&lt;"
+
+    return re.sub("<", keep, s)
+
+
+#: Block elements: their start and end tags each begin a new line of text,
+#: unless the text so far already ends one.
+_BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6"})
+
+
+class _TextParser(HTMLParser):
+    """Collects the text of a document: data as is (entities decoded once),
+    a line break for ``<br>``, and a line break at the start and end tag of
+    each element in :data:`_BLOCKS` unless the text already ends a line
+    there. So ``<p>a</p><p>b</p>`` and ``<li>One<br></li>`` give one break,
+    as a browser shows them, and ``Intro:<ul><li>A<li>B</ul>`` breaks
+    before each item even with no end tags. Whitespace-only data at the
+    start of a line (source indentation between blocks) is dropped, so it
+    adds no blank lines. Other tags, comments and declarations are dropped.
+    No tree is built, so time is linear in the input."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        #: True when the text so far is empty or ends in a newline followed
+        #: only by horizontal whitespace.
+        self._line_start = True
+
+    def _break(self) -> None:
+        if not self._line_start:
+            self.parts.append("\n")
+            self._line_start = True
+
+    def handle_data(self, data: str) -> None:
+        if not data or (self._line_start and data.isspace()):
+            return
+        self.parts.append(data)
+        stripped = data.rstrip()
+        self._line_start = "\n" in data[len(stripped) :]
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "br":
+            self.parts.append("\n")
+            self._line_start = True
+        elif tag in _BLOCKS:
+            self._break()
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _BLOCKS:
+            self._break()
+
+
+def _parse_text(s: str) -> str:
+    """One parse: the text of ``s``, with one level of entities decoded."""
+    parser = _TextParser()
+    parser.feed(_escape_stray_lt(_defuse_charrefs(s)))
+    parser.close()
+    return "".join(parser.parts)
+
+
+def strip_html(s: str | None) -> str:
+    """Markup to plain text, with the standard library's :mod:`html.parser`.
+
+    The raw string is parsed first, so the parser decodes one level of
+    entities as *text*: a correctly encoded ``n&lt;m`` or
+    ``&lt;https://example.com&gt;`` stays text and never becomes a tag. A
+    ``<`` that doesn't begin well-formed markup (``x<y``, ``I <3 NY``) is
+    escaped before parsing, so it can't swallow the rest of the summary.
+
+    Audible summaries are sometimes encoded twice. When the input holds an
+    encoded tag (``&lt;p&gt;``, or ``&amp;lt;p&amp;gt;`` a level deeper),
+    the decoded text is real markup and is parsed again, a bounded number
+    of times. Leftover double-encoded entities in the final text
+    (``&amp;amp;``) are then decoded with :func:`unescape_all`; that text
+    is never parsed again, so ``a &lt; b and c &gt; d`` comes out as
+    ``a < b and c > d``.
+
+    ``<br>`` becomes a line break, and the start and end of a ``<p>``,
+    ``<div>``, ``<li>``, ``<ul>``, ``<ol>`` or heading (``<h1>``-``<h6>``)
+    begin a new line if the text doesn't already end one. Indentation and
+    trailing spaces around line breaks are removed, and source whitespace
+    between blocks adds no blank lines. Other tags are dropped and their
+    text kept, and comments and declarations are dropped. Tags of
+    raw-text elements (``<script>``, ``<style>``, ``<title>``, ...) are kept
+    as text along with their contents, since parsing them as markup would
+    drop the rest of the summary.
+
+    Known limit: text that is shaped exactly like a tag (``<grades 3-7>``)
+    is read as one and dropped. A numeric character reference above
+    U+10FFFF becomes U+FFFD. Time is linear in the input's length."""
+    current = s or ""
+    text = _parse_text(current)
+    for _ in range(_MAX_UNESCAPE):
+        if not (_ENCODED_TAG.search(current) or _ENCODED_TAG.search(text)):
+            break
+        current = text
+        text = _parse_text(current)
+    # Horizontal whitespace next to a line break is indentation or trailing
+    # space from the source; whitespace inside a line is left alone.
+    text = "\n".join(line.strip() for line in unescape_all(text).split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 #: Stripped from path components by :func:`sanitize` and from terminal output
@@ -120,7 +303,8 @@ def strip_html(s: str | None) -> str:
 #: LRM/RLM/ALM, and the zero-width space, word joiner and BOM. Any of them can
 #: make text display other than it reads (U+202E shows a name reversed).
 INVISIBLE = frozenset(
-    [chr(c) for c in range(0x202A, 0x202F)] + [chr(c) for c in range(0x2066, 0x206A)]
+    [chr(c) for c in range(0x202A, 0x202F)]
+    + [chr(c) for c in range(0x2066, 0x206A)]
     + ["\u200e", "\u200f", "\u061c", "\u200b", "\u2060", "\ufeff"]
 )
 
@@ -187,7 +371,7 @@ def _edit_le1(a: str, b: str) -> bool:
     for i in range(len(b)):
         if a == b[:i] + b[i + 1 :]:
             return True
-    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b, strict=True)) <= 1
 
 
 def same_person(n1: str, n2: str) -> bool:
@@ -207,7 +391,7 @@ def same_person(n1: str, n2: str) -> bool:
     pure2 = all(len(x) == 1 for x in g2)
     if pure1 or pure2:
         return True
-    return all(_edit_le1(a, b) for a, b in zip(g1, g2))
+    return all(_edit_le1(a, b) for a, b in zip(g1, g2, strict=True))
 
 
 def human_size(n: float) -> str:
@@ -263,7 +447,7 @@ _YEAR = re.compile(r"^(\d{4})(?:$|-)")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
-def release_date(item: dict) -> tuple[Optional[str], Optional[str]]:
+def release_date(item: dict) -> tuple[str | None, str | None]:
     """``(year, date)`` of an Audible item's recording release, from the first
     non-empty key in :data:`RELEASE_DATE_KEYS`.
 
@@ -299,12 +483,12 @@ _UMASK = os.umask(0)
 os.umask(_UMASK)
 
 
-def _exclusive_tmp(path: Path, part: Optional[str]) -> tuple[int, Path]:
+def _exclusive_tmp(path: Path, part: str | None) -> tuple[int, Path]:
     """Open a new temp file beside ``path``. ``O_EXCL`` means a symlink or
     file already sitting at the temp name is never followed or reused."""
     if part is None:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name[:40]}.", suffix=".tmp")
-        return fd, Path(tmp)
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name[:40]}.", suffix=".tmp")
+        return fd, Path(name)
     tmp = path.with_name(part)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
@@ -330,7 +514,7 @@ def _keep_owner(fd: int, st: os.stat_result) -> None:
 
 
 @contextmanager
-def atomic_open(path: Path, *, part: Optional[str] = None, mode: Optional[int] = None) -> Iterator:
+def atomic_open(path: Path, *, part: str | None = None, mode: int | None = None) -> Iterator:
     """Write ``path`` atomically: yields a binary file in the same directory;
     on a clean exit it is flushed, fsynced and ``os.replace``\\ d onto ``path``.
 
@@ -381,7 +565,7 @@ def write_json(path: Path, data: Any) -> Path:
     return atomic_write(path, json.dumps(data, indent=1, ensure_ascii=False))
 
 
-def atomic_copy(src: Path, dest: Path, *, part: Optional[str] = None) -> Path:
+def atomic_copy(src: Path, dest: Path, *, part: str | None = None) -> Path:
     """Copy ``src``'s bytes, mode and times to ``dest`` via :func:`atomic_open`.
     ``src`` is the caller's chosen input, so a symlink there is followed; it
     is ``dest`` that must never be written through one."""
@@ -398,7 +582,7 @@ def atomic_copy(src: Path, dest: Path, *, part: Optional[str] = None) -> Path:
 MAX_SIDECAR_BYTES = 8 * 1024 * 1024
 
 
-def read_small(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Optional[bytes]:
+def read_small(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> bytes | None:
     """A small file's bytes, or None. A symlink, a non-regular file (FIFO,
     device) or anything over ``max_bytes`` is refused rather than followed
     or read: sidecars are untrusted input."""

@@ -48,15 +48,38 @@ needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not
 
 
 def _m4b(path):
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
 def test_long_non_latin_names_fit_the_filesystem():
     from stacks import downloader, organizer
 
-    item = {"asin": "B000000001", "title": "長" * 90, "authors": [{"name": "著" * 60}], "narrators": [{"name": "語" * 50}]}
+    item = {
+        "asin": "B000000001",
+        "title": "長" * 90,
+        "authors": [{"name": "著" * 60}],
+        "narrators": [{"name": "語" * 50}],
+    }
     for with_asin in (False, True):
         name = downloader._dest_filename(item, with_asin=with_asin)
         assert len((name + ".part").encode("utf-8")) <= 255 and name.endswith(".m4b")
@@ -66,7 +89,11 @@ def test_long_non_latin_names_fit_the_filesystem():
 
 
 def test_names_that_already_fit_are_unchanged():
-    item = {"asin": "B000000001", "title": "Les Misérables — Édition intégrale " * 3, "authors": [{"name": "Victor Hugo"}]}
+    item = {
+        "asin": "B000000001",
+        "title": "Les Misérables — Édition intégrale " * 3,
+        "authors": [{"name": "Victor Hugo"}],
+    }
     assert downloader._dest_filename(item) == f"Victor Hugo - {sanitize(item['title'], 90)}.m4b"
 
 
@@ -75,11 +102,27 @@ def test_downloaded_file_keeps_its_asin_through_chapter_injection(tmp_path, monk
     from stacks import api, downloader, organizer
 
     src = _m4b(tmp_path / "src.m4b")  # no chapters, so the fallback runs
-    monkeypatch.setattr(api, "resolve_download", lambda *a, **k: api.DownloadTarget(asin="B0TAGGED01", url="x", codec="MP4"))
-    monkeypatch.setattr(downloader, "_stream_to_file", lambda url, dest, on_progress=None, cancel=None: shutil.copy(src, dest))
-    monkeypatch.setattr(api, "fetch_chapters", lambda client, asin: {"chapter_info": {"chapters": [
-        {"start_offset_ms": 0, "length_ms": 500, "title": "One"}, {"start_offset_ms": 500, "length_ms": 500, "title": "Two"}]}})
-    r = downloader.download_one(None, None, {"asin": "B0TAGGED01", "title": "T", "authors": [{"name": "A"}]}, tmp_path / "out")
+    monkeypatch.setattr(
+        api, "resolve_download", lambda *a, **k: api.DownloadTarget(asin="B0TAGGED01", url="x", codec="MP4")
+    )
+    monkeypatch.setattr(
+        downloader, "_stream_to_file", lambda url, dest, on_progress=None, cancel=None: shutil.copy(src, dest)
+    )
+    monkeypatch.setattr(
+        api,
+        "fetch_chapters",
+        lambda client, asin: {
+            "chapter_info": {
+                "chapters": [
+                    {"start_offset_ms": 0, "length_ms": 500, "title": "One"},
+                    {"start_offset_ms": 500, "length_ms": 500, "title": "Two"},
+                ]
+            }
+        },
+    )
+    r = downloader.download_one(
+        None, None, {"asin": "B0TAGGED01", "title": "T", "authors": [{"name": "A"}]}, tmp_path / "out"
+    )
     assert r.ok and r.error is None
     assert downloader._has_titled_chapters(r.path)
     assert organizer.file_asin(r.path) == "B0TAGGED01"

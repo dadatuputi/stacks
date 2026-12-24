@@ -43,9 +43,11 @@ def test_audit_reports_a_broken_symlink_and_carries_on(tmp_path, monkeypatch):
 
 def test_audit_survives_odd_ffprobe_output(tmp_path, monkeypatch):
     f = _book(tmp_path / "x.m4b")
-    for weird in ({"streams": "nope", "format": None, "chapters": [None]},
-                  {"format": {"duration": "N/A"}},
-                  {"streams": [{"codec_name": "aac"}]}):
+    for weird in (
+        {"streams": "nope", "format": None, "chapters": [None]},
+        {"format": {"duration": "N/A"}},
+        {"streams": [{"codec_name": "aac"}]},
+    ):
         monkeypatch.setattr(audit, "_ffprobe", lambda p, w=weird: w)
         assert "error" not in audit.inspect(f)
     monkeypatch.setattr(audit, "_ffprobe", lambda p: (_ for _ in ()).throw(RuntimeError("boom")))
@@ -67,6 +69,7 @@ def test_a_file_named_like_an_option_is_probed_as_a_file(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     audit.audit_dir(audit.Path("lib"))
     from stacks import downloader
+
     downloader._probe_audio(audit.Path("lib/-version.m4b"), "channels")
     downloader._has_titled_chapters(audit.Path("lib/-version.m4b"))
     assert len(calls) == 3

@@ -47,7 +47,7 @@ jobs:
       # One version failing says nothing about the others; let them finish.
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,9 +56,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           # The install was two thirds of the job; the wheels it fetches
-          # only change when pyproject.toml does.
+          # only change when the lock does.
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: requirements-dev.txt
       # The decrypt/remux/tagging tests round-trip real files through
       # ffmpeg and skip without it - which, before this, was every CI run.
       - name: Install ffmpeg
@@ -66,7 +66,26 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends ffmpeg
           ffmpeg -hide_banner -version | head -1
-      - run: pip install -e ".[dev]"
+      # The exact, hash-checked versions in requirements-dev.txt (pip-compile
+      # from pyproject.toml; see README "Development"), then stacks itself
+      # with nothing more resolved or fetched: --no-build-isolation builds it
+      # with the locked setuptools instead of downloading an unpinned one.
+      # The package job below still installs the wheel with fresh, unpinned
+      # resolution, as a user would get.
+      - name: Install the locked dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+      # The lock drifting from pyproject.toml (a dependency added or its
+      # range moved without regenerating requirements-dev.txt) leaves an
+      # unmet or conflicting requirement; pip check fails on it.
+      - name: pip check
+        run: python -m pip check
+      # Imports vs. declared dependencies: an import of a package that isn't
+      # declared, or a declared one nothing imports. Settings in
+      # pyproject.toml ([tool.deptry]).
+      - name: deptry
+        run: deptry src
       # -rs lists every skip, and none is expected here: ffmpeg is present,
       # so a skip means a test quietly stopped running. Fail on it.
       - name: pytest (no skips allowed)
@@ -80,9 +99,16 @@ jobs:
               print(f"::error title=pytest::{skipped} test(s) skipped; CI is meant to run them all")
               sys.exit(1)
           EOF
-      # CLAUDE.md: "should be silent". Now it is held to that, tests too.
-      - name: pyflakes
-        run: python -m pyflakes src tests
+      # Lint and format rules are in pyproject.toml ([tool.ruff]); ruff
+      # and mypy come from the lock installed above.
+      - name: ruff check
+        run: ruff check --output-format=github .
+      - name: ruff format --check
+        run: ruff format --check .
+      # On every Python in the matrix: the stdlib's stubs differ by version.
+      # Settings in pyproject.toml ([tool.mypy]).
+      - name: mypy
+        run: mypy
       - name: CLI smoke test (imports + --help)
         run: |
           stacks --help
@@ -125,7 +151,8 @@ jobs:
           "$RUNNER_TEMP/wheel/bin/python" -c "import stacks.cli, stacks.downloader, stacks.absmeta"
 
   audit:
-    # Known vulnerabilities in what `pip install stacks` resolves to today.
+    # Known vulnerabilities in what `pip install stacks` resolves to today,
+    # and in the locked versions CI and development install.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -141,10 +168,14 @@ jobs:
         # does not reach it. Drop the line once a fixed release exists.
         #
         # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath integer
-        # divide overflow, no fixed release as of 13.0.0. Pillow arrives
-        # through audible, whose login only opens a captcha image with
-        # Image.open; neither it nor stacks calls ImageMath.
+        # divide overflow, no fixed release as of 13.0.0. stacks reads only
+        # JPEG/PNG cover headers with Image.open (tagger._image_info), and
+        # audible's login opens a captcha image; neither calls ImageMath.
+        # Once a fix ships, raise the pillow floor in pyproject.toml to it.
         run: |
           python -m pip_audit --progress-spinner off --desc on \
             --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
             .
+          python -m pip_audit --progress-spinner off --desc on \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            --disable-pip -r requirements-dev.txt

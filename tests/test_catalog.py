@@ -1,9 +1,13 @@
 from stacks import catalog
 from stacks.catalog import author_of, label_for, search_items, series_of
 
-
 ITEMS = [
-    {"asin": "B001", "title": "The Way of Kings", "authors": [{"name": "Brandon Sanderson"}], "series": [{"title": "The Stormlight Archive", "sequence": "1"}]},
+    {
+        "asin": "B001",
+        "title": "The Way of Kings",
+        "authors": [{"name": "Brandon Sanderson"}],
+        "series": [{"title": "The Stormlight Archive", "sequence": "1"}],
+    },
     {"asin": "B002", "title": "Dracula", "authors": [{"name": "Bram Stoker"}]},
     {"asin": "B003", "title": "Norse Mythology", "authors": [{"name": "Neil Gaiman"}]},
 ]
@@ -43,4 +47,9 @@ DUNES = [
 
 
 def test_search_ranks_exact_then_prefix_then_contains():
-    assert [i["asin"] for i in catalog.search_items(DUNES, "dune")] == ["B000000002", "B000000003", "B000000001", "B000000004"]
+    assert [i["asin"] for i in catalog.search_items(DUNES, "dune")] == [
+        "B000000002",
+        "B000000003",
+        "B000000001",
+        "B000000004",
+    ]

@@ -48,12 +48,15 @@ def voucher(monkeypatch):
     return out
 
 
-@pytest.mark.parametrize("fmt, has_voucher, codec", [
-    ("AAX_22_64", True, "AAXC"),    # modern Audible: legacy-looking format, but a voucher
-    ("AAX_22_32", False, "AAX"),    # genuine legacy AAX: activation bytes
-    ("MPEG", False, "MPEG"),        # DRM-free
-    ("", False, "UNKNOWN"),         # DRM-free, format unreported
-])
+@pytest.mark.parametrize(
+    "fmt, has_voucher, codec",
+    [
+        ("AAX_22_64", True, "AAXC"),  # modern Audible: legacy-looking format, but a voucher
+        ("AAX_22_32", False, "AAX"),  # genuine legacy AAX: activation bytes
+        ("MPEG", False, "MPEG"),  # DRM-free
+        ("", False, "UNKNOWN"),  # DRM-free, format unreported
+    ],
+)
 def test_format_decision(voucher, fmt, has_voucher, codec):
     auth = FakeAuth()
     t = api.resolve_download(auth, FakeClient(_license(fmt, has_voucher)), ASIN)
@@ -84,14 +87,17 @@ def test_denied_license_body_without_content_is_an_api_error():
         api.resolve_download(FakeAuth(), FakeClient(denied), ASIN)
 
 
-@pytest.mark.parametrize("bad", [
-    {"key": KEY[:-2], "iv": IV},          # short
-    {"key": KEY, "iv": IV + "00"},        # long
-    {"key": "zz" * 16, "iv": IV},         # not hex
-    {"key": KEY},                         # missing iv
-    {"key": 123, "iv": IV},               # wrong type
-    {"key": KEY + "\n", "iv": IV},        # trailing newline
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"key": KEY[:-2], "iv": IV},  # short
+        {"key": KEY, "iv": IV + "00"},  # long
+        {"key": "zz" * 16, "iv": IV},  # not hex
+        {"key": KEY},  # missing iv
+        {"key": 123, "iv": IV},  # wrong type
+        {"key": KEY + "\n", "iv": IV},  # trailing newline
+    ],
+)
 def test_voucher_key_and_iv_must_be_128_bit_hex(monkeypatch, bad):
     monkeypatch.setattr(api, "decrypt_voucher", lambda auth, lr: bad)
     with pytest.raises(api.ApiError, match="128-bit hex"):

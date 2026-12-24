@@ -7,28 +7,103 @@ name = "stacks-cli"
 version = "0.1.0"
 description = "A snazzy interactive CLI to download, decrypt, tag, and organize your Audible library."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "Bradford" }]
 keywords = ["audible", "audiobooks", "m4b", "cli", "metadata"]
 
 dependencies = [
-    "audible>=0.10.0",
-    "typer>=0.12.0",
-    "rich>=13.7.0",
-    "questionary>=2.0.0",
-    "mutagen>=1.47.0",
+    # 0.11 is the first release with the [cryptography] extra (native AES
+    # instead of pure-Python pyaes) and the first to support Python 3.13+.
+    # stacks uses aescipher.decrypt_voucher_from_licenserequest,
+    # aescipher.detect_file_encryption, exceptions.FileEncryptionError and
+    # Authenticator.to_file(kdf_iterations=...), all present from 0.10 to
+    # 0.13. audible is pre-1.0, so a new minor may break them: cap below it.
+    "audible[cryptography]>=0.11,<0.14",
     "httpx>=0.27.0",
-    "cryptography>=42.0.0",
+    "mutagen>=1.47.0",
+    "pillow>=12.3",
     "pyfiglet>=1.0.0",
-    "platformdirs>=4.0.0",
+    # interactive.py subclasses questionary's InquirerControl, which is not
+    # public API: stay within the major version it was written against.
+    "questionary>=2.0,<3",
+    "rich>=13.7.0",
+    "typer>=0.12.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0", "pyflakes>=3.0"]
+dev = [
+    "deptry>=0.23",
+    "mypy>=1.15",
+    # tests/test_key_menu.py drives the menu through prompt_toolkit's pipe
+    # input; the package itself reaches prompt_toolkit only via questionary.
+    "prompt_toolkit>=3.0,<4",
+    "pytest>=8.0.0",
+    "ruff>=0.15",
+    # The build backend, so CI can install stacks itself with
+    # --no-build-isolation from the lock instead of fetching it unpinned.
+    # Keep in step with [build-system] requires.
+    "setuptools>=77",
+]
 
 [project.scripts]
 stacks = "stacks.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.deptry]
+# The dev extra holds tools, not imports of the package.
+optional_dependencies_dev_groups = ["dev"]
+
+[tool.ruff]
+line-length = 120
+# target-version is read from requires-python.
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # import order
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "BLE",      # blind except
+    "S",        # bandit
+    "PLW",      # pylint warnings
+    "RUF",      # ruff's own
+]
+ignore = [
+    # subprocess is how stacks runs ffmpeg/ffprobe: always an argument list,
+    # never a shell, always from PATH. S603/S607 flag every such call.
+    "S603", "S607",
+    # The formatter owns line length.
+    "E501",
+]
+
+# Typographic characters stacks deliberately matches in Audible text (en and
+# em dash) and prints in the menu (single guillemet).
+allowed-confusables = ["–", "—", "›"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-bugbear]
+# typer declares CLI options as parameter defaults; they are never mutated.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is how pytest checks; tests build throwaway paths and fake secrets.
+# S103/S311: tests set loose modes on purpose and corrupt files with a
+# seeded PRNG.
+"tests/**" = ["S101", "S103", "S105", "S106", "S108", "S311"]
+
+[tool.mypy]
+# python_version is taken from the interpreter running mypy; CI runs it on
+# every supported version.
+files = ["src"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+check_untyped_defs = true
+no_implicit_optional = true
+strict_equality = true

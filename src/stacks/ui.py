@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import random
 import sys
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Callable, Iterable, Iterator, Optional, Union
 
 import pyfiglet
 from rich.console import Console
@@ -50,8 +50,9 @@ console = Console(theme=Theme(THEME), highlight=False)
 # move the cursor or rewrite earlier output. Plus the same bidi and
 # zero-width characters sanitize() keeps out of file names, which would let
 # a title display other than it reads.
-_CONTROL = dict.fromkeys([*(c for c in [*range(0x20), *range(0x7F, 0xA0)] if c not in (0x09, 0x0A)),
-                          *map(ord, INVISIBLE)])
+_CONTROL = dict.fromkeys(
+    [*(c for c in [*range(0x20), *range(0x7F, 0xA0)] if c not in (0x09, 0x0A)), *map(ord, INVISIBLE)]
+)
 
 
 def strip_control(s) -> str:
@@ -88,7 +89,7 @@ _BANNER_GRADIENT = ["#7dd3fc", "#a5b4fc", "#c084fc", "#e879f9", "#f0abfc"]
 
 def banner(subtitle: str = "your Audible library, downloaded · decrypted · tagged · shelved") -> None:
     art = pyfiglet.figlet_format("stacks", font="slant")
-    lines = [l for l in art.splitlines() if l.strip()]
+    lines = [ln for ln in art.splitlines() if ln.strip()]
     n = max(len(lines) - 1, 1)
     for i, line in enumerate(lines):
         color = _BANNER_GRADIENT[int(i / n * (len(_BANNER_GRADIENT) - 1))]
@@ -109,7 +110,7 @@ def print_traceback() -> None:
     console.print(Traceback(trace))
 
 
-def panel(body: str, title: Optional[Union[str, Text]] = None, style: str = THEME["accent"]) -> None:
+def panel(body: str, title: str | Text | None = None, style: str = THEME["accent"]) -> None:
     console.print(Panel.fit(body, title=title, border_style=style, padding=(1, 2)))
 
 
@@ -235,15 +236,19 @@ def render_organize(result, out_root) -> None:
 
 def render_metadata(result, root, kept_hint: str, enrich_hint: str) -> None:
     if result.kept:
-        warn(f"{len(result.kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) "
-             f"— kept; {kept_hint}: {_names(result.kept)}")
+        warn(
+            f"{len(result.kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) "
+            f"— kept; {kept_hint}: {_names(result.kept)}"
+        )
     for folder, reason in result.failed:
         warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
     if result.mixed:
-        warn(f"skipped {len(result.mixed)} folder(s) that hold, or may hold, more than one book: a folder with "
-             f"several books' .m4b files, or the folder you gave when it has subfolders or an unmatched .m4b "
-             f"(a book folder with only an Extras/ subfolder is skipped too, as a precaution; organize the books, "
-             f"or give each book's own folder): {_names(result.mixed)}")
+        warn(
+            f"skipped {len(result.mixed)} folder(s) that hold, or may hold, more than one book: a folder with "
+            f"several books' .m4b files, or the folder you gave when it has subfolders or an unmatched .m4b "
+            f"(a book folder with only an Extras/ subfolder is skipped too, as a precaution; organize the books, "
+            f"or give each book's own folder): {_names(result.mixed)}"
+        )
     render_unmatched_files(result.unmatched, enrich_hint)
     if not result.targets:
         error(f"no matching .m4b files under {plain(root)}")
@@ -336,4 +341,4 @@ _TAGLINES = [
 
 
 def random_tagline() -> str:
-    return random.choice(_TAGLINES)
+    return random.choice(_TAGLINES)  # noqa: S311 - a cosmetic pick, not a secret

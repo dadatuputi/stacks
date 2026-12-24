@@ -40,7 +40,7 @@ def test_runtime_rejection_reason_survives_the_fallbacks(tmp_path, monkeypatch):
     f.write_bytes(b"")
 
     class Fake:
-        tags = {"\xa9nam": ["The Count of Monte Cristo"]}
+        tags = {"\xa9nam": ["The Count of Monte Cristo"]}  # noqa: RUF012 - a read-only fake
 
         class info:
             length = 120 * 60
@@ -54,8 +54,26 @@ def test_runtime_rejection_reason_survives_the_fallbacks(tmp_path, monkeypatch):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 def test_duration_comes_from_mutagen_without_ffprobe(tmp_path, monkeypatch):
     f = tmp_path / "book.m4b"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "6", "-c:a", "aac", "-f", "mp4", str(f)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "6",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(f),
+        ],
+        check=True,
+    )
 
     def no_subprocess(*a, **k):
         raise AssertionError("matcher must not shell out")

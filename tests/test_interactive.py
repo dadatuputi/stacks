@@ -30,6 +30,7 @@ def _answers(monkeypatch, *answers):
             return _Ask(next(queue))
         except StopIteration:
             pytest.fail(f"asked again after the script ended: {a[:1]}")
+
     for kind in ("text", "confirm", "select", "checkbox"):
         monkeypatch.setattr(interactive.questionary, kind, prompt)
 
@@ -61,12 +62,15 @@ def _cached(monkeypatch, tmp_path, n=1):
         (tmp_path / f"book{i}.m4b").write_bytes(b"x")
 
 
-@pytest.mark.parametrize("answers", [
-    (None,),                     # the folder prompt
-    ("DIR", None),               # "Overwrite tags you've edited?"
-    ("DIR", False, None),        # "Dry run first?" — must not write tags
-    ("DIR", False, True, None),  # "Apply for real now?" after the dry run
-])
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (None,),  # the folder prompt
+        ("DIR", None),  # "Overwrite tags you've edited?"
+        ("DIR", False, None),  # "Dry run first?" — must not write tags
+        ("DIR", False, True, None),  # "Apply for real now?" after the dry run
+    ],
+)
 def test_cancelling_an_enrich_prompt_writes_nothing(monkeypatch, tmp_path, answers):
     _cached(monkeypatch, tmp_path)
     runs = []
@@ -77,18 +81,22 @@ def test_cancelling_an_enrich_prompt_writes_nothing(monkeypatch, tmp_path, answe
     assert False not in runs  # at most the dry run happened
 
 
-@pytest.mark.parametrize("answers", [
-    (None,),
-    ("DIR", None),
-    ("DIR", "OUT", None),                    # "suggest an alias file?"
-    ("DIR", "OUT", False, None),             # "Move N book(s)?"
-    ("DIR", "OUT", False, True, None),       # "Copy instead of move?" — must not move
-    ("DIR", "OUT", False, True, False, None),  # the --force question
-])
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (None,),
+        ("DIR", None),
+        ("DIR", "OUT", None),  # "suggest an alias file?"
+        ("DIR", "OUT", False, None),  # "Move N book(s)?"
+        ("DIR", "OUT", False, True, None),  # "Copy instead of move?" — must not move
+        ("DIR", "OUT", False, True, False, None),  # the --force question
+    ],
+)
 def test_cancelling_an_organize_prompt_moves_nothing(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(catalog, "load_cached_items", lambda: [GENRE_ITEM])
-    monkeypatch.setattr(interactive.ops, "plan_organize",
-                        lambda files, items, aliases: interactive.ops.OrganizePlan([object()], []))
+    monkeypatch.setattr(
+        interactive.ops, "plan_organize", lambda files, items, aliases: interactive.ops.OrganizePlan([object()], [])
+    )
     monkeypatch.setattr(interactive, "render_organize_plan", lambda entries: None)
     monkeypatch.setattr(interactive.ops, "apply_organize", lambda *a, **k: pytest.fail("organized after a cancel"))
     monkeypatch.setattr(interactive.organizer, "suggest_aliases", lambda items: pytest.fail("suggested after a cancel"))
@@ -98,15 +106,18 @@ def test_cancelling_an_organize_prompt_moves_nothing(monkeypatch, tmp_path, answ
         interactive._menu_organize(config.Settings())
 
 
-@pytest.mark.parametrize("answers", [
-    (None,),                                    # first search
-    ("", None),                                 # the checkbox
-    ("", ["B002V8MHS2"], None),                 # "Search and add more?"
-    ("", ["B002V8MHS2"], False, None),          # download folder: not the default
-    ("", ["B002V8MHS2"], False, "DIR", None),   # quality
-    ("", ["B002V8MHS2"], False, "DIR", "high", None),  # enrich?
-    ("", ["B002V8MHS2"], False, "DIR", "high", True, True, True, None),  # "Go?"
-])
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (None,),  # first search
+        ("", None),  # the checkbox
+        ("", ["B002V8MHS2"], None),  # "Search and add more?"
+        ("", ["B002V8MHS2"], False, None),  # download folder: not the default
+        ("", ["B002V8MHS2"], False, "DIR", None),  # quality
+        ("", ["B002V8MHS2"], False, "DIR", "high", None),  # enrich?
+        ("", ["B002V8MHS2"], False, "DIR", "high", True, True, True, None),  # "Go?"
+    ],
+)
 def test_cancelling_a_download_prompt_downloads_nothing(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(catalog, "load_cached_items", lambda: [GENRE_ITEM])
     monkeypatch.setattr(interactive, "run_downloads", lambda *a, **k: pytest.fail("downloaded after a cancel"))
@@ -143,6 +154,7 @@ def test_cancelling_the_approval_prompt_cancels_login(monkeypatch):
     class _Cancelled:
         def unsafe_ask(self):
             raise KeyboardInterrupt
+
     monkeypatch.setattr(auth_mod.questionary, "press_any_key_to_continue", lambda *a, **k: _Cancelled())
     with pytest.raises(auth_mod.AuthError, match="cancelled"):
         auth_mod._approval_callback()
@@ -182,8 +194,27 @@ def _ffmpeg_book(path, *metadata):
     args = []
     for m in metadata:
         args += ["-metadata", m]
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", *args, "-f", "mp4", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            *args,
+            "-f",
+            "mp4",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
@@ -195,8 +226,9 @@ def _ff(path, key):
 @needs_ffmpeg
 def test_download_path_overwrites_tags_ffmpeg_copied(tmp_path, monkeypatch):
     # what ffmpeg copies from the Audible container into a fresh download
-    path = _ffmpeg_book(tmp_path / "Brian Jacques - Mossflower.m4b",
-                        "date=2017", "genre=Audiobook", "comment=container comment")
+    path = _ffmpeg_book(
+        tmp_path / "Brian Jacques - Mossflower.m4b", "date=2017", "genre=Audiobook", "comment=container comment"
+    )
 
     def fake_download_many(auth, client, items, dest, *, on_task_done, **kw):
         on_task_done(downloader.DownloadResult(asin=GENRE_ITEM["asin"], title=GENRE_ITEM["title"], path=path, ok=True))
@@ -216,8 +248,16 @@ def test_download_path_keeps_user_tags_on_a_file_already_on_disk(tmp_path, monke
     path = _ffmpeg_book(tmp_path / "Brian Jacques - Mossflower.m4b", "date=1986", "genre=My Shelf")
 
     def fake_download_many(auth, client, items, dest, *, on_task_done, **kw):
-        on_task_done(downloader.DownloadResult(asin=GENRE_ITEM["asin"], title=GENRE_ITEM["title"], path=path, ok=True,
-                                               error="already downloaded", existing=True))
+        on_task_done(
+            downloader.DownloadResult(
+                asin=GENRE_ITEM["asin"],
+                title=GENRE_ITEM["title"],
+                path=path,
+                ok=True,
+                error="already downloaded",
+                existing=True,
+            )
+        )
 
     monkeypatch.setattr(interactive.downloader, "download_many", fake_download_many)
     monkeypatch.setattr(tagger, "_best_cover", lambda item, want: None)
@@ -270,8 +310,10 @@ EVIL = "Evil [/i] [bold]Book\x1b[2J\x9b31m"
 
 
 def _items():
-    return [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]},
-            {"asin": "B000000002", "title": EVIL, "authors": [{"name": EVIL}], "pdf_url": "https://x/p.pdf"}]
+    return [
+        {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]},
+        {"asin": "B000000002", "title": EVIL, "authors": [{"name": EVIL}], "pdf_url": "https://x/p.pdf"},
+    ]
 
 
 def _no_raw_controls(out: str) -> None:
@@ -281,12 +323,17 @@ def _no_raw_controls(out: str) -> None:
 def test_evil_title_neither_crashes_nor_reaches_output_raw(monkeypatch):
     def fake_many(auth, client, items, dest, on_task_done, **k):
         for i in items:
-            on_task_done(DownloadResult(asin=i["asin"], title=i["title"], path=None, ok=False,
-                                        error="ffmpeg: [/red] \x1b[31mboom"))
+            on_task_done(
+                DownloadResult(
+                    asin=i["asin"], title=i["title"], path=None, ok=False, error="ffmpeg: [/red] \x1b[31mboom"
+                )
+            )
+
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
     with ui.console.capture() as cap:
-        run = interactive.run_downloads(None, None, _items()[1:], Path("/nowhere"), "high", 1, False, False, False,
-                                        skip_existing=False)
+        run = interactive.run_downloads(
+            None, None, _items()[1:], Path("/nowhere"), "high", 1, False, False, False, skip_existing=False
+        )
     out = cap.get()
     assert len(run.results) == 1 and not run.results[0].ok and not run.ok
     _no_raw_controls(out)
@@ -302,6 +349,7 @@ def test_menu_catch_all_escapes_and_debug_prints_traceback(monkeypatch):
 
     def boom(profile):
         raise RuntimeError(EVIL)
+
     monkeypatch.setattr(interactive, "_menu_sync", boom)
     monkeypatch.setenv("STACKS_DEBUG", "1")
     with ui.console.capture() as cap:
@@ -324,16 +372,22 @@ def test_menu_new_password_is_confirmed(monkeypatch, second, ok):
 
 
 def test_pdf_step_reports_fetched_missing_and_failed(monkeypatch, tmp_path):
-    items = [{"asin": "B000000001", "title": "NoPdf"},
-             {"asin": "B000000002", "title": "Good", "pdf_url": "u"},
-             {"asin": "B000000003", "title": "Bad", "pdf_url": "u"}]
+    items = [
+        {"asin": "B000000001", "title": "NoPdf"},
+        {"asin": "B000000002", "title": "Good", "pdf_url": "u"},
+        {"asin": "B000000003", "title": "Bad", "pdf_url": "u"},
+    ]
 
     def fake_many(auth, client, items, dest, on_task_done, **k):
         for i in items:
             on_task_done(DownloadResult(i["asin"], i["title"], tmp_path / f"{i['asin']}.m4b", True))
+
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
-    monkeypatch.setattr(api, "fetch_companion_pdf",
-                        lambda auth, item, dest: (True, "downloaded") if item["title"] == "Good" else (False, "HTTP 500"))
+    monkeypatch.setattr(
+        api,
+        "fetch_companion_pdf",
+        lambda auth, item, dest: (True, "downloaded") if item["title"] == "Good" else (False, "HTTP 500"),
+    )
     with ui.console.capture() as cap:
         interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, True, skip_existing=False)
     out = " ".join(cap.get().split())
@@ -344,6 +398,7 @@ def test_redownload_with_organize_replaces_the_organized_copy(tmp_path, monkeypa
     """The fresh file used to stay loose at the download root while organize
     logged "SKIP (exists, metadata refreshed)" for the old organized copy."""
     from stacks import organizer
+
     entry = organizer.plan({GENRE_ITEM["asin"]: GENRE_ITEM}, {tmp_path / "x.m4b": GENRE_ITEM["asin"]}, {})[0]
     organized = tmp_path / entry.dir / entry.m4b_name
     organized.parent.mkdir(parents=True)
@@ -360,7 +415,8 @@ def test_redownload_with_organize_replaces_the_organized_copy(tmp_path, monkeypa
 
     monkeypatch.setattr(interactive.downloader, "download_many", fake_download_many)
     monkeypatch.setattr(interactive, "pdf_cache_dir", lambda: tmp_path / "pdfs")
-    run = interactive.run_downloads(None, None, [GENRE_ITEM], tmp_path, "high", 1, False, True, False,
-                                    skip_existing=False)
+    run = interactive.run_downloads(
+        None, None, [GENRE_ITEM], tmp_path, "high", 1, False, True, False, skip_existing=False
+    )
     assert run.ok, run.step_failures
     assert organized.read_bytes() == b"fresh" and not fresh.exists()

@@ -13,7 +13,6 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional, Union
 
 import audible
 import httpx
@@ -105,16 +104,25 @@ def choose_file_password(prompt: str = "Choose a password to protect the local a
         if pw:
             return pw
         empties += 1
-        console.print("[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]")
+        console.print(
+            "[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]"
+        )
         if empties >= attempts:
             raise AuthError("no password chosen; nothing saved")
         raise typer.BadParameter("empty password")  # the prompt asks again
 
-    return typer.prompt(prompt, default="", hide_input=True, confirmation_prompt="Type it again to confirm: ",
-                        prompt_suffix="", show_default=False, value_proc=non_empty)
+    return typer.prompt(
+        prompt,
+        default="",
+        hide_input=True,
+        confirmation_prompt="Type it again to confirm: ",
+        prompt_suffix="",
+        show_default=False,
+        value_proc=non_empty,
+    )
 
 
-def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
+def check_file_password(pw: str | None, wanted: bool) -> str | None:
     """Validate a password collected elsewhere (e.g. a questionary prompt,
     which returns None on Ctrl-C): cancel on None, refuse an empty one."""
     if not wanted:
@@ -132,7 +140,7 @@ def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
 KDF_ITERATIONS = 65535
 
 
-def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> None:
+def _save(auth: audible.Authenticator, dest: Path, password: str | None) -> None:
     """Persist the auth file readable by the owner only: it holds the
     account's access/refresh tokens and the device private key.
 
@@ -160,7 +168,7 @@ def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> N
         pass
 
 
-def login(profile: str = "default", locale: Optional[str] = None) -> audible.Authenticator:
+def login(profile: str = "default", locale: str | None = None) -> audible.Authenticator:
     """Run the interactive login wizard and persist the resulting auth file.
 
     Refuses to replace an existing auth file: that would orphan its device
@@ -195,9 +203,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
     if not password:
         raise AuthError("login cancelled")
 
-    encrypt = questionary.confirm(
-        "Encrypt the saved credentials with a password you choose?", default=True
-    ).ask()
+    encrypt = questionary.confirm("Encrypt the saved credentials with a password you choose?", default=True).ask()
     if encrypt is None:
         raise AuthError("login cancelled")
     file_password = choose_file_password() if encrypt else None
@@ -215,6 +221,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
                 return callback(*args, **kwargs)
             finally:
                 status.start()
+
         return wrapped
 
     status.start()
@@ -231,7 +238,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
         )
     except AuthError:
         raise
-    except Exception as e:  # noqa: BLE001 — present any transport/API failure as a clean message
+    except Exception as e:  # any transport/API failure, presented as a clean message
         raise AuthError(
             f"Audible sign-in didn't complete ({type(e).__name__}: {str(e)[:160]}). "
             "This is usually a mistyped/expired code or a network hiccup — try again."
@@ -246,10 +253,10 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
 
 
 def import_file(
-    src: Union[Path, str],
+    src: Path | str,
     profile: str = "default",
-    src_password: Optional[str] = None,
-    dest_password: Optional[str] = None,
+    src_password: str | None = None,
+    dest_password: str | None = None,
 ) -> audible.Authenticator:
     """Adopt an existing audible-format auth file — e.g. one made with
     audible-cli's `audible quickstart`, or a plain auth.txt produced by any
@@ -266,7 +273,7 @@ def import_file(
         )
     try:
         authenticator = audible.Authenticator.from_file(src, password=src_password)
-    except Exception as first:
+    except Exception as first:  # noqa: BLE001 - audible raises assorted errors for a missing or wrong password
         if src_password is not None:
             raise AuthError(f"couldn't open {src.name}: {type(first).__name__}") from None
         src_password = getpass.getpass(f"Password for {src.name}: ")
@@ -290,9 +297,7 @@ def load(profile: str = "default") -> audible.Authenticator:
     """Load a saved Authenticator, prompting for its password if encrypted."""
     dest = config.auth_file(profile)
     if not dest.exists():
-        raise AuthError(
-            f"no saved login for profile '{profile}' — run `stacks auth login` first"
-        )
+        raise AuthError(f"no saved login for profile '{profile}' — run `stacks auth login` first")
     try:
         return audible.Authenticator.from_file(dest)
     except FileEncryptionError:
@@ -370,8 +375,10 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
             if _login_is_dead(e):
                 # Amazon refused the refresh token: the file can no longer
                 # deregister anything, so keeping it would only strand the user.
-                note = ("removed local auth (Amazon no longer accepts this login, so stacks couldn't "
-                        "deregister the device; if it still shows under your Amazon devices, remove it there)")
+                note = (
+                    "removed local auth (Amazon no longer accepts this login, so stacks couldn't "
+                    "deregister the device; if it still shows under your Amazon devices, remove it there)"
+                )
             else:
                 # A network hiccup or server error: the file is still the only
                 # credential that can deregister this device. Keep it.

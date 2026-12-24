@@ -14,9 +14,13 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    config.settings_file().write_text('{"download_dir": "~/Books", "workers": 1, "quality": "normal", '
-                                      '"auto_organize": true, "auto_enrich": false, "fetch_pdfs": false}')
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]}])
+    config.settings_file().write_text(
+        '{"download_dir": "~/Books", "workers": 1, "quality": "normal", '
+        '"auto_organize": true, "auto_enrich": false, "fetch_pdfs": false}'
+    )
+    monkeypatch.setattr(
+        catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]}]
+    )
 
     class _S:
         def __enter__(self):
@@ -27,7 +31,9 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
 
     monkeypatch.setattr(cli, "open_session", lambda profile: _S())
     got = {}
-    monkeypatch.setattr(interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or interactive.DownloadRun())
+    monkeypatch.setattr(
+        interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or interactive.DownloadRun()
+    )
     result = CliRunner().invoke(cli.app, ["download", "B000000001"])
     assert result.exit_code == 0, result.output
     _, _, _, dest, quality, workers, enrich, organize, pdfs = got["args"]
@@ -39,7 +45,9 @@ def test_enrich_continues_past_a_file_that_fails(tmp_path, monkeypatch):
     for n in ("a", "b", "c"):
         (tmp_path / f"{n}.m4b").write_bytes(b"x")
     monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "T"}])
-    monkeypatch.setattr(matcher, "match_file", lambda f, a, t: matcher.MatchResult({"asin": "B000000001", "title": "T"}, "asin"))
+    monkeypatch.setattr(
+        matcher, "match_file", lambda f, a, t: matcher.MatchResult({"asin": "B000000001", "title": "T"}, "asin")
+    )
     stamped = []
 
     def stamp(f, item, opts):
@@ -57,7 +65,9 @@ def test_enrich_continues_past_a_file_that_fails(tmp_path, monkeypatch):
 
 def test_cli_profile_option_selects_the_cache(home, monkeypatch):
     seen = {}
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: seen.setdefault("path", config.library_cache_file()) and [])
+    monkeypatch.setattr(
+        catalog, "load_cached_items", lambda: seen.setdefault("path", config.library_cache_file()) and []
+    )
     CliRunner().invoke(cli.app, ["--profile", "spouse", "library", "list"])
     assert "profile-spouse" in str(seen["path"])
 
@@ -90,8 +100,10 @@ def test_autherror_from_a_command_is_a_message(home, monkeypatch, capsys):
 
 def test_download_refuses_ambiguous_exact_titles(monkeypatch, tmp_path):
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    items = [{"asin": "B000000001", "title": "Dune", "authors": [{"name": "A"}]},
-             {"asin": "B000000002", "title": "Dune", "authors": [{"name": "A"}]}]
+    items = [
+        {"asin": "B000000001", "title": "Dune", "authors": [{"name": "A"}]},
+        {"asin": "B000000002", "title": "Dune", "authors": [{"name": "A"}]},
+    ]
     monkeypatch.setattr(catalog, "load_cached_items", lambda: items)
     monkeypatch.setattr(cli, "open_session", lambda profile: pytest.fail("should not reach a download"))
     result = CliRunner().invoke(cli.app, ["download", "dune", "--out", str(tmp_path / "o")])
@@ -147,7 +159,7 @@ def test_cli_organize_shows_kept_lines_and_takes_force(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     assert "KEPT" in r.output and _meta(folder) == {"title": "hand-edited"}
 
-    r = CliRunner().invoke(cli.app, args + ["--force"])
+    r = CliRunner().invoke(cli.app, [*args, "--force"])
     assert r.exit_code == 0, r.output
     assert "KEPT" not in r.output and _meta(folder)["title"] == "Mossflower"
 
@@ -179,8 +191,9 @@ def test_cli_organize_shows_skipped_books_and_does_not_count_them(tmp_path, monk
     (inbox / f"Mossflower_{MOSS_WITH_SUMMARY['asin']}.m4b").write_bytes(b"x")
     # both the book's folder and its [ASIN] fallback hold another book
     monkeypatch.setattr(organizer, "_held", lambda d, dest: (True, None))
-    r = CliRunner().invoke(cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply",
-                                     "--copy", "--no-cover-file"])
+    r = CliRunner().invoke(
+        cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply", "--copy", "--no-cover-file"]
+    )
     assert r.exit_code == 0, r.output
     assert "destination holds another book" in r.output
     assert "organized 0 book(s)" in r.output
@@ -198,8 +211,10 @@ class _Session:
 
 
 def _items():
-    return [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]},
-            {"asin": "B000000002", "title": EVIL, "authors": [{"name": EVIL}], "pdf_url": "https://x/p.pdf"}]
+    return [
+        {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]},
+        {"asin": "B000000002", "title": EVIL, "authors": [{"name": EVIL}], "pdf_url": "https://x/p.pdf"},
+    ]
 
 
 def _no_raw_controls(out: str) -> None:
@@ -222,6 +237,7 @@ def _download_cli(monkeypatch, results, step_failures=()):
     def fake(*a, **k):
         got.update(args=a, kw=k)
         return interactive.DownloadRun(list(results), list(step_failures))
+
     monkeypatch.setattr(interactive, "run_downloads", fake)
     return got
 
@@ -254,14 +270,17 @@ def test_quality_is_an_enum_choice(monkeypatch):
     assert CliRunner().invoke(cli.app, ["download", "B000000001", "--quality", "ultra"]).exit_code == 2
 
 
-@pytest.mark.parametrize("args", [
-    ["enrich", "/does/not/exist"],
-    ["organize", "/does/not/exist"],
-    ["metadata", "/does/not/exist"],
-    ["audit", "/does/not/exist"],
-    ["library", "list", "--limit", "-1"],
-    ["auth", "import", "/does/not/exist"],
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["enrich", "/does/not/exist"],
+        ["organize", "/does/not/exist"],
+        ["metadata", "/does/not/exist"],
+        ["audit", "/does/not/exist"],
+        ["library", "list", "--limit", "-1"],
+        ["auth", "import", "/does/not/exist"],
+    ],
+)
 def test_typer_rejects_bad_arguments(args):
     assert CliRunner().invoke(cli.app, args).exit_code == 2
 
@@ -310,11 +329,14 @@ def test_organize_defaults_to_src_library(monkeypatch, tmp_path):
     assert "PATH/Library" in CliRunner().invoke(cli.app, ["organize", "--help"]).output
 
 
-@pytest.mark.parametrize("status,code", [
-    ({"profile": "default", "signed_in": False, "locked": True, "path": "/x", "error": "bad password"}, 1),
-    ({"profile": "default", "signed_in": True, "path": "/x", "name": "n", "locale": "us"}, 0),
-    ({"profile": "default", "signed_in": False, "path": "/x"}, 0),
-])
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        ({"profile": "default", "signed_in": False, "locked": True, "path": "/x", "error": "bad password"}, 1),
+        ({"profile": "default", "signed_in": True, "path": "/x", "name": "n", "locale": "us"}, 0),
+        ({"profile": "default", "signed_in": False, "path": "/x"}, 0),
+    ],
+)
 def test_auth_status_exits_one_when_the_login_cant_be_opened(monkeypatch, status, code):
     monkeypatch.setattr(cli.auth_mod, "status", lambda profile: status)
     assert CliRunner().invoke(cli.app, ["auth", "status"]).exit_code == code
@@ -366,8 +388,20 @@ def test_download_exits_one_cleanly_when_ffprobe_is_missing(tmp_path, monkeypatc
     real_which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "ffprobe" else real_which(name, *a, **k))
     monkeypatch.setattr(downloader, "download_one", lambda *a, **k: pytest.fail("a download was attempted"))
-    monkeypatch.setattr(sys, "argv", ["stacks", "download", "B000000001", "--out", str(tmp_path / "out"),
-                                      "--no-enrich", "--no-organize", "--no-pdfs"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "stacks",
+            "download",
+            "B000000001",
+            "--out",
+            str(tmp_path / "out"),
+            "--no-enrich",
+            "--no-organize",
+            "--no-pdfs",
+        ],
+    )
     with pytest.raises(SystemExit) as ei:
         cli.main()
     assert ei.value.code == 1

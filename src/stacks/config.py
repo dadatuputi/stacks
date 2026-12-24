@@ -12,7 +12,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass, field, fields
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 
@@ -101,7 +101,7 @@ _active_profile = "default"
 def set_profile(profile: str) -> None:
     """Select the account. The name becomes part of file paths, so it must
     be a plain name: no path separators or ``..``."""
-    global _active_profile
+    global _active_profile  # noqa: PLW0603 - the --profile choice is process-wide by design
     profile = profile or "default"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", profile) or ".." in profile:
         msg = f"invalid profile name {profile!r}: use letters, digits, '.', '_' or '-'"
@@ -143,7 +143,7 @@ def settings_file() -> Path:
     return home_dir() / "settings.json"
 
 
-class Quality(str, Enum):
+class Quality(StrEnum):
     """Audio quality to request. ``api.get_license`` maps ``high`` to
     Audible's "High" and anything else to "Normal"."""
 
@@ -160,11 +160,13 @@ class Settings:
     ``load`` never prints: problems with settings.json go into ``warnings``
     (not saved), and the caller shows them."""
 
-    download_dir: str = str(Path.home() / "Audiobooks")
+    # A factory, so the home folder is read when Settings is made, not
+    # frozen at import (tests and $HOME changes would point at the wrong one).
+    download_dir: str = field(default_factory=lambda: str(Path.home() / "Audiobooks"))
     quality: str = Quality.high.value  # a Quality value
-    workers: int = 4               # concurrent downloads
-    auto_enrich: bool = True       # stamp metadata right after download
-    auto_organize: bool = False    # move into Author/Book folders right after
+    workers: int = 4  # concurrent downloads
+    auto_enrich: bool = True  # stamp metadata right after download
+    auto_organize: bool = False  # move into Author/Book folders right after
     fetch_pdfs: bool = True
     warnings: list = field(default_factory=list, repr=False, compare=False)
 
@@ -173,7 +175,7 @@ class Settings:
         return [f for f in fields(cls) if f.name != "warnings"]
 
     @classmethod
-    def load(cls) -> "Settings":
+    def load(cls) -> Settings:
         p = settings_file()
         if not p.exists():
             return cls()
@@ -182,7 +184,11 @@ class Settings:
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
             return cls(warnings=[f"settings.json: couldn't read it ({type(e).__name__}); using the defaults"])
         if not isinstance(data, dict):
-            return cls(warnings=[f"settings.json: expected an object of settings, found {type(data).__name__}; using the defaults"])
+            return cls(
+                warnings=[
+                    f"settings.json: expected an object of settings, found {type(data).__name__}; using the defaults"
+                ]
+            )
 
         settings, problems = cls(), []
         for f in cls._persisted():
@@ -191,8 +197,10 @@ class Settings:
             value, default = data[f.name], getattr(settings, f.name)
             # exact type: bool is an int subclass, and true/1 mean different things here
             if type(value) is not type(default):
-                problems.append(f"settings.json: {f.name} should be {type(default).__name__}, "
-                                f"not {repr(value)[:60]}; using {default!r}")
+                problems.append(
+                    f"settings.json: {f.name} should be {type(default).__name__}, "
+                    f"not {repr(value)[:60]}; using {default!r}"
+                )
                 continue
             setattr(settings, f.name, value)
 
@@ -201,8 +209,10 @@ class Settings:
             settings.workers = cls.workers
         valid = [q.value for q in Quality]
         if settings.quality not in valid:
-            problems.append(f"settings.json: unknown quality {settings.quality!r} (expected {' or '.join(valid)}); "
-                            f"using {cls.quality}")
+            problems.append(
+                f"settings.json: unknown quality {settings.quality!r} (expected {' or '.join(valid)}); "
+                f"using {cls.quality}"
+            )
             settings.quality = cls.quality
         settings.warnings = problems
         return settings

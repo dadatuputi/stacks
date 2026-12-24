@@ -7,7 +7,6 @@ import pytest
 from stacks import doctor
 from stacks.doctor import Check
 
-
 # --------------------------------------------------------------- pure helpers
 
 
@@ -176,7 +175,7 @@ def test_check_online_success():
         def get(self, *a, **k):
             return {"items": []}
 
-    c = doctor.check_online(lambda: _Client())
+    c = doctor.check_online(_Client)
     assert c.status == "ok"
 
 
@@ -188,7 +187,7 @@ def test_check_online_failure_reports_fail():
         def __exit__(self, *a):
             return False
 
-    c = doctor.check_online(lambda: _Boom())
+    c = doctor.check_online(_Boom)
     assert c.status == "fail"
     assert "token expired" in c.detail
 
@@ -242,7 +241,6 @@ def test_doctor_write_probe_leaves_nothing_behind(tmp_path):
 
 def test_doctor_detect_falls_back_to_encrypted_when_audible_moves_the_probe(tmp_path, monkeypatch):
     import builtins
-
 
     real_import = builtins.__import__
 

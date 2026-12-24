@@ -67,7 +67,8 @@ is a layer on top.
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11 to 3.14. The `audible` releases stacks supports (0.11 to 0.13)
+  require Python below 3.15.
 - [ffmpeg](https://ffmpeg.org/) on `PATH`, version 4.4 or later. Current
   Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
   (its `-audible_key`/`-audible_iv` options); a build without them still
@@ -316,10 +317,38 @@ Do not redistribute its output.
 
 ## Development
 
+Install the exact, hash-checked versions CI uses from the lock, then stacks
+itself without resolving anything further:
+
 ```bash
-pip install -e ".[dev]"
-pytest
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps --no-build-isolation -e .   # builds with the locked setuptools
+pip check                     # the lock satisfies pyproject.toml
+
+pytest -q -rs                 # every test should run; -rs lists any skip
+ruff check . && ruff format --check .
+mypy                          # settings in pyproject.toml
+deptry src                    # imports vs. declared dependencies
 ```
+
+(`pip install -e ".[dev]"` also works; it resolves the newest versions that
+pyproject.toml allows instead of the locked ones.)
+
+`requirements-dev.txt` is generated from pyproject.toml (the runtime
+dependencies plus the `dev` extra) by
+[pip-tools](https://pip-tools.readthedocs.io/), with the oldest supported
+Python so that nothing a newer interpreter skips is left out. After changing
+a dependency in pyproject.toml, regenerate it:
+
+```bash
+python3.11 -m venv /tmp/pip-tools && /tmp/pip-tools/bin/pip install pip-tools
+/tmp/pip-tools/bin/pip-compile --extra dev --generate-hashes --allow-unsafe \
+    --strip-extras --output-file requirements-dev.txt pyproject.toml
+```
+
+pip-compile keeps the existing pins where they still satisfy pyproject.toml;
+add `--upgrade` (or `--upgrade-package NAME`) to move them forward.
 
 The test suite covers the pure logic (title/author matching, filename
 sanitization, alias merging, folder-collision disambiguation, preflight

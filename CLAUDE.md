@@ -84,10 +84,26 @@ quickest real download to test with.
 ## Running tests
 
 ```bash
-pip install -e ".[dev]"
-pytest -q          # all offline; the ffmpeg round-trip tests skip if ffmpeg is absent
-python -m pyflakes src/stacks/*.py   # should be silent
+pip install --require-hashes -r requirements-dev.txt   # the lock CI installs
+pip install --no-deps --no-build-isolation -e .   # with the locked setuptools
+pip check          # the lock satisfies pyproject.toml
+pytest -q -rs      # all offline; the ffmpeg round-trip tests skip if ffmpeg is absent
+ruff check . && ruff format --check .   # both silent; config in pyproject.toml
+mypy               # checks src; config in pyproject.toml
+deptry src         # no missing, unused or transitive-only imports
 ```
+
+CI fails on any skipped test, any ruff, mypy, deptry or `pip check`
+finding, and an unformatted file. `requirements-dev.txt` is pip-compile
+output from pyproject.toml; after changing a dependency, regenerate it with
+the command in README.md ("Development"), from Python 3.11.
+
+Typing notes: mypy type-checks calls into `audible`. Its `Client.get`/`post`
+annotate `**kwargs` as `dict[str, Any]`, so each query-parameter keyword line
+in `api.py` carries `# type: ignore[arg-type]` (`warn_unused_ignores` flags
+them once audible fixes the annotation). mutagen declares
+`FileType.tags = None`, so go through `utils.mp4_tags` to get a file's
+tags. There is no `py.typed`: stacks is a CLI, not a library.
 
 ## Audiobookshelf sidecars (2026-08-27)
 
@@ -132,6 +148,24 @@ when touching `absmeta.py`:
 - Entities are decoded in a loop (`utils.unescape_all`, `utils.strip_html`) because
   Audible summaries are sometimes double-encoded — one `html.unescape` pass
   leaves `&amp;` behind, or reveals markup that then still needs stripping.
+  `strip_html` runs the stdlib `html.parser.HTMLParser` (no tree, no
+  BeautifulSoup) and parses the raw string *first*, decoding leftovers in the
+  extracted text afterwards; it reparses only when the input holds an encoded
+  tag (`&lt;p&gt;`). Decoding before parsing turned a correctly encoded
+  `n&lt;m` into a tag that swallowed the rest of the summary.
+  Known limits of `strip_html`: a `<` counts as markup only if it begins a
+  well-formed tag, comment or declaration, so text shaped exactly like a tag
+  (`<grades 3-7>`) is still dropped. Tags of raw-text elements (`script`,
+  `style`, `title`, `textarea`, `xmp`, `iframe`, `template`, ...) are never
+  markup: html.parser would read everything after them as raw text and the
+  rest of the summary would vanish, so they come out as text, body included.
+  The parser subclass emits a line break for `<br>` and for the end tag of
+  `p`, `div`, `li` and `h1`-`h6`. BeautifulSoup was dropped because building
+  and fixing up its tree went quadratic on deeply nested `<p>`/`<div>`, and
+  inserting the breaks as text before parsing matched a `>` inside a quoted
+  attribute. A numeric character reference with too many digits for `int()`
+  (`&#` + 5000 digits) becomes U+FFFD before decoding instead of raising.
+  Keep it linear — `tests/test_utils.py` times hostile inputs.
 - `publishedYear`/`publishedDate` are the *recording's* release date, not the
   work's publication date. That's the honest value for an audiobook library;
   just don't describe it as the book's publication year. `utils.release_date`
@@ -184,13 +218,24 @@ when touching `absmeta.py`:
 
 ## Things a next pass might reasonably improve
 
+- State lives under `~/.stacks` (or `$STACKS_HOME`): auth files, the
+  library cache, settings, all in one 0700 folder. The platform convention
+  would split it across `platformdirs`' `user_config_dir`/`user_cache_dir`
+  (`~/.config/stacks`, `~/.cache/stacks` on Linux, `~/Library/...` on
+  macOS). Moving there is a migration of users' files, credentials
+  included, so it was not done when the unused `platformdirs` dependency
+  was dropped (2026-12). If it is done: move on first run, keep reading
+  the old folder as a fallback, and keep the 0700/0600 modes on the new
+  config folder.
+
 - `doctor.check_auth` relies on audible's `detect_file_encryption`, which
   returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
   as "possibly encrypted" (warn), not "damaged" (fail). The probe can't do
   better without the password; the message says "encrypted (or not JSON)".
-  The probe lives in audible's private `aescipher` module; if a future
-  audible moves it and the import fails, doctor gives the same warn rather
-  than calling the file damaged.
+  The probe is `audible.aescipher.detect_file_encryption`, in the same
+  public module as the `decrypt_voucher_from_licenserequest` that
+  `crypto.py` wraps; if a future audible moves it and the import fails,
+  doctor gives the same warn rather than calling the file damaged.
 
 - No CI secrets/mechanism for testing the live download path automatically
   (by nature — it needs a real Audible account). The GitHub Actions

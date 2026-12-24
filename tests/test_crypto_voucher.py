@@ -30,8 +30,9 @@ PKCS7_PADDED = _PREFIX + "vFh+77hV2dfypPx41HMpa4="
 
 
 def _auth(**over):
-    return types.SimpleNamespace(device_info=over.get("device_info", DEVICE),
-                                 customer_info=over.get("customer_info", CUSTOMER))
+    return types.SimpleNamespace(
+        device_info=over.get("device_info", DEVICE), customer_info=over.get("customer_info", CUSTOMER)
+    )
 
 
 def _lr(voucher, asin=ASIN):

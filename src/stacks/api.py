@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import audible
 import httpx
@@ -23,6 +23,12 @@ import httpx
 from . import config
 from .crypto import decrypt_voucher
 from .utils import atomic_open, atomic_write, https_client, valid_asin
+
+# audible types Client.get's query parameters as ``**kwargs: dict[str, Any]``
+# (that annotates each keyword's value, not the mapping), so every parameter
+# passed below reads to mypy as the wrong type. Each such line carries
+# ``# type: ignore[arg-type]``; warn_unused_ignores flags them once audible
+# fixes the annotation.
 
 #: The response groups every library sync asks for, in one request, the way
 #: audible-cli's ``library export`` does (it passes one fixed list too). Every
@@ -46,10 +52,23 @@ from .utils import atomic_open, atomic_write, https_client, valid_asin
 #: If Audible ever rejects a name here (HTTP 400 fails the whole request),
 #: :func:`fetch_library` falls back to :func:`probe_groups` for that sync.
 LIBRARY_GROUPS = [
-    "badge_types", "category_ladders", "contributors", "media", "origin_asin",
-    "pdf_url", "product_attrs", "product_desc", "product_details",
-    "product_extended_attrs", "product_plan_details", "product_plans",
-    "rating", "relationships", "review_attrs", "reviews", "series",
+    "badge_types",
+    "category_ladders",
+    "contributors",
+    "media",
+    "origin_asin",
+    "pdf_url",
+    "product_attrs",
+    "product_desc",
+    "product_details",
+    "product_extended_attrs",
+    "product_plan_details",
+    "product_plans",
+    "rating",
+    "relationships",
+    "review_attrs",
+    "reviews",
+    "series",
 ]
 IMAGE_SIZES = "252,315,360,408,500,558,570,882,1024,2400"
 BROWSER_UA = (
@@ -84,7 +103,7 @@ def valid_items(items: Any) -> list[dict]:
     return [it for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
 
 
-def load_cached_library(path: Optional[Path] = None) -> Optional[list[dict]]:
+def load_cached_library(path: Path | None = None) -> list[dict] | None:
     """The cached library's valid items (see :func:`valid_items`), or None
     when there is no usable cache: missing, unreadable, not JSON, or not an
     object with an ``items`` list. The one reader of ``library.json``: the
@@ -111,12 +130,12 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
     for g in groups:
         for attempt in range(3):
             try:
-                client.get("1.0/library", num_results=1, response_groups=g)
+                client.get("1.0/library", num_results=1, response_groups=g)  # type: ignore[arg-type]
                 good.append(g)
                 break
             except BadRequest:
                 break
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 if attempt == 2:
                     raise ApiError(f"library sync failed while probing response group {g!r}: {e}") from e
                 time.sleep(2 * (attempt + 1))
@@ -149,8 +168,10 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
         groups = probe_groups(client, LIBRARY_GROUPS)
         dropped = [g for g in LIBRARY_GROUPS if g not in groups]
         if warn_cb and dropped:
-            warn_cb(f"Audible refused the library response group(s) {', '.join(dropped)}; "
-                    "synced without them. Please report this so stacks' list can be fixed.")
+            warn_cb(
+                f"Audible refused the library response group(s) {', '.join(dropped)}; "
+                "synced without them. Please report this so stacks' list can be fixed."
+            )
         items = _fetch_pages(client, groups, progress_cb)
 
     seen, out = set(), []
@@ -169,11 +190,11 @@ def _fetch_pages(client: audible.Client, groups: list[str], progress_cb=None) ->
     while True:
         r = client.get(
             "1.0/library",
-            num_results=1000,
-            page=page,
-            response_groups=", ".join(groups),
-            image_sizes=IMAGE_SIZES,
-            sort_by="-PurchaseDate",
+            num_results=1000,  # type: ignore[arg-type]
+            page=page,  # type: ignore[arg-type]
+            response_groups=", ".join(groups),  # type: ignore[arg-type]
+            image_sizes=IMAGE_SIZES,  # type: ignore[arg-type]
+            sort_by="-PurchaseDate",  # type: ignore[arg-type]
         )
         batch = r.get("items", []) if isinstance(r, dict) else []
         if not isinstance(batch, list):
@@ -193,12 +214,12 @@ def fetch_chapters(client: audible.Client, asin: str) -> dict:
     require_asin(asin)
     r = client.get(
         f"1.0/content/{asin}/metadata",
-        response_groups="chapter_info, content_reference, always-returned",
-        quality="High",
+        response_groups="chapter_info, content_reference, always-returned",  # type: ignore[arg-type]
+        quality="High",  # type: ignore[arg-type]
         # Flat, not the nested Tree default: a flat list maps one-to-one onto
         # container chapters, with no parent "Part" entry overlapping its
         # children.
-        chapter_titles_type="Flat",
+        chapter_titles_type="Flat",  # type: ignore[arg-type]
     )
     return r.get("content_metadata", {})
 
@@ -210,10 +231,10 @@ def fetch_chapters(client: audible.Client, asin: str) -> dict:
 class DownloadTarget:
     asin: str
     url: str
-    codec: str                      # "AAX" | "AAXC" | other
-    key: Optional[str] = None       # hex, AAXC only
-    iv: Optional[str] = None        # hex, AAXC only
-    activation_bytes: Optional[str] = None  # AAX only
+    codec: str  # "AAX" | "AAXC" | other
+    key: str | None = None  # hex, AAXC only
+    iv: str | None = None  # hex, AAXC only
+    activation_bytes: str | None = None  # AAX only
 
 
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
@@ -226,7 +247,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     }
     try:
         return client.post(f"content/{asin}/licenserequest", body=body)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise ApiError(f"license request failed for {asin}: {e}") from e
 
 
@@ -244,7 +265,9 @@ def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
     return None
 
 
-def resolve_download(auth: audible.Authenticator, client: audible.Client, asin: str, quality: str = "high") -> DownloadTarget:
+def resolve_download(
+    auth: audible.Authenticator, client: audible.Client, asin: str, quality: str = "high"
+) -> DownloadTarget:
     """Ask Audible how to get the actual audio bytes for this ASIN, and
     return everything needed to fetch + decrypt it."""
     lr = get_license(client, asin, quality=quality)
@@ -313,27 +336,43 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     # cleartext.
     jar = http.cookiejar.CookieJar()
     for k, v in (auth.website_cookies or {}).items():
-        jar.set_cookie(http.cookiejar.Cookie(
-            version=0, name=k, value=v.replace('"', ""), port=None, port_specified=False,
-            domain=f".audible.{domain}", domain_specified=True, domain_initial_dot=True,
-            path="/", path_specified=True, secure=True, expires=None, discard=True,
-            comment=None, comment_url=None, rest={},
-        ))
+        jar.set_cookie(
+            http.cookiejar.Cookie(
+                version=0,
+                name=k,
+                value=v.replace('"', ""),
+                port=None,
+                port_specified=False,
+                domain=f".audible.{domain}",
+                domain_specified=True,
+                domain_initial_dot=True,
+                path="/",
+                path_specified=True,
+                secure=True,
+                expires=None,
+                discard=True,
+                comment=None,
+                comment_url=None,
+                rest={},
+            )
+        )
     cookies = httpx.Cookies(jar)
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/pdf,application/octet-stream,*/*"}
 
-    candidates = []
+    candidates: list[tuple[str, httpx.Cookies | None]] = []
     if auth.website_cookies:
         candidates.append((f"https://www.audible.{domain}/companion-file/{item['asin']}", cookies))
     candidates.append((str(pdf_url), None))
 
     last_err = "no candidates worked"
-    for url, jar in candidates:
+    for url, url_cookies in candidates:
         try:
             if httpx.URL(url).scheme != "https":
                 raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
-            with https_client(_PdfRefused, cookies=jar, headers=headers, timeout=60) as c, \
-                    c.stream("GET", url) as r:
+            with (
+                https_client(_PdfRefused, cookies=url_cookies, headers=headers, timeout=60) as c,
+                c.stream("GET", url) as r,
+            ):
                 r.raise_for_status()
                 if r.url.scheme != "https":
                     raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")

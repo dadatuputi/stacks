@@ -60,7 +60,7 @@ def test_match_ambiguous_title_without_duration_fails_safe():
 
 
 def test_match_prefix_requires_duration_agreement():
-    by_asin, by_title = build_index(LIBRARY)
+    _by_asin, by_title = build_index(LIBRARY)
     # "The Hobbit" is a prefix of "The Hobbit: An Unexpected Journey"
     hit = match_prefix("The Hobbit", 651, by_title)
     assert hit.item["asin"] == "B000000002"
@@ -69,8 +69,7 @@ def test_match_prefix_requires_duration_agreement():
 
 
 def _ambiguous(runtimes, minutes):
-    items = [{"asin": f"B0EDITION{i}", "title": "Dracula", "runtime_length_min": rt}
-             for i, rt in enumerate(runtimes)]
+    items = [{"asin": f"B0EDITION{i}", "title": "Dracula", "runtime_length_min": rt} for i, rt in enumerate(runtimes)]
     by_asin, by_title = build_index(items)
     return match(Path("x.m4b"), {"\xa9nam": ["Dracula"]}, minutes, by_asin, by_title)
 
@@ -101,20 +100,29 @@ def test_file_without_a_readable_length_matches_by_title(tmp_path, monkeypatch, 
     f.write_bytes(b"")
 
     class Fake:
-        tags = {"\xa9nam": ["The Count of Monte Cristo"]}
+        tags = {"\xa9nam": ["The Count of Monte Cristo"]}  # noqa: RUF012 - a read-only fake
 
     Fake.info = info
     monkeypatch.setattr(matcher, "MP4", lambda p: Fake)
     assert matcher.duration_minutes(Fake) is None
-    by_asin, by_title = build_index([{"asin": "B0UNABRIDG", "title": "The Count of Monte Cristo",
-                                      "runtime_length_min": 1260}])
+    by_asin, by_title = build_index(
+        [{"asin": "B0UNABRIDG", "title": "The Count of Monte Cristo", "runtime_length_min": 1260}]
+    )
     r = matcher.match_file(f, by_asin, by_title)
     assert r.how == "title" and r.item["asin"] == "B0UNABRIDG"
 
 
-@pytest.mark.parametrize("lib, file, agree", [
-    (1260, 1200, True), (1260, 1190, False), (20, 23, True), (20, 23.5, False),
-    (0, 0.5, False), (None, 10, False), (True, 1, False),
-])
+@pytest.mark.parametrize(
+    "lib, file, agree",
+    [
+        (1260, 1200, True),
+        (1260, 1190, False),
+        (20, 23, True),
+        (20, 23.5, False),
+        (0, 0.5, False),
+        (None, 10, False),
+        (True, 1, False),
+    ],
+)
 def test_runtimes_agree(lib, file, agree):
     assert matcher.runtimes_agree(lib, file) is agree

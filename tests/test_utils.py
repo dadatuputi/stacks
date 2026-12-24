@@ -1,5 +1,6 @@
 import os
 import stat
+import time
 
 import pytest
 
@@ -45,15 +46,117 @@ def test_human_size_and_duration():
     assert human_duration(45) == "45s"
 
 
-@pytest.mark.parametrize("raw, expected", [
-    ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry chase"),
-    ("Proves that a &lt; b and c &gt; d always.", "Proves that a < b and c > d always."),
-    ("<p>One</p><p>Two</p>", "One\nTwo"),
-    ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
-    ('<a href="x">link</a> text<br/>next', "link text\nnext"),
-])
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry\nchase"),
+        ("Proves that a &lt; b and c &gt; d always.", "Proves that a < b and c > d always."),
+        ("<p>One</p><p>Two</p>", "One\nTwo"),
+        ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
+        ('<a href="x">link</a> text<br/>next', "link text\nnext"),
+        # An encoded < is text, never the start of a tag that swallows the rest.
+        (
+            "<p>Learn why n&lt;m in this course. And much more text follows here.</p>",
+            "Learn why n<m in this course. And much more text follows here.",
+        ),
+        ("<p>Visit &lt;https://example.com&gt; for more.</p>", "Visit <https://example.com> for more."),
+        ("<p>Contact &lt;author@example.com&gt;.</p>", "Contact <author@example.com>."),
+        # A bare < that begins no well-formed tag is text too.
+        ("<p>He wrote x <y in chapter one.</p><p>More.</p>", "He wrote x <y in chapter one.\nMore."),
+        ("I <3 NY and x<y and 5 < 6 > 4", "I <3 NY and x<y and 5 < 6 > 4"),
+        # Markup encoded twice is still stripped, and entities inside it decoded.
+        ("&amp;lt;p&amp;gt;Deep &amp;amp;amp; down&amp;lt;/p&amp;gt;", "Deep & down"),
+        # Raw-text elements are text, not markup, so they can't swallow the rest.
+        ("<!-- note --><script>x()</script><p>A<br>B</p>", "<script>x()</script>\nA\nB"),
+        # A > inside a quoted attribute value doesn't end the <br>.
+        ('<p>a<br title="x>y">b</p>', "a\nb"),
+        ("<p>a<br data-x='1>2'>b</p>", "a\nb"),
+        # List items and headings end a line.
+        ("<ul><li>One</li><li>Two</li></ul>", "One\nTwo"),
+        ("<ul><li>One<br></li><li>Two</li></ul>", "One\nTwo"),
+        ("<h2>Title</h2><p>Body</p>", "Title\nBody"),
+        # Indented source HTML loses its indentation and adds no blank lines.
+        ("<ul>\n  <li>One</li>\n  <li>Two</li>\n</ul>", "One\nTwo"),
+        ("<div>\n\t<p>  First  </p>\n\n\t<p>Second</p>\n</div>", "First\nSecond"),
+        ("<p>a</p>\n\n<p>b</p>", "a\nb"),
+        ("Para one.<br>\n<br>\nPara two.", "Para one.\n\nPara two."),
+        # Whitespace inside a line is not touched.
+        ("<p>Spaced   out\ttext  here.</p>", "Spaced   out\ttext  here."),
+        ("Plain  text, no  tags.", "Plain  text, no  tags."),
+        # Block start tags begin a line too, so missing end tags still break.
+        ("Intro:<ul><li>A<li>B</ul>Outro", "Intro:\nA\nB\nOutro"),
+        ("Text<h3>Sub</h3>", "Text\nSub"),
+        ("Intro: <ol><li>A</li></ol>", "Intro:\nA"),
+        ("<p>a</p><p>b</p>", "a\nb"),
+        ("<p>a<br></p><p>b</p>", "a\nb"),
+        # Inline tags don't break.
+        ("<p>An <b>bold</b> and <i>italic</i> word.</p>", "An bold and italic word."),
+        # A numeric reference too large for int() decodes to U+FFFD.
+        ("a &#" + "9" * 5000 + "; b", "a \ufffd b"),
+        ("a &#x" + "f" * 5000 + "; b", "a \ufffd b"),
+        ("a &#" + "0" * 5000 + "65; b", "a A b"),
+        ("a &amp;#" + "9" * 5000 + "; b", "a \ufffd b"),
+        ("a &#x00041; &#0000065; b", "a A A b"),
+    ],
+)
 def test_strip_html(raw, expected):
     assert strip_html(raw) == expected
+
+
+_NEXT = "<p>Chapter two covers CSS.</p>"
+
+
+@pytest.mark.parametrize(
+    "first, expected",
+    [
+        (
+            "<p>Learn how the &lt;script&gt; tag loads JavaScript. You will also learn the DOM.</p>",
+            "Learn how the <script> tag loads JavaScript. You will also learn the DOM.",
+        ),
+        ("<p>Learn how the &lt;style&gt; tag works.</p>", "Learn how the <style> tag works."),
+        ("<p>See &lt;/script&gt; end it.</p>", "See </script> end it."),
+        ("<p>Use a <style> element.</p>", "Use a <style> element."),
+        ("<p>Use a <template> element.</p>", "Use a <template> element."),
+        ("<p>Use an <xmp> element.</p>", "Use an <xmp> element."),
+        ("<p>Use an <iframe> element.</p>", "Use an <iframe> element."),
+        ("<p>Set the <title> element.</p>", "Set the <title> element."),
+        ("<p>Use <TEXTAREA rows=3> and <plaintext>.</p>", "Use <TEXTAREA rows=3> and <plaintext>."),
+        ("<p>Or <noscript>, <noembed> and <noframes>.</p>", "Or <noscript>, <noembed> and <noframes>."),
+    ],
+)
+def test_strip_html_keeps_text_after_raw_text_elements(first, expected):
+    out = strip_html(first + _NEXT)
+    assert out == expected + "\nChapter two covers CSS."
+    assert "<p>" not in out
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "<!--" * 50000,
+        "<!--a" * 50000,
+        "<![CDATA[" * 50000,
+        "<!" * 50000,
+        '<a b="' * 50000,
+        "<p>" * 50000,
+        "<br>" * 50000,
+        "&lt;p&gt;" * 50000,
+        "<p>" * 60000 + "x" + "</p>" * 60000,
+        "<ul>" * 60000 + "x" + "</ul>" * 60000,
+        " " * 200000 + "x",
+        "\n " * 100000 + "<li>x",
+        "<div>" * 60000 + "x" + "</div>" * 60000,
+        "<li>" * 60000 + "x" + "</li>" * 60000,
+        "<p>x</p>" * 60000,
+        "&#" + "9" * 200000,
+    ],
+)
+def test_strip_html_is_fast_on_hostile_input(raw):
+    # Linear inputs of this size take well under 0.5 s; quadratic ones took
+    # tens of seconds. The budget is loose so a slow CI runner doesn't flake.
+    start = time.perf_counter()
+    strip_html(raw)
+    assert time.perf_counter() - start < 2.0
 
 
 def test_atomic_write_keeps_old_file_on_failure_and_leaves_no_temp(tmp_path):
@@ -78,8 +181,14 @@ def test_atomic_write_mode_matches_a_plain_open(tmp_path):
 
 
 def test_release_date_precedence_and_year_shape():
-    assert utils.release_date({"release_date": "2004-10-29", "publication_datetime": "1999-01-01T00:00:00Z"}) == ("2004", "2004-10-29")
-    assert utils.release_date({"issue_date": "", "publication_datetime": "2003-05-01T08:00:00Z"}) == ("2003", "2003-05-01")
+    assert utils.release_date({"release_date": "2004-10-29", "publication_datetime": "1999-01-01T00:00:00Z"}) == (
+        "2004",
+        "2004-10-29",
+    )
+    assert utils.release_date({"issue_date": "", "publication_datetime": "2003-05-01T08:00:00Z"}) == (
+        "2003",
+        "2003-05-01",
+    )
     assert utils.release_date({"release_date": "2003"}) == ("2003", "2003")
     assert utils.release_date({"release_date": "../.."}) == (None, "../..")
     assert utils.release_date({"release_date": "20031"}) == (None, "20031")
@@ -115,25 +224,52 @@ def _old_sanitize(s, maxlen=90):
 
 
 def test_sanitize_leaves_ordinary_names_alone():
-    names = ("Brian Jacques - Mossflower", "Gabor Maté", "三体", "Author: Subtitle / Weird*Chars",
-             "Twain's Feast: An Audible Original", "Émile Zola - L'Assommoir (1877)", "a\\b?c\"d<e>|f",
-             "Tom &amp; Jerry", "  .-Trim me-. ", "x" * 120, "Line\nbreak\ttab", "", None, "😀 emoji 👍🏽")
+    names = (
+        "Brian Jacques - Mossflower",
+        "Gabor Maté",
+        "三体",
+        "Author: Subtitle / Weird*Chars",
+        "Twain's Feast: An Audible Original",
+        "Émile Zola - L'Assommoir (1877)",
+        'a\\b?c"d<e>|f',
+        "Tom &amp; Jerry",
+        "  .-Trim me-. ",
+        "x" * 120,
+        "Line\nbreak\ttab",
+        "",
+        None,
+        "😀 emoji 👍🏽",
+    )
     for name in names:
         assert utils.sanitize(name) == _old_sanitize(name), name
         assert utils.sanitize(name, 20) == _old_sanitize(name, 20), name
 
 
 def test_sanitize_keeps_zwnj_zwj_and_soft_hyphen():
-    persian = "می\u200cخواهم"  # ZWNJ is part of the spelling
-    family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"  # one emoji, joined by ZWJ
+    persian = "می\u200cخواهم"  # noqa: RUF001 - ZWNJ is part of the spelling
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, joined by ZWJ
     assert utils.sanitize(persian) == persian
     assert utils.sanitize(family) == family
     assert utils.sanitize("Wort\u00adtrennung") == "Wort\u00adtrennung"
 
 
 def test_sanitize_still_drops_bidi_and_invisible_controls():
-    for c in ("\u202e", "\u202a", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c",
-              "\u200b", "\u2060", "\ufeff", "\x00", "\x1b", "\x7f", "\x9b"):
+    for c in (
+        "\u202e",
+        "\u202a",
+        "\u2066",
+        "\u2069",
+        "\u200e",
+        "\u200f",
+        "\u061c",
+        "\u200b",
+        "\u2060",
+        "\ufeff",
+        "\x00",
+        "\x1b",
+        "\x7f",
+        "\x9b",
+    ):
         assert utils.sanitize(f"Mo{c}ss") == "Moss", repr(c)
 
 

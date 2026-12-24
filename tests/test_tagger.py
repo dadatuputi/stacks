@@ -8,7 +8,6 @@ from stacks import matcher, tagger
 from stacks.matcher import build_index
 from stacks.tagger import FF
 
-
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
 ITEM = {
@@ -29,8 +28,27 @@ def _ffmpeg_book(path, *metadata):
     args = []
     for m in metadata:
         args += ["-metadata", m]
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", *args, "-f", "mp4", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            *args,
+            "-f",
+            "mp4",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
@@ -117,10 +135,33 @@ needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not
 @needs_ffmpeg
 def test_leaving_a_series_clears_its_atoms(tmp_path):
     book = tmp_path / "b.m4b"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
-    item = {"asin": "B000000001", "title": "T", "subtitle": "Sub", "authors": [{"name": "A"}],
-            "series": [{"title": "Foo", "sequence": "3"}]}
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(book),
+        ],
+        check=True,
+    )
+    item = {
+        "asin": "B000000001",
+        "title": "T",
+        "subtitle": "Sub",
+        "authors": [{"name": "A"}],
+        "series": [{"title": "Foo", "sequence": "3"}],
+    }
     opts = tagger.TagOptions(covers=False)
     tagger.stamp(book, item, opts)
     t = MP4(book).tags
@@ -132,57 +173,93 @@ def test_leaving_a_series_clears_its_atoms(tmp_path):
         assert key not in t, key
     # the subtitle is not a series atom: without --force it may be the user's
     assert f"----:{FF}:SUBTITLE" in t
-    assert "-subtitle" in tagger.stamp(book, dict(item, series=[], subtitle=None), tagger.TagOptions(covers=False, force=True))
+    assert "-subtitle" in tagger.stamp(
+        book, dict(item, series=[], subtitle=None), tagger.TagOptions(covers=False, force=True)
+    )
     assert f"----:{FF}:SUBTITLE" not in MP4(book).tags
     assert "-tracknum" in changed and "-series" in changed
     assert tagger.stamp(book, dict(item, series=[], subtitle=None), opts) == []
 
 
 def _m4b(path):
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
 @needs_ffmpeg
-def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch):
+def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch, png):
     book = _m4b(tmp_path / "b.m4b")
-    png = lambda colour: (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (100).to_bytes(4, "big") * 2 + colour)
+    old, new = png(100, 0), png(100, 255)
     f = MP4(book)
     if f.tags is None:
         f.add_tags()
-    f.tags["covr"] = [MP4Cover(png(b"old"), imageformat=MP4Cover.FORMAT_PNG)]
+    f.tags["covr"] = [MP4Cover(old, imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(b"new"), (100, 100)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (new, (100, 100, MP4Cover.FORMAT_PNG)))
     item = {"asin": "B000000001", "title": "T", "authors": [{"name": "A"}]}
 
     tagger.stamp(book, item, tagger.TagOptions())
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"old")
+    assert bytes(MP4(book).tags["covr"][0]) == old
     tagger.stamp(book, item, tagger.TagOptions(force_covers=True))
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"new")
+    assert bytes(MP4(book).tags["covr"][0]) == new
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
-def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch):
+def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch, png):
     book = tmp_path / "b.m4b"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                    "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
-    png = lambda px, tag: b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + px.to_bytes(4, "big") * 2 + tag
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=22050:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            str(book),
+        ],
+        check=True,
+    )
+    custom, audible = png(3000, 0), png(2400, 255)
     f = MP4(book)
     if f.tags is None:
         f.add_tags()
-    f.tags["covr"] = [MP4Cover(png(3000, b"custom"), imageformat=MP4Cover.FORMAT_PNG)]
+    f.tags["covr"] = [MP4Cover(custom, imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), (2400, 2400)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (audible, (2400, 2400, MP4Cover.FORMAT_PNG)))
     item = {"asin": "B000000001", "title": "T", "authors": [{"name": "A"}]}
 
     changed = tagger.stamp(book, item, tagger.TagOptions(force=True))
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"custom")
+    assert bytes(MP4(book).tags["covr"][0]) == custom
     assert any(c.startswith("cover-kept") for c in changed)
     tagger.stamp(book, item, tagger.TagOptions(force_covers=True))
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"audible")
-
-
+    assert bytes(MP4(book).tags["covr"][0]) == audible
 
 
 FORCE = tagger.TagOptions(covers=False, force=True)
@@ -222,8 +299,16 @@ def test_stale_asin_matched_by_title_is_corrected(book):
 
 @needs_ffmpeg
 def test_hand_set_grouping_and_movement_are_kept_without_force(book):
-    _edit(book, **{"\xa9grp": ["Favourites"], "\xa9mvn": ["Box Set"], "\xa9mvi": [4], "trkn": [(1, 1)],
-                   f"----:{FF}:SERIES": [MP4FreeForm(b"My Shelf")]})
+    _edit(
+        book,
+        **{
+            "\xa9grp": ["Favourites"],
+            "\xa9mvn": ["Box Set"],
+            "\xa9mvi": [4],
+            "trkn": [(1, 1)],
+            f"----:{FF}:SERIES": [MP4FreeForm(b"My Shelf")],
+        },
+    )
     tagger.stamp(book, STANDALONE, NO_COVERS)
     t = MP4(book).tags
     assert t["\xa9grp"] == ["Favourites"]

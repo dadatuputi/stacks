@@ -18,16 +18,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 import audible
 import httpx
 
 from . import api
-from .utils import FF, NAME_BYTES, fit_bytes, https_client, valid_asin, sanitize
+from .utils import FF, NAME_BYTES, fit_bytes, https_client, mp4_tags, sanitize, valid_asin
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -58,9 +58,9 @@ def require_ffmpeg() -> None:
 class DownloadResult:
     asin: str
     title: str
-    path: Optional[Path]
+    path: Path | None
     ok: bool
-    error: Optional[str] = None
+    error: str | None = None
     #: True when the file was already on disk and nothing was downloaded, so
     #: its tags may carry the user's own edits.
     existing: bool = False
@@ -93,15 +93,13 @@ def _tag_asin(path: Path, asin: str) -> None:
         from mutagen.mp4 import MP4, MP4FreeForm
 
         f = MP4(path)
-        if f.tags is None:
-            f.add_tags()
-        f.tags[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
+        mp4_tags(f)[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
         f.save()
-    except Exception:  # noqa: BLE001 — a missing tag only weakens edition detection
+    except Exception:  # noqa: BLE001, S110 — a missing tag only weakens edition detection
         pass
 
 
-def _existing_asin(path: Path) -> Optional[str]:
+def _existing_asin(path: Path) -> str | None:
     from .organizer import file_asin
 
     return file_asin(path)
@@ -149,10 +147,10 @@ def _expected_total(r: httpx.Response, offset: int) -> int:
 def _stream_to_file(
     url: str,
     dest: Path,
-    on_progress: Optional[Callable[[int, int], None]] = None,
+    on_progress: Callable[[int, int], None] | None = None,
     attempts: int = STREAM_ATTEMPTS,
     backoff: float = STREAM_BACKOFF_S,
-    cancel: Optional[threading.Event] = None,
+    cancel: threading.Event | None = None,
 ) -> None:
     """Stream ``url`` to ``dest``, resuming with a Range request after a
     dropped connection or a 5xx, and refusing a short or empty file.
@@ -168,7 +166,7 @@ def _stream_to_file(
         raise DownloadError("cancelled")
     done = 0
     total = 0
-    last_err: Optional[BaseException] = None
+    last_err: BaseException | None = None
 
     for attempt in range(attempts):
         if attempt:
@@ -215,7 +213,8 @@ def _stream_to_file(
             last_err = e
 
     tmp.unlink(missing_ok=True)
-    raise DownloadError(f"download failed after {attempts} attempts: {_describe(last_err, url)}")
+    reason = _describe(last_err, url) if last_err is not None else "no attempt was made"
+    raise DownloadError(f"download failed after {attempts} attempts: {reason}")
 
 
 #: Every ffprobe call, and the decode check: each reads a few headers or
@@ -244,8 +243,9 @@ def scaled_timeout(path: Path, min_bytes_per_s: int = COPY_MIN_BYTES_PER_S) -> f
 
 def _run_ffmpeg(args: list[str], timeout: float) -> None:
     try:
-        proc = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True,
-                              timeout=timeout)
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", *args], check=False, capture_output=True, text=True, timeout=timeout
+        )
     except subprocess.TimeoutExpired:
         # subprocess.run has already killed ffmpeg
         raise FfmpegTimeout(f"ffmpeg was stopped after {timeout:.0f} s without finishing") from None
@@ -253,7 +253,7 @@ def _run_ffmpeg(args: list[str], timeout: float) -> None:
         raise DownloadError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
 
 
-def _input(path: Path, fmt: Optional[str] = None) -> list[str]:
+def _input(path: Path, fmt: str | None = None) -> list[str]:
     """ffmpeg input options for a local file. ``-protocol_whitelist file``
     stops a crafted container from making ffmpeg open other protocols
     (http, a reference to another file over the network), and an absolute
@@ -274,13 +274,13 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
         # The key and iv are on ffmpeg's command line (visible in the process
         # list) for the length of this run: ffmpeg has no other way to take
         # them. See "Known exceptions" in CLAUDE.md.
-        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out],
-                    copy_timeout)
+        _run_ffmpeg(
+            ["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out], copy_timeout
+        )
     elif target.codec.upper().startswith("AAX"):
         if not target.activation_bytes:
             raise DownloadError("AAX download but no activation_bytes resolved")
-        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out],
-                    copy_timeout)
+        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out], copy_timeout)
     else:
         # DRM-free fallback: normalize into an m4b container. MP4 accepts an
         # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
@@ -295,8 +295,10 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
                 raise
             except DownloadError:
                 pass
-        _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)],
-                    scaled_timeout(raw_path, ENCODE_MIN_BYTES_PER_S))
+        _run_ffmpeg(
+            [*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)],
+            scaled_timeout(raw_path, ENCODE_MIN_BYTES_PER_S),
+        )
 
 
 def ffprobe(path: Path, *args: str, timeout: float = PROBE_TIMEOUT_S) -> subprocess.CompletedProcess:
@@ -306,11 +308,17 @@ def ffprobe(path: Path, *args: str, timeout: float = PROBE_TIMEOUT_S) -> subproc
     ``x:y.m4b`` as a protocol) and ``-protocol_whitelist file`` keeps a
     crafted container from opening anything else. Raises OSError when
     ffprobe can't be run and ``subprocess.TimeoutExpired`` past ``timeout``."""
-    return subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", *args, _abs(path)],
-                          capture_output=True, text=True, errors="replace", timeout=timeout)
+    return subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", *args, _abs(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+    )
 
 
-def _probe_audio(path: Path, field: str) -> Optional[str]:
+def _probe_audio(path: Path, field: str) -> str | None:
     """One field of the first audio stream, or None if ffprobe can't tell."""
     try:
         proc = ffprobe(path, "-select_streams", "a:0", "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1")
@@ -319,7 +327,7 @@ def _probe_audio(path: Path, field: str) -> Optional[str]:
     return proc.stdout.strip().lower() or None
 
 
-def _audio_codec(path: Path) -> Optional[str]:
+def _audio_codec(path: Path) -> str | None:
     """The first audio stream's codec name, or None if ffprobe can't tell."""
     return _probe_audio(path, "codec_name")
 
@@ -343,17 +351,35 @@ def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
         raise DownloadError(f"decrypted audio has {channels} channels — the decryption key was likely wrong")
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
-             "-map", "0:a:0", "-f", "null", "-"],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-t",
+                str(VERIFY_SECONDS),
+                *_input(path),
+                "-map",
+                "0:a:0",
+                "-f",
+                "null",
+                "-",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        raise DownloadError(f"decoding the first {VERIFY_SECONDS} s of audio took over {PROBE_TIMEOUT_S} s "
-                            "and was stopped") from None
+        raise DownloadError(
+            f"decoding the first {VERIFY_SECONDS} s of audio took over {PROBE_TIMEOUT_S} s and was stopped"
+        ) from None
     if proc.returncode != 0 or proc.stderr.strip():
         detail = proc.stderr.strip()[-300:] or "ffmpeg failed"
         if encrypted:
-            raise DownloadError(f"decrypted audio doesn't decode cleanly (the decryption key was likely wrong): {detail}")
+            raise DownloadError(
+                f"decrypted audio doesn't decode cleanly (the decryption key was likely wrong): {detail}"
+            )
         raise DownloadError(f"downloaded audio doesn't decode cleanly (a damaged or unsupported file): {detail}")
 
 
@@ -361,6 +387,7 @@ def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = ffprobe(path, "-of", "json", "-show_chapters")
         import json as _json
+
         chapters = _json.loads(proc.stdout).get("chapters", [])
         return bool(chapters) and all((c.get("tags") or {}).get("title") for c in chapters)
     except Exception:  # noqa: BLE001 — TimeoutExpired included
@@ -378,7 +405,7 @@ def _ffmeta_escape(text: str) -> str:
     return "".join(out)
 
 
-def chapters_ffmetadata(chapter_payload) -> Optional[str]:
+def chapters_ffmetadata(chapter_payload) -> str | None:
     """Render Audible's chapter payload as an FFMETADATA1 document, or None
     when it holds no usable chapters.
 
@@ -393,12 +420,15 @@ def chapters_ffmetadata(chapter_payload) -> Optional[str]:
         return None
     lines = [";FFMETADATA1"]
     for ch in chapters:
-        start_ms = int(round(ch["start"] * 1000))
-        end_ms = int(round(ch["end"] * 1000))
+        start_ms = round(ch["start"] * 1000)
+        end_ms = round(ch["end"] * 1000)
         if end_ms <= start_ms:
             continue
         lines += [
-            "[CHAPTER]", "TIMEBASE=1/1000", f"START={start_ms}", f"END={end_ms}",
+            "[CHAPTER]",
+            "TIMEBASE=1/1000",
+            f"START={start_ms}",
+            f"END={end_ms}",
             f"title={_ffmeta_escape(ch['title'])}",
         ]
     if len(lines) == 1:
@@ -422,11 +452,24 @@ def _inject_chapters(path: Path, chapter_payload: dict) -> bool:
             meta_path = Path(td) / "chapters.ffmeta"
             meta_path.write_text(meta_text, encoding="utf-8")
             fixed = Path(td) / "fixed.m4b"
-            _run_ffmpeg([
-                *_input(path), *_input(meta_path, "ffmetadata"),
-                "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
-                "-c", "copy", "-f", "mp4", _abs(fixed),
-            ], scaled_timeout(path))
+            _run_ffmpeg(
+                [
+                    *_input(path),
+                    *_input(meta_path, "ffmetadata"),
+                    "-map",
+                    "0",
+                    "-map_metadata",
+                    "0",
+                    "-map_chapters",
+                    "1",
+                    "-c",
+                    "copy",
+                    "-f",
+                    "mp4",
+                    _abs(fixed),
+                ],
+                scaled_timeout(path),
+            )
             shutil.copy2(fixed, path)
         return True
     except Exception:  # noqa: BLE001
@@ -440,10 +483,10 @@ def download_one(
     dest_dir: Path,
     quality: str = "high",
     fix_chapters: bool = True,
-    on_progress: Optional[Callable[[int, int], None]] = None,
-    filename: Optional[str] = None,
+    on_progress: Callable[[int, int], None] | None = None,
+    filename: str | None = None,
     force: bool = False,
-    cancel: Optional[threading.Event] = None,
+    cancel: threading.Event | None = None,
 ) -> DownloadResult:
     """Download, decrypt and remux one book into ``dest_dir``.
 
@@ -453,11 +496,13 @@ def download_one(
     in a hidden temp folder inside ``dest_dir`` and is renamed into place, so
     an interrupted run never leaves a partial file under the final name (and
     the scratch space is on the destination drive, not a small /tmp)."""
-    asin = item.get("asin")
-    title = item.get("title", asin)
-    if not valid_asin(asin):
+    raw_asin = item.get("asin")
+    asin = valid_asin(raw_asin)
+    if asin is None:
         # it goes into a scratch path, an output name and URL paths
-        return DownloadResult(asin=str(asin), title=str(title), path=None, ok=False, error="invalid ASIN")
+        title = item.get("title", raw_asin)
+        return DownloadResult(asin=str(raw_asin), title=str(title), path=None, ok=False, error="invalid ASIN")
+    title = item.get("title", asin)
     dest_dir.mkdir(parents=True, exist_ok=True)
     out_path = dest_dir / (filename or _dest_filename(item))
 
@@ -466,14 +511,18 @@ def download_one(
         if other and other != asin:
             out_path = dest_dir / _dest_filename(item, with_asin=True)
     plain = dest_dir / _dest_filename(item)
-    if (not force and plain != out_path and plain.exists() and plain.stat().st_size > 0
-            and _existing_asin(plain) == asin):
+    if (
+        not force
+        and plain != out_path
+        and plain.exists()
+        and plain.stat().st_size > 0
+        and _existing_asin(plain) == asin
+    ):
         # downloaded earlier under the plain name, before a colliding edition
         # joined the batch: don't fetch it a second time under the _ASIN name
         out_path = plain
     if not force and out_path.exists() and out_path.stat().st_size > 0:
-        return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded",
-                              existing=True)
+        return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded", existing=True)
 
     try:
         target = api.resolve_download(auth, client, asin, quality=quality)
@@ -489,8 +538,8 @@ def download_one(
                 try:
                     chapters = api.fetch_chapters(client, asin)
                     _inject_chapters(tmp_out, chapters)
-                except Exception:  # noqa: BLE001
-                    pass  # untitled/no chapters beats a failed download
+                except Exception:  # noqa: BLE001, S110 — untitled/no chapters beats a failed download
+                    pass
 
             _tag_asin(tmp_out, asin)  # last: the chapter remux drops freeform atoms
             os.replace(tmp_out, out_path)  # same filesystem: atomic
@@ -526,8 +575,8 @@ def download_many(
     quality: str = "high",
     workers: int = 4,
     fix_chapters: bool = True,
-    on_task_progress: Optional[Callable[[str, int, int], None]] = None,
-    on_task_done: Optional[Callable[[DownloadResult], None]] = None,
+    on_task_progress: Callable[[str, int, int], None] | None = None,
+    on_task_done: Callable[[DownloadResult], None] | None = None,
     force: bool = False,
 ) -> list[DownloadResult]:
     """Download several books concurrently. `on_task_progress(asin, done, total)`
@@ -545,8 +594,18 @@ def download_many(
     def _work(item: dict) -> DownloadResult:
         asin = item["asin"]
         cb = (lambda done, total: on_task_progress(asin, done, total)) if on_task_progress else None
-        return download_one(auth, client, item, dest_dir, quality=quality, fix_chapters=fix_chapters,
-                            on_progress=cb, filename=names[asin], force=force, cancel=cancel)
+        return download_one(
+            auth,
+            client,
+            item,
+            dest_dir,
+            quality=quality,
+            fix_chapters=fix_chapters,
+            on_progress=cb,
+            filename=names[asin],
+            force=force,
+            cancel=cancel,
+        )
 
     # Not a `with` block: its exit waits for every queued book. On Ctrl-C,
     # drop the queue, tell running downloads to stop at their next chunk,

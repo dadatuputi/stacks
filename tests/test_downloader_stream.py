@@ -14,7 +14,8 @@ def _install(monkeypatch, handler):
         return handler(request, len(calls))
 
     monkeypatch.setattr(
-        downloader, "_http_client",
+        downloader,
+        "_http_client",
         lambda: httpx.Client(transport=httpx.MockTransport(wrapped), follow_redirects=True),
     )
     return calls
@@ -40,7 +41,9 @@ def _serve(request, cut_at=None):
 def test_plain_download(tmp_path, monkeypatch):
     calls = _install(monkeypatch, lambda req, n: _serve(req))
     seen = []
-    downloader._stream_to_file("https://x.invalid/a", tmp_path / "a.aaxc", on_progress=lambda d, t: seen.append((d, t)), backoff=0)
+    downloader._stream_to_file(
+        "https://x.invalid/a", tmp_path / "a.aaxc", on_progress=lambda d, t: seen.append((d, t)), backoff=0
+    )
     assert (tmp_path / "a.aaxc").read_bytes() == BODY
     assert seen[-1] == (len(BODY), len(BODY))
     assert len(calls) == 1
@@ -101,8 +104,9 @@ def test_connection_error_is_retried(tmp_path, monkeypatch):
 
 
 def test_more_bytes_than_announced_fails_and_cleans_up(tmp_path, monkeypatch):
-    _install(monkeypatch, lambda req, n: httpx.Response(
-        200, headers={"content-length": "10"}, stream=httpx.ByteStream(BODY)))
+    _install(
+        monkeypatch, lambda req, n: httpx.Response(200, headers={"content-length": "10"}, stream=httpx.ByteStream(BODY))
+    )
     with pytest.raises(downloader.DownloadError, match="more than"):
         downloader._stream_to_file("https://x.invalid/a", tmp_path / "a.aaxc", backoff=0)
     assert not (tmp_path / "a.aaxc.part").exists()

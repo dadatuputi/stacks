@@ -59,7 +59,10 @@ def test_plan_applies_author_aliases():
 
 
 def test_suggest_aliases_merges_initials_and_full_names():
-    items = [_item("B000000001", "T1", author="L.M. Montgomery"), _item("B000000002", "T2", author="Lucy Maud Montgomery")]
+    items = [
+        _item("B000000001", "T1", author="L.M. Montgomery"),
+        _item("B000000002", "T2", author="Lucy Maud Montgomery"),
+    ]
     out = suggest_aliases(items)
     assert out.get("L.M. Montgomery") == "Lucy Maud Montgomery"
 
@@ -127,7 +130,6 @@ def test_place_is_atomic_and_leaves_no_part(tmp_path, monkeypatch):
     # cross-drive: rename fails, the copy is interrupted part way
     monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
 
-
     real_copy = utils.shutil.copyfileobj
 
     def broken_copy(a, b, *args):
@@ -172,10 +174,20 @@ def _book_file(path, asin):
     return path
 
 
-ITEM_A = {"asin": "B00000000A", "title": "Dune", "authors": [{"name": "Frank Herbert"}], "narrators": [{"name": "Scott Brick"}]}
+ITEM_A = {
+    "asin": "B00000000A",
+    "title": "Dune",
+    "authors": [{"name": "Frank Herbert"}],
+    "narrators": [{"name": "Scott Brick"}],
+}
 
 
-ITEM_B = {"asin": "B00000000B", "title": "Dune", "authors": [{"name": "Frank Herbert"}], "narrators": [{"name": "Full Cast"}]}
+ITEM_B = {
+    "asin": "B00000000B",
+    "title": "Dune",
+    "authors": [{"name": "Frank Herbert"}],
+    "narrators": [{"name": "Full Cast"}],
+}
 
 
 def test_apply_plan_does_not_overwrite_another_editions_folder(tmp_path, monkeypatch):
@@ -202,7 +214,7 @@ def test_sidecar_targets_skip_folders_with_several_books(tmp_path, monkeypatch):
     asins[one] = "B00000000A"
     stray = _book_file(flat / "stray.m4b", None)
     asins[stray] = None
-    monkeypatch.setattr(organizer, "file_asin", lambda p: asins.get(p))
+    monkeypatch.setattr(organizer, "file_asin", asins.get)
 
     targets, unmatched, mixed = organizer.sidecar_targets(flat, {"B00000000A": ITEM_A, "B00000000B": ITEM_B})
     assert targets == [(one.parent, ITEM_A)]
@@ -223,7 +235,9 @@ def test_apply_plan_reads_folder_sidecar_when_file_differs(tmp_path, monkeypatch
     entries = organizer.plan({item["asin"]: item}, {src: item["asin"]}, {})
     organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
     assert '"B00000000A"' in (folder / "audible.json").read_text()
-    assert (lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b").exists()
+    assert (
+        lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b"
+    ).exists()
 
 
 MOSS = {
@@ -279,8 +293,9 @@ def test_cover_pdf_and_aliases_are_written_atomically(tmp_path, monkeypatch):
     entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
     organizer.apply_plan(entries, tmp_path / "lib", pdfs, write_cover=False, copy=True)
     assert (tmp_path / "lib" / entries[0].dir / entries[0].pdf_name).read_bytes() == b"%PDF"
-    assert {"author_aliases.suggested.json", "cover.jpg", entries[0].pdf_name,
-            "audible.json", "metadata.json"} <= set(calls)
+    assert {"author_aliases.suggested.json", "cover.jpg", entries[0].pdf_name, "audible.json", "metadata.json"} <= set(
+        calls
+    )
 
 
 def test_untagged_file_at_destination_is_not_treated_as_this_book(tmp_path, monkeypatch):
@@ -345,8 +360,13 @@ def test_folder_year_rung_ignores_a_malformed_year(tmp_path):
 
 
 def test_absmeta_and_organizer_share_the_date():
-    item = {"release_date": "2004-10-29", "publication_datetime": "1990-01-01T00:00:00Z", "asin": "B000000001",
-            "title": "T", "authors": [{"name": "A"}]}
+    item = {
+        "release_date": "2004-10-29",
+        "publication_datetime": "1990-01-01T00:00:00Z",
+        "asin": "B000000001",
+        "title": "T",
+        "authors": [{"name": "A"}],
+    }
     entry = organizer.plan({item["asin"]: item}, {"p": item["asin"]}, {})[0]
     assert entry.year == absmeta.build_metadata(item)["publishedYear"] == "2004"
 
@@ -354,8 +374,9 @@ def test_absmeta_and_organizer_share_the_date():
 def test_plan_skips_invalid_asins(tmp_path):
     bad = {"asin": "../../etc", "title": "X", "authors": [{"name": "A"}]}
     good = {"asin": "B000000001", "title": "Y", "authors": [{"name": "A"}]}
-    entries = organizer.plan({bad["asin"]: bad, good["asin"]: good},
-                             {tmp_path / "a": bad["asin"], tmp_path / "b": good["asin"]}, {})
+    entries = organizer.plan(
+        {bad["asin"]: bad, good["asin"]: good}, {tmp_path / "a": bad["asin"], tmp_path / "b": good["asin"]}, {}
+    )
     assert [e.asin for e in entries] == ["B000000001"]
 
 
@@ -477,8 +498,12 @@ def test_apply_plan_reports_a_failed_folder_and_goes_on(tmp_path, monkeypatch):
 
 
 def test_skipped_count_and_problems():
-    log = [f"{organizer.SKIPPED}/x/a.m4b", "KEPT /y/metadata.json: edited", "Author/Book/b.m4b",
-           f"{organizer.FAILED}/z: couldn't write"]
+    log = [
+        f"{organizer.SKIPPED}/x/a.m4b",
+        "KEPT /y/metadata.json: edited",
+        "Author/Book/b.m4b",
+        f"{organizer.FAILED}/z: couldn't write",
+    ]
     assert organizer.skipped_count(log) == 1
     assert organizer.problems(log) == [log[0], log[1], log[3]]
 
@@ -539,6 +564,7 @@ def test_sidecar_targets_take_a_single_book_folder_given_as_the_root(tmp_path, m
     """`stacks metadata "Lib/Author/Author - Title"` wrote nothing and exited
     1 once the root was never a target."""
     from stacks import ops
+
     book = tmp_path / "Lib" / "Frank Herbert" / "Frank Herbert - Dune"
     _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
     monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
@@ -576,7 +602,7 @@ def test_a_book_that_cant_be_placed_fails_and_the_run_goes_on(tmp_path):
 
 
 def test_a_cover_or_pdf_that_cant_be_written_is_only_a_warning(tmp_path, monkeypatch):
-    entries, moss, redwall = _two_books(tmp_path)
+    entries, moss, _redwall = _two_books(tmp_path)
     pdfs = tmp_path / "pdfs"
     _book(pdfs / f"{moss.asin}.pdf", b"%PDF-1")
     lib = tmp_path / "lib"
@@ -584,6 +610,7 @@ def test_a_cover_or_pdf_that_cant_be_written_is_only_a_warning(tmp_path, monkeyp
 
     def no_cover(m4b, dest):
         raise PermissionError(13, "Permission denied")
+
     monkeypatch.setattr(organizer, "extract_cover", no_cover)
     log = organizer.apply_plan(entries, lib, pdfs, write_cover=True, copy=False)
     warned = [line for line in log if line.startswith(organizer.WARNED)]
@@ -682,6 +709,7 @@ def test_a_cross_drive_move_whose_original_cant_be_removed_is_placed_with_a_warn
         if self == moss.src:
             raise PermissionError(13, "Permission denied")
         return real_unlink(self, *a, **k)
+
     monkeypatch.setattr(Path, "unlink", stuck)
 
     log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=False)
@@ -709,13 +737,15 @@ def test_replace_leaves_an_old_copy_that_shares_a_folder_with_other_books(tmp_pa
     absmeta.write_sidecars(flat, dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall"))
     _book(flat / "cover.jpg", b"redwall cover")
     tags = {old: MOSS_WITH_SUMMARY["asin"], other: "B000000002"}
-    monkeypatch.setattr(organizer, "tag_asin", lambda p: tags.get(p))
+    monkeypatch.setattr(organizer, "tag_asin", tags.get)
     before = _snapshot(lib)
 
     log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
     assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
-    assert log == [f"{organizer.WARNED}old copy at {entries[0].author}/Mossflower.m4b shares a folder with other "
-                   f"books; not replaced (the new download stays at {src})"]
+    assert log == [
+        f"{organizer.WARNED}old copy at {entries[0].author}/Mossflower.m4b shares a folder with other "
+        f"books; not replaced (the new download stays at {src})"
+    ]
     assert organizer.failures(log) == [] and log[0] in organizer.problems(log)
 
 
@@ -742,7 +772,7 @@ def test_replace_uses_the_one_copy_in_its_own_folder_and_warns_about_the_shared_
     shared = _book(lib / "Mixed" / "Mossflower.m4b", b"old shared")
     other = _book(lib / "Mixed" / "Redwall.m4b", b"another book")
     tags = {own: MOSS_WITH_SUMMARY["asin"], shared: MOSS_WITH_SUMMARY["asin"], other: "B000000002"}
-    monkeypatch.setattr(organizer, "tag_asin", lambda p: tags.get(p))
+    monkeypatch.setattr(organizer, "tag_asin", tags.get)
 
     log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False, replace=True)
     assert own.read_bytes() == b"fresh" and not src.exists()

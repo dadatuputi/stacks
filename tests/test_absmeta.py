@@ -4,7 +4,6 @@ from pathlib import Path
 
 from stacks import absmeta
 
-
 MOSSFLOWER = {
     "asin": "B002V8MHS2",
     "title": "Mossflower",
@@ -110,6 +109,13 @@ def test_double_encoded_entities_are_fully_decoded():
     meta = absmeta.build_metadata(item)
     assert meta["title"] == "Cats & Dogs"
     assert meta["description"] == "Bella & friends"
+
+
+def test_description_keeps_text_after_an_encoded_less_than():
+    # Decoding before parsing used to turn n&lt;m into a tag that swallowed
+    # the rest of the summary.
+    item = {"publisher_summary": "<p>Learn why n&lt;m here.</p><p>And much more.</p>"}
+    assert absmeta.build_metadata(item)["description"] == "Learn why n<m here.\nAnd much more."
 
 
 def test_description_falls_back_to_merchandising_summary():
@@ -394,8 +400,13 @@ def test_older_stacks_output_without_digest_is_refreshed(tmp_path):
 def _abs_saved(item):
     """What Audiobookshelf's "store metadata with item" writes for a book."""
     m = absmeta._full_metadata(item)
-    return {"tags": [], "chapters": [{"id": 0, "start": 0, "end": 10, "title": "One"}],
-            **{k: v for k, v in m.items() if k != "tags"}, "explicit": False, "abridged": False}
+    return {
+        "tags": [],
+        "chapters": [{"id": 0, "start": 0, "end": 10, "title": "One"}],
+        **{k: v for k, v in m.items() if k != "tags"},
+        "explicit": False,
+        "abridged": False,
+    }
 
 
 def test_files_not_shaped_like_stacks_output_are_kept_without_a_digest(tmp_path):
