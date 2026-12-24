@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import getpass
 import os
+import sys
+import tempfile
 from pathlib import Path
 from typing import Optional, Union
 
 import audible
 import questionary
-from audible.exceptions import Unauthorized
+from audible.exceptions import FileEncryptionError, Unauthorized
 from rich.console import Console
 
 from . import config
@@ -107,17 +109,37 @@ def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
     return pw
 
 
+#: PBKDF2 rounds for a password-protected auth file. audible defaults to
+#: 1000; 65535 is the most its file header can record. Files written with
+#: the old count still open: the count is read back from the file.
+KDF_ITERATIONS = 65535
+
+
 def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> None:
     """Persist the auth file readable by the owner only: it holds the
-    account's access/refresh tokens and the device private key."""
-    old_umask = os.umask(0o077)  # created 0600, never briefly world-readable
+    account's access/refresh tokens and the device private key.
+
+    Written to a fresh 0600 temp file beside ``dest`` and renamed over it, so
+    a symlink planted at ``dest`` is replaced rather than followed, and an
+    interrupted write never leaves a truncated login behind."""
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")  # 0600, O_EXCL
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
-        auth.to_file(dest, password=password, encryption="json" if password else False)
-    finally:
-        os.umask(old_umask)
+        if password:
+            auth.to_file(tmp, password=password, encryption="json", kdf_iterations=KDF_ITERATIONS)
+        else:
+            auth.to_file(tmp, password=None, encryption=False)
+        os.chmod(tmp, 0o600)
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     try:
-        dest.chmod(0o600)  # an existing file keeps its old mode through a rewrite
-    except OSError:
+        auth.filename = dest  # to_file remembered the temp name
+    except AttributeError:
         pass
 
 
@@ -243,6 +265,10 @@ def import_file(
     return authenticator
 
 
+def _stdin_is_tty() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
 def load(profile: str = "default") -> audible.Authenticator:
     """Load a saved Authenticator, prompting for its password if encrypted."""
     dest = config.auth_file(profile)
@@ -252,12 +278,20 @@ def load(profile: str = "default") -> audible.Authenticator:
         )
     try:
         return audible.Authenticator.from_file(dest)
-    except Exception:
-        pw = getpass.getpass(f"Password for auth file '{dest.name}': ")
-        try:
-            return audible.Authenticator.from_file(dest, password=pw)
-        except Exception as e:  # noqa: BLE001 — never let a traceback carry the password
-            raise AuthError(f"couldn't open {dest.name} (wrong password, or a damaged file): {type(e).__name__}") from None
+    except FileEncryptionError:
+        pass  # encrypted: ask for the password below
+    except Exception as e:  # noqa: BLE001 — a damaged or unreadable file: say so, don't ask for a password
+        raise AuthError(f"couldn't open {dest.name} ({type(e).__name__}: {str(e)[:120]})") from None
+    if not _stdin_is_tty():
+        raise AuthError(
+            f"{dest.name} is password-protected, but there's no terminal to ask for the password on — "
+            "run stacks from an interactive shell"
+        )
+    pw = getpass.getpass(f"Password for auth file '{dest.name}': ")
+    try:
+        return audible.Authenticator.from_file(dest, password=pw)
+    except Exception as e:  # noqa: BLE001 — never let a traceback carry the password
+        raise AuthError(f"couldn't open {dest.name} (wrong password, or a damaged file): {type(e).__name__}") from None
 
 
 def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str]:
