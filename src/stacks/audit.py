@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import subprocess
 from collections import Counter
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from mutagen.mp4 import MP4
 
@@ -91,19 +93,22 @@ def _inspect(p: Path) -> dict:
     streams = _dicts(d.get("streams"))
     out["audio"] = [s.get("codec_name") or "?" for s in streams if s.get("codec_type") == "audio"]
     out["video"] = [s.get("codec_name") or "?" for s in streams if s.get("codec_type") == "video"]
-    fmt = d.get("format") if isinstance(d.get("format"), dict) else {}
+    fmt = d.get("format")
+    if not isinstance(fmt, dict):
+        fmt = {}
     try:
         out["duration_h"] = round(float(fmt.get("duration") or 0) / 3600, 2)
     except (TypeError, ValueError):
         out["duration_h"] = 0.0
 
     try:
-        t = MP4(p).tags or {}
+        t: Mapping[str, Any] = MP4(p).tags or {}
     except Exception as e:  # noqa: BLE001
         out["mutagen_error"] = str(e)
         return out
 
-    present, missing = [], []
+    present: list[str] = []
+    missing: list[str] = []
     for atom, label in KNOWN:
         (present if atom in t else missing).append(label)
     out["present"], out["missing"] = present, missing
@@ -130,10 +135,10 @@ def summarize(rows: list[dict]) -> dict:
     no_ch = [r["file"] for r in ok if not r.get("chapters")]
     covers = [r for r in ok if "cover_bytes" in r]
 
-    tally = Counter()
+    tally: Counter[str] = Counter()
     for r in ok:
         tally.update(r.get("present", []))
-    ff = Counter()
+    ff: Counter[str] = Counter()
     for r in ok:
         ff.update(r.get("freeform", []))
 

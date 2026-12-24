@@ -20,7 +20,7 @@ from PIL import Image
 
 from .absmeta import names
 from .api import BROWSER_UA
-from .utils import FF, release_date, strip_audible, strip_html
+from .utils import FF, mp4_tags, release_date, strip_audible, strip_html
 
 #: Largest cover we will download. Audible's 2400 px JPEGs are well under
 #: 2 MB; anything near this is not a cover.
@@ -299,9 +299,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     only if stacks wrote them (see :func:`_stacks_series`); a grouping or
     movement the user set by hand is kept unless ``opts.force``."""
     f = MP4(path)
-    if f.tags is None:
-        f.add_tags()
-    t = f.tags
+    t = mp4_tags(f)
 
     authors = names(item.get("authors"))
     narrators = names(item.get("narrators"))

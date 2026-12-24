@@ -346,19 +346,19 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     cookies = httpx.Cookies(jar)
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/pdf,application/octet-stream,*/*"}
 
-    candidates = []
+    candidates: list[tuple[str, httpx.Cookies | None]] = []
     if auth.website_cookies:
         candidates.append((f"https://www.audible.{domain}/companion-file/{item['asin']}", cookies))
     candidates.append((str(pdf_url), None))
 
     last_err = "no candidates worked"
-    for url, jar in candidates:
+    for url, url_cookies in candidates:
         try:
             if httpx.URL(url).scheme != "https":
                 raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
             with (
                 httpx.Client(
-                    cookies=jar,
+                    cookies=url_cookies,
                     headers=headers,
                     follow_redirects=True,
                     timeout=60,

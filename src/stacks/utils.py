@@ -19,9 +19,10 @@ import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from bs4 import BeautifulSoup
+from mutagen.mp4 import MP4, MP4Tags
 
 #: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
 #: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
@@ -85,6 +86,15 @@ def norm(s: str | None) -> str:
 
 
 _MAX_UNESCAPE = 5
+
+
+def mp4_tags(f: MP4) -> MP4Tags:
+    """The file's tags, adding an empty set first if it has none. (mutagen
+    declares ``tags = None`` on the base class, so a type checker sees only
+    None without the cast.)"""
+    if f.tags is None:
+        f.add_tags()
+    return cast(MP4Tags, f.tags)
 
 
 def unescape_all(s: str) -> str:
@@ -289,8 +299,8 @@ def _exclusive_tmp(path: Path, part: str | None) -> tuple[int, Path]:
     """Open a new temp file beside ``path``. ``O_EXCL`` means a symlink or
     file already sitting at the temp name is never followed or reused."""
     if part is None:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name[:40]}.", suffix=".tmp")
-        return fd, Path(tmp)
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name[:40]}.", suffix=".tmp")
+        return fd, Path(name)
     tmp = path.with_name(part)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:

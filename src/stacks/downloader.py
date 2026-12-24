@@ -27,7 +27,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import FF, NAME_BYTES, fit_bytes, sanitize, valid_asin
+from .utils import FF, NAME_BYTES, fit_bytes, mp4_tags, sanitize, valid_asin
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -85,9 +85,7 @@ def _tag_asin(path: Path, asin: str) -> None:
         from mutagen.mp4 import MP4, MP4FreeForm
 
         f = MP4(path)
-        if f.tags is None:
-            f.add_tags()
-        f.tags[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
+        mp4_tags(f)[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
         f.save()
     except Exception:  # noqa: BLE001, S110 — a missing tag only weakens edition detection
         pass
@@ -215,7 +213,8 @@ def _stream_to_file(
             last_err = e
 
     tmp.unlink(missing_ok=True)
-    raise DownloadError(f"download failed after {attempts} attempts: {_describe(last_err, url)}")
+    reason = _describe(last_err, url) if last_err is not None else "no attempt was made"
+    raise DownloadError(f"download failed after {attempts} attempts: {reason}")
 
 
 #: Every ffprobe call, and the decode check: each reads a few headers or
@@ -501,11 +500,13 @@ def download_one(
     in a hidden temp folder inside ``dest_dir`` and is renamed into place, so
     an interrupted run never leaves a partial file under the final name (and
     the scratch space is on the destination drive, not a small /tmp)."""
-    asin = item.get("asin")
-    title = item.get("title", asin)
-    if not valid_asin(asin):
+    raw_asin = item.get("asin")
+    asin = valid_asin(raw_asin)
+    if asin is None:
         # it goes into a scratch path, an output name and URL paths
-        return DownloadResult(asin=str(asin), title=str(title), path=None, ok=False, error="invalid ASIN")
+        title = item.get("title", raw_asin)
+        return DownloadResult(asin=str(raw_asin), title=str(title), path=None, ok=False, error="invalid ASIN")
+    title = item.get("title", asin)
     dest_dir.mkdir(parents=True, exist_ok=True)
     out_path = dest_dir / (filename or _dest_filename(item))
 

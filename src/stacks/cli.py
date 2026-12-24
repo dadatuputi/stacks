@@ -12,6 +12,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.text import Text
@@ -64,7 +65,7 @@ app.add_typer(library_app, name="library")
 _profile_option = typer.Option("default", "--profile", help="Named auth profile, for multiple Audible accounts.")
 
 # An existing folder to read from. Typer/Click check it before the command runs.
-_DIR = dict(exists=True, file_okay=False)
+_DIR: dict[str, Any] = dict(exists=True, file_okay=False)
 
 # What an ASIN looks like: Audible's own "B0" + 8, or an ISBN-10 for older
 # titles. Anything else on the command line is a search term.
@@ -255,7 +256,7 @@ def download(
     for w in settings.warnings:
         warn(plain(w))
     # unset flags fall back to settings.json, as the README documents
-    quality = quality.value if quality else settings.quality
+    quality_value = quality.value if quality else settings.quality
     workers = workers or settings.workers
     enrich = settings.auto_enrich if enrich is None else enrich
     organize = settings.auto_organize if organize is None else organize
@@ -310,7 +311,7 @@ def download(
     dest = (out or Path(settings.download_dir)).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
     panel(
-        f"[bold]{len(picked)}[/bold] book(s) → [bold]{plain(dest)}[/bold]  (quality={quality}, workers={workers})",
+        f"[bold]{len(picked)}[/bold] book(s) → [bold]{plain(dest)}[/bold]  (quality={quality_value}, workers={workers})",
         title="Downloading",
     )
 
@@ -322,7 +323,7 @@ def download(
             client,
             picked,
             dest,
-            quality,
+            quality_value,
             workers,
             enrich,
             organize,

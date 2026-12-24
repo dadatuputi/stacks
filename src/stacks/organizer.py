@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from mutagen.mp4 import MP4
 
@@ -36,7 +38,7 @@ def suggest_aliases(items: list[dict]) -> dict:
     """Group author-name spelling variants into clusters and propose a
     canonical spelling for each. Conservative by design — review the
     output; under-merging is safer than merging two real people."""
-    names = Counter()
+    names: Counter[str] = Counter()
     for it in items:
         for a in it.get("authors") or []:
             names[a["name"]] += 1
@@ -255,7 +257,7 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
 
 def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Path | None:
     try:
-        t = MP4(m4b_path).tags or {}
+        t: Mapping[str, Any] = MP4(m4b_path).tags or {}
     except Exception:  # noqa: BLE001
         return None
     if "covr" not in t:

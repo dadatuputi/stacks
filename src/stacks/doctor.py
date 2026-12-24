@@ -19,8 +19,10 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from . import config
 
@@ -243,7 +245,7 @@ def check_library_cache(path: Path, now: float | None = None, loader: Callable[[
     return Check("library cache", "ok", f"{len(items)} titles, synced {when}")
 
 
-def check_download_dir(download_dir: str, disk_usage: Callable[[str], object] = shutil.disk_usage) -> Check:
+def check_download_dir(download_dir: str, disk_usage: Callable[[str], Any] = shutil.disk_usage) -> Check:
     """Confirm the configured download directory is writable and has room.
 
     Walks up to the nearest existing ancestor to measure free space, since the
@@ -280,7 +282,7 @@ def check_download_dir(download_dir: str, disk_usage: Callable[[str], object] = 
     return Check("download dir", status, f"{target}, {human_size(free)} free{note}")
 
 
-def check_online(session_factory: Callable[[], object]) -> Check:
+def check_online(session_factory: Callable[[], AbstractContextManager[tuple[Any, Any]]]) -> Check:
     """Live API probe: a single-item library call to confirm the token works.
 
     `session_factory()` is a context manager yielding (auth, client). Only run

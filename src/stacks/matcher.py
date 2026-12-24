@@ -59,7 +59,7 @@ def title_variants(item: dict) -> set[str]:
 
 def build_index(items: list[dict]) -> tuple[dict, dict]:
     by_asin = {i["asin"]: i for i in items}
-    by_title = defaultdict(list)
+    by_title: defaultdict[str, list[dict]] = defaultdict(list)
     for i in items:
         for v in title_variants(i):
             k = norm(v)
@@ -170,7 +170,7 @@ def match_file(path: Path, by_asin: dict, by_title: dict) -> MatchResult:
     minutes = duration_minutes(f)
     result = match(path, tags, minutes, by_asin, by_title)
     if result.item is None and not ASIN_IN_NAME.search(path.name):
-        title = (tags or {}).get("\xa9nam", [""])[0]
+        title = tags.get("\xa9nam", [""])[0] if tags is not None else ""
         for fallback in (match_prefix, match_tokens):
             fb = fallback(title, minutes, by_title)
             if fb.item is not None:

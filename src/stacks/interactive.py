@@ -115,14 +115,17 @@ def _key_select(message: str, choices, *, inp=None, out=None):
     control = next(c for c in app.layout.find_all_controls() if isinstance(c, InquirerControl))
 
     def _bind(index: int, key: str):
-        @app.key_bindings.add(key, eager=True)
+        # questionary always builds its Application with a KeyBindings
+        # (typed as the Optional base class)
+        @app.key_bindings.add(key, eager=True)  # type: ignore[union-attr]
         def _(event):
             control.pointed_at = index
             control.is_answered = True
             event.app.exit(result=control.get_pointed_at().value)
 
     for i, ch in enumerate(control.choices):
-        if getattr(ch, "shortcut_key", None) and not ch.disabled:
+        # questionary turns shortcut_key=True into the assigned key string
+        if isinstance(ch.shortcut_key, str) and ch.shortcut_key and not ch.disabled:
             _bind(i, ch.shortcut_key)
     return question.ask()
 
@@ -452,7 +455,7 @@ def run_downloads(
         success(f"{len(ok)}/{len(results)} downloaded to {plain(dest_path)}")
 
     by_asin = {i["asin"]: i for i in items}
-    downloaded = [(r, by_asin[r.asin]) for r in ok if r.path]
+    downloaded = [(r, r.path, by_asin[r.asin]) for r in ok if r.path is not None]
 
     if do_enrich and downloaded:
         tag_failed = []
@@ -462,9 +465,9 @@ def run_downloads(
             # container, so it is stamped with force. A file that was already
             # on disk may hold the user's own edits: stamp it without force.
             fresh, existing = tagger.TagOptions(force=True), tagger.TagOptions()
-            for r, item in downloaded:
+            for r, path, item in downloaded:
                 try:
-                    tagger.stamp(r.path, item, existing if r.existing else fresh)
+                    tagger.stamp(path, item, existing if r.existing else fresh)
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     tag_failed.append((r.title, str(e)))
                 p.advance(t)
@@ -480,7 +483,7 @@ def run_downloads(
 
     if do_pdfs and downloaded:
         with ticking("pdf", len(downloaded)) as tick:
-            pdfs = ops.fetch_pdfs(auth, [item for _, item in downloaded], pdf_cache_dir(), on_item=tick)
+            pdfs = ops.fetch_pdfs(auth, [item for _, _, item in downloaded], pdf_cache_dir(), on_item=tick)
         summary = f"companion PDFs: {pdfs.fetched} fetched to {plain(pdfs.out_dir)}, {pdfs.none} book(s) have none"
         if pdfs.failed:
             error(f"{summary}, {len(pdfs.failed)} failed:")
@@ -493,8 +496,8 @@ def run_downloads(
     if do_organize and downloaded:
         try:
             aliases = organizer.load_aliases(dest_path / "author_aliases.json")
-            files = {r.path: r.asin for r, _ in downloaded}
-            by_asin_map = {item["asin"]: item for _, item in downloaded}
+            files = {path: r.asin for r, path, _ in downloaded}
+            by_asin_map = {item["asin"]: item for _, _, item in downloaded}
             entries = organizer.plan(by_asin_map, files, aliases)
             organized = ops.apply_organize(entries, dest_path, pdf_cache_dir())
         except Exception as e:  # noqa: BLE001 — the downloads themselves are done; say so and fail the run

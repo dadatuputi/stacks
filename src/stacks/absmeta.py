@@ -296,7 +296,7 @@ def _full_metadata(item: dict, chapters: Any = None) -> dict:
     # work's publication year and must not be presented as one.
     year, date = release_date(item)
     genres, tags = _genres_and_tags(item)
-    meta = {
+    meta: dict[str, Any] = {
         "title": _text(item.get("title")),
         "subtitle": _text(item.get("subtitle")),
         "authors": names(item.get("authors")),

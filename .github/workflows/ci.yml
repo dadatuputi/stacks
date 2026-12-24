@@ -86,6 +86,10 @@ jobs:
         run: ruff check --output-format=github .
       - name: ruff format --check
         run: ruff format --check .
+      # On every Python in the matrix: the stdlib's stubs differ by version.
+      # Settings in pyproject.toml ([tool.mypy]).
+      - name: mypy
+        run: mypy
       - name: CLI smoke test (imports + --help)
         run: |
           stacks --help
