@@ -90,7 +90,7 @@ def test_download_one_rejects_an_undecodable_result(tmp_path, monkeypatch):
 ])
 def test_encrypted_input_args(tmp_path, monkeypatch, codec, extra):
     seen = []
-    monkeypatch.setattr(downloader, "_run_ffmpeg", seen.append)
+    monkeypatch.setattr(downloader, "_run_ffmpeg", lambda args, timeout: seen.append(args))
     monkeypatch.chdir(tmp_path)
     target = api.DownloadTarget(asin="B000000001", url="https://x", codec=codec, key="a" * 32, iv="b" * 32,
                                 activation_bytes="1a2b3c4d")
@@ -106,7 +106,7 @@ def test_encrypted_input_args(tmp_path, monkeypatch, codec, extra):
 def test_every_ffmpeg_input_is_whitelisted(tmp_path, monkeypatch):
     seen = []
     real = downloader._run_ffmpeg
-    monkeypatch.setattr(downloader, "_run_ffmpeg", lambda args: (seen.append(args), real(args))[1])
+    monkeypatch.setattr(downloader, "_run_ffmpeg", lambda args, timeout: (seen.append(args), real(args, timeout))[1])
     raw = _make(tmp_path / "raw.mp3", seconds=1)
     downloader._decrypt_and_remux(api.DownloadTarget(asin="B000000001", url="https://x", codec="MP3"),
                                   raw, tmp_path / "o.m4b")

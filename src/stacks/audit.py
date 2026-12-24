@@ -20,14 +20,21 @@ KNOWN = [
 ]
 
 
+#: ffprobe reads only headers; longer than this is a hung process (a stalled
+#: network mount, a crafted file), and one file must not stall the audit.
+PROBE_TIMEOUT_S = 120
+
+
 def _ffprobe(p: Path) -> dict:
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
-            capture_output=True, text=True, errors="replace",
+            capture_output=True, text=True, errors="replace", timeout=PROBE_TIMEOUT_S,
         )
     except OSError as e:  # ffprobe not installed
         return {"_error": f"ffprobe unavailable: {e.strerror or e}"}
+    except subprocess.TimeoutExpired:
+        return {"_error": f"ffprobe gave no answer in {PROBE_TIMEOUT_S} s"}
     if r.returncode:
         return {"_error": r.stderr.strip()[:200] or f"ffprobe exited {r.returncode}"}
     try:

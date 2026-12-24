@@ -89,12 +89,16 @@ def _staleness(mtime: float, now: float) -> str:
 # ------------------------------------------------------------------- runners
 
 
+#: ``ffmpeg -h``/``-version`` answer at once; longer is a hung binary.
+CAPTURE_TIMEOUT_S = 120
+
+
 def _capture(cmd: list[str]) -> str:
     """Run a command, returning combined stdout (empty string on any failure).
     ffmpeg prints `-h`/`-version` to stdout; we don't care about the rc."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-    except (OSError, ValueError):
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT_S)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout or ""
 
