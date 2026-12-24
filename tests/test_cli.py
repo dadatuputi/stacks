@@ -323,3 +323,21 @@ def test_auth_status_exits_one_when_the_login_cant_be_opened(monkeypatch, status
 def test_enrich_help_says_files_are_edited_in_place():
     out = " ".join(CliRunner().invoke(cli.app, ["enrich", "--help"]).output.split())
     assert "edited in place" in out and "back up" in out
+
+
+def test_missing_ffprobe_is_a_clean_error_not_a_crash(monkeypatch, capsys):
+    import sys
+
+    from stacks import cli, downloader
+
+    def boom(*a, **k):
+        raise downloader.DownloadError("ffprobe not found on PATH")
+
+    monkeypatch.setattr(cli, "app", boom)
+    monkeypatch.setattr(sys, "argv", ["stacks"])
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    assert ei.value.code == 1
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert "ffprobe not found" in text and "unexpected error" not in text

@@ -17,7 +17,7 @@ from typing import List, Optional
 import typer
 from rich.text import Text
 
-from . import __version__, api, auth as auth_mod, catalog, doctor as doctor_mod, ops, organizer, tagger
+from . import __version__, api, auth as auth_mod, catalog, doctor as doctor_mod, downloader, ops, organizer, tagger
 from .config import HomeDirError, Quality, Settings, auth_file, pdf_cache_dir
 from .session import open_session
 from .ui import (console, error, imported_message, info, literal, make_table, panel, plain, print_traceback, render_audit,
@@ -445,7 +445,7 @@ def doctor(
 def main() -> None:
     try:
         app(standalone_mode=True)
-    except (auth_mod.AuthError, HomeDirError) as e:
+    except (auth_mod.AuthError, HomeDirError, downloader.DownloadError) as e:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(plain(e))

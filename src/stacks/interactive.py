@@ -182,6 +182,9 @@ def run(profile: str = "default") -> None:
             _dispatch(choice, profile, settings)
         except KeyboardInterrupt:
             warn("cancelled")
+        except downloader.DownloadError as e:
+            # e.g. ffmpeg or ffprobe missing: a known failure, not a crash
+            error(plain(e))
         except Exception as e:  # noqa: BLE001
             error(f"unexpected error: {plain(e)}")
             if os.environ.get("STACKS_DEBUG"):
