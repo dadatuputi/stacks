@@ -52,8 +52,11 @@ is a layer on top.
 ## Requirements
 
 - Python 3.10+
-- [ffmpeg](https://ffmpeg.org/) on `PATH` (any recent build; AAX/AAXC demuxer
-  support is required and has shipped in ffmpeg for years)
+- [ffmpeg](https://ffmpeg.org/) on `PATH`, version 4.4 or later. Current
+  Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
+  (its `-audible_key`/`-audible_iv` options); a build without them still
+  copies the encrypted audio into a file that looks valid but won't play.
+  `stacks doctor` checks your ffmpeg for AAXC support.
 
 ## Install
 
@@ -79,8 +82,9 @@ stacks
 ```
 
 The first run signs you in to Audible (email, password, and any 2FA/CAPTCHA),
-then presents the menu: download, enrich, organize, fetch PDFs, audit, or run
-doctor.
+then presents the menu: download, enrich, organize, write Audiobookshelf
+metadata, fetch PDFs, audit, run doctor, refresh the library cache, or manage
+your account.
 
 Scriptable subcommands:
 
@@ -96,13 +100,21 @@ stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
 stacks enrich ~/Audiobooks                 # tag files from any source
-stacks organize ~/Audiobooks --out ~/Library --apply
+stacks organize ~/Audiobooks --out ~/Library --apply   # without --out: ~/Audiobooks/Library
 stacks metadata ~/Library                  # refresh Audiobookshelf sidecars in place
 stacks pdfs
 stacks audit ~/Library
 ```
 
-Run `stacks <command> --help` for the options on any subcommand.
+Run `stacks <command> --help` for the options on any subcommand, and
+`stacks --version` for the installed version. Commands exit with status 1 when
+any part of the work failed, such as one book in a batch download.
+
+`stacks organize <folder>` builds the library in `<folder>/Library` unless you
+pass `--out`; the menu's Organize entry offers the same default. Organizing as
+part of a download (`stacks download --organize`, or the menu's "Move into
+Author/Title folders" question) is different: it files books into
+`Author/Title/` folders directly inside the download folder.
 
 `stacks download` skips books that are already on disk: anything in a
 subfolder of the download folder, or under a folder passed with
@@ -177,7 +189,7 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | Path | Contents |
 |---|---|
 | `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
-| `settings.json` | Defaults: download directory, quality, worker count, auto-enrich/organize |
+| `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
