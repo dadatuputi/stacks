@@ -48,3 +48,22 @@ def test_real_main_menu_shortcuts_are_wired():
     # every MENU_MAIN entry selects via its own key
     for ch in I.MENU_MAIN:
         assert _run(ch.shortcut_key, I.MENU_MAIN) == ch.value
+
+
+JK = [
+    Choice("Download", "download", shortcut_key="d"),
+    Choice("Jump", "jump", shortcut_key="j"),
+    Choice("Keep", "keep", shortcut_key="k"),
+]
+
+
+def test_j_and_k_can_be_shortcuts():
+    # with j/k as arrow keys questionary would refuse these choices outright
+    assert _run("j", JK) == "jump"
+    assert _run("k", JK) == "keep"
+
+
+def test_j_and_k_do_not_move_the_pointer_when_not_shortcuts():
+    # neither is bound: Enter still answers the first item, and a shortcut still wins
+    assert _run("jj\r", CHOICES) == "download"
+    assert _run("kp", CHOICES) == "pdfs"

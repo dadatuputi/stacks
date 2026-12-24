@@ -1,5 +1,10 @@
+import json
+import os
 from pathlib import Path
 
+import pytest
+
+from stacks import absmeta, organizer, utils
 from stacks.organizer import plan, suggest_aliases
 
 
@@ -69,8 +74,6 @@ def test_suggest_aliases_never_merges_different_people():
 
 
 def test_apply_plan_writes_abs_metadata_and_raw_dump(tmp_path):
-    import json
-
     from stacks.organizer import apply_plan
 
     src = tmp_path / "in" / "dracula.m4b"
@@ -92,9 +95,6 @@ def test_apply_plan_writes_abs_metadata_and_raw_dump(tmp_path):
 
 
 def test_apply_plan_refreshes_metadata_for_an_already_organized_book(tmp_path, monkeypatch):
-    import json
-
-    from stacks import organizer
     from stacks.organizer import apply_plan
 
     src = tmp_path / "in" / "dracula.m4b"
@@ -119,3 +119,390 @@ def test_apply_plan_refreshes_metadata_for_an_already_organized_book(tmp_path, m
     assert json.loads((book_dir / "metadata.json").read_text())["authors"] == ["Bram Stoker"]
     assert (book_dir / "audible.json").exists()
     assert src.exists()  # the skip must not consume the source file
+
+
+def test_place_is_atomic_and_leaves_no_part(tmp_path, monkeypatch):
+    src = tmp_path / "src.m4b"
+    src.write_bytes(b"book")
+    dest = tmp_path / "out" / "Book.m4b"
+    dest.parent.mkdir()
+
+    # cross-drive: rename fails, the copy is interrupted part way
+    monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
+
+    real_copy = utils.shutil.copyfileobj
+
+    def broken_copy(a, b, *args):
+        b.write(b"bo")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(utils.shutil, "copyfileobj", broken_copy)
+    with pytest.raises(KeyboardInterrupt):
+        organizer._place(src, dest, copy=False)
+    assert not dest.exists() and src.exists()  # a rerun will place it properly
+    assert not dest.with_name("Book.m4b.part").exists()  # the partial copy is cleaned up
+
+    monkeypatch.setattr(utils.shutil, "copyfileobj", real_copy)
+    organizer._place(src, dest, copy=False)  # cross-drive path completes
+    assert dest.read_bytes() == b"book" and not src.exists()
+    assert not dest.with_name("Book.m4b.part").exists()
+
+    monkeypatch.undo()
+    src.write_bytes(b"two")
+    dest2 = dest.with_name("Two.m4b")
+    organizer._place(src, dest2, copy=False)  # same drive: plain rename
+    assert dest2.read_bytes() == b"two" and not src.exists()
+    organizer._place(dest2, dest2.with_name("Copy.m4b"), copy=True)
+    assert dest2.exists() and dest2.with_name("Copy.m4b").read_bytes() == b"two"
+
+
+def test_long_cjk_editions_keep_their_disambiguating_suffix():
+    a = {"asin": "B00000000A", "title": "長" * 90, "authors": [{"name": "著者"}], "narrators": [{"name": "語一"}]}
+    b = dict(a, asin="B00000000B", narrators=[{"name": "語二"}])
+    entries = organizer.plan({a["asin"]: a, b["asin"]: b}, {Path("a.m4b"): a["asin"], Path("b.m4b"): b["asin"]}, {})
+    names = {e.book for e in entries}
+    assert len(names) == 2
+    assert all(n.endswith(("(語一)", "(語二)")) for n in names)
+    assert all(len((n + ".m4b.part").encode("utf-8")) <= 255 for n in names)
+    taken = organizer.book_name(entries[0].base, " [B00000000B]")
+    assert taken.endswith("[B00000000B]") and len(taken.encode("utf-8")) <= organizer._BOOK_BYTES
+
+
+def _book_file(path, asin):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return path
+
+
+ITEM_A = {
+    "asin": "B00000000A",
+    "title": "Dune",
+    "authors": [{"name": "Frank Herbert"}],
+    "narrators": [{"name": "Scott Brick"}],
+}
+
+
+ITEM_B = {
+    "asin": "B00000000B",
+    "title": "Dune",
+    "authors": [{"name": "Frank Herbert"}],
+    "narrators": [{"name": "Full Cast"}],
+}
+
+
+def test_apply_plan_does_not_overwrite_another_editions_folder(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    existing = _book_file(lib / "Frank Herbert" / "Frank Herbert - Dune" / "Frank Herbert - Dune.m4b", "A")
+    absmeta.write_sidecars(existing.parent, ITEM_A)
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A" if p == existing else "B00000000B")
+
+    incoming = _book_file(tmp_path / "in" / "new.m4b", "B")
+    entries = organizer.plan({ITEM_B["asin"]: ITEM_B}, {incoming: ITEM_B["asin"]}, {})
+    organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+
+    assert json.loads((existing.parent / "audible.json").read_text())["asin"] == "B00000000A"
+    moved = lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b"
+    assert moved.exists() and not incoming.exists()
+
+
+def test_sidecar_targets_skip_folders_with_several_books(tmp_path, monkeypatch):
+    asins = {}
+    flat = tmp_path / "Audiobooks"
+    for name, asin in [("a.m4b", "B00000000A"), ("b.m4b", "B00000000B")]:
+        asins[_book_file(flat / name, asin)] = asin
+    one = _book_file(flat / "Author" / "Book" / "Book.m4b", "B00000000A")
+    asins[one] = "B00000000A"
+    stray = _book_file(flat / "stray.m4b", None)
+    asins[stray] = None
+    monkeypatch.setattr(organizer, "file_asin", asins.get)
+
+    targets, unmatched, mixed = organizer.sidecar_targets(flat, {"B00000000A": ITEM_A, "B00000000B": ITEM_B})
+    assert targets == [(one.parent, ITEM_A)]
+    assert unmatched == [stray]
+    assert mixed == [flat]
+
+
+def test_apply_plan_reads_folder_sidecar_when_file_differs(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    folder = lib / "Frank Herbert" / "Frank Herbert - Dune"
+    folder.mkdir(parents=True)
+    (folder / "Dune part 1.m4b").write_bytes(b"x")  # other edition, other filename
+    (folder / "audible.json").write_text('{"asin": "B00000000A"}')
+    item = {"asin": "B00000000B", "title": "Dune", "authors": [{"name": "Frank Herbert"}]}
+    src = tmp_path / "in.m4b"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None)
+    entries = organizer.plan({item["asin"]: item}, {src: item["asin"]}, {})
+    organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+    assert '"B00000000A"' in (folder / "audible.json").read_text()
+    assert (
+        lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b"
+    ).exists()
+
+
+MOSS = {
+    "asin": "B002V8MHS2",
+    "title": "Mossflower",
+    "authors": [{"name": "Brian Jacques"}],
+    "narrators": [{"name": "Brian Jacques"}],
+    "release_date": "2004-10-29",
+    "product_images": {"500": "https://example.invalid/c.jpg"},
+}
+
+
+def _book(path, data=b"x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_place_part_never_writes_through_a_planted_symlink(tmp_path, monkeypatch):
+    victim = tmp_path / "victim"
+    victim.write_text("precious")
+    src = _book(tmp_path / "src.m4b", b"book")
+    dest = tmp_path / "out" / "Book.m4b"
+    dest.parent.mkdir()
+    dest.with_name("Book.m4b.part").symlink_to(victim)
+    monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
+    organizer._place(src, dest, copy=True)
+    assert victim.read_text() == "precious"
+    assert dest.read_bytes() == b"book" and not dest.with_name("Book.m4b.part").exists()
+
+
+def test_cover_pdf_and_aliases_are_written_atomically(tmp_path, monkeypatch):
+    calls = []
+    real = utils.atomic_open
+
+    def spy(path, **k):
+        calls.append(os.path.basename(path))
+        return real(path, **k)
+
+    monkeypatch.setattr(utils, "atomic_open", spy)
+    organizer.write_suggested_aliases(tmp_path / "author_aliases.suggested.json", {"a": "b"})
+
+    class Art(bytes):
+        imageformat = 13
+
+    monkeypatch.setattr(organizer, "MP4", lambda p: type("M", (), {"tags": {"covr": [Art(b"jpg")]}})())
+    assert organizer.extract_cover(tmp_path / "x.m4b", tmp_path / "cover").read_bytes() == b"jpg"
+
+    pdfs = tmp_path / "pdfs"
+    _book(pdfs / f"{MOSS['asin']}.pdf", b"%PDF")
+    src = _book(tmp_path / "in" / "m.m4b")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None)
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    organizer.apply_plan(entries, tmp_path / "lib", pdfs, write_cover=False, copy=True)
+    assert (tmp_path / "lib" / entries[0].dir / entries[0].pdf_name).read_bytes() == b"%PDF"
+    assert {"author_aliases.suggested.json", "cover.jpg", entries[0].pdf_name, "audible.json", "metadata.json"} <= set(
+        calls
+    )
+
+
+def test_untagged_file_at_destination_is_not_treated_as_this_book(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b", b"new")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None)
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    stranger = _book(lib / entries[0].dir / entries[0].m4b_name, b"someone else's")
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+
+    assert stranger.read_bytes() == b"someone else's"
+    assert not (stranger.parent / "audible.json").exists()
+    assert not (stranger.parent / "metadata.json").exists()
+    assert entries[0].why == "asin (folder taken)"
+    placed = lib / entries[0].dir / entries[0].m4b_name
+    assert placed.read_bytes() == b"new" and placed.name.endswith(f"[{MOSS['asin']}].m4b")
+    assert "SKIP" not in log[-1]
+
+
+def test_same_book_by_sidecar_is_still_skipped(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b", b"new")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None)
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    have = _book(lib / entries[0].dir / entries[0].m4b_name, b"have")
+    (have.parent / "audible.json").write_text(json.dumps({"asin": MOSS["asin"]}))
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+    assert "SKIP (exists" in log[-1] and src.exists() and have.read_bytes() == b"have"
+
+
+def _meta(book):
+    return json.loads((book / "metadata.json").read_text())
+
+
+def test_apply_plan_and_write_metadata_report_kept_files(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: MOSS["asin"])
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    folder = lib / entries[0].dir
+    _book(folder / entries[0].m4b_name)
+    (folder / "metadata.json").write_text('{"title": "hand-edited"}')
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+    assert any(line.startswith("KEPT ") and "metadata.json" in line for line in log)
+    assert _meta(folder) == {"title": "hand-edited"}
+
+    written, kept, failed = organizer.write_metadata([(folder, MOSS)])
+    assert written == 1 and kept == [folder / "metadata.json"] and failed == []
+    written, kept, failed = organizer.write_metadata([(folder, MOSS)], force=True)
+    assert kept == [] and _meta(folder)["title"] == "Mossflower"
+
+
+def test_folder_year_rung_ignores_a_malformed_year(tmp_path):
+    a = {"asin": "B000000001", "title": "Dune", "authors": [{"name": "F"}], "release_date": "/../x"}
+    b = {"asin": "B000000002", "title": "Dune", "authors": [{"name": "F"}], "release_date": "1999-01-01"}
+    entries = organizer.plan({x["asin"]: x for x in (a, b)}, {tmp_path / "a": a["asin"], tmp_path / "b": b["asin"]}, {})
+    assert entries[0].year == "" and entries[1].year == "1999"
+    assert all(".." not in e.book for e in entries)
+    assert all(e.why == "asin" for e in entries)  # year rung can't separate them
+
+
+def test_absmeta_and_organizer_share_the_date():
+    item = {
+        "release_date": "2004-10-29",
+        "publication_datetime": "1990-01-01T00:00:00Z",
+        "asin": "B000000001",
+        "title": "T",
+        "authors": [{"name": "A"}],
+    }
+    entry = organizer.plan({item["asin"]: item}, {"p": item["asin"]}, {})[0]
+    assert entry.year == absmeta.build_metadata(item)["publishedYear"] == "2004"
+
+
+def test_plan_skips_invalid_asins(tmp_path):
+    bad = {"asin": "../../etc", "title": "X", "authors": [{"name": "A"}]}
+    good = {"asin": "B000000001", "title": "Y", "authors": [{"name": "A"}]}
+    entries = organizer.plan(
+        {bad["asin"]: bad, good["asin"]: good}, {tmp_path / "a": bad["asin"], tmp_path / "b": good["asin"]}, {}
+    )
+    assert [e.asin for e in entries] == ["B000000001"]
+
+
+def test_invalid_sidecar_asin_is_ignored(tmp_path):
+    book = _book(tmp_path / "Book" / "Book_B000000003.m4b")
+    (book.parent / "audible.json").write_text(json.dumps({"asin": "../evil"}))
+    assert organizer.asins_on_disk([tmp_path]) == {"B000000003": book}
+    (book.parent / "audible.json").write_text(json.dumps({"asin": "B000000004\n"}))
+    assert organizer._sidecar_asin(book.parent / "audible.json") == "B000000004"
+    assert utils.valid_asin("B000000004\nX") is None
+
+
+def test_file_tag_beats_folder_sidecar(tmp_path, monkeypatch):
+    book = _book(tmp_path / "Book" / "Book.m4b")
+    (book.parent / "audible.json").write_text(json.dumps({"asin": "B00000000S"}))
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: "B00000000T")
+    assert organizer.asins_on_disk([tmp_path]) == {"B00000000T": book}
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: None)
+    assert organizer.asins_on_disk([tmp_path]) == {"B00000000S": book}
+
+
+def test_sidecar_read_refuses_symlinks_and_fifos(tmp_path):
+    real = tmp_path / "real.json"
+    real.write_text(json.dumps({"asin": "B000000001"}))
+    (tmp_path / "link.json").symlink_to(real)
+    assert organizer._sidecar_asin(tmp_path / "link.json") is None
+    os.mkfifo(tmp_path / "fifo.json")
+    assert organizer._sidecar_asin(tmp_path / "fifo.json") is None  # and doesn't block
+
+
+MOSS_WITH_SUMMARY = {
+    "asin": "B002V8MHS2",
+    "title": "Mossflower",
+    "authors": [{"name": "Brian Jacques"}],
+    "narrators": [{"name": "Brian Jacques"}],
+    "release_date": "2004-10-29",
+    "publisher_summary": "<p>Martin &amp; friends</p>",
+    "product_images": {"500": "https://example.invalid/c.jpg"},
+}
+
+
+def test_legacy_organized_book_is_skipped_and_migrated_not_copied_again(tmp_path):
+    lib = tmp_path / "lib"
+    src = tmp_path / "downloads" / "Mossflower.m4b"
+    src.parent.mkdir()
+    src.write_bytes(b"new copy")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = lib / entries[0].dir
+    folder.mkdir(parents=True)
+    # the old layout: an .m4b with no ASIN tag and no _ASIN name, the raw
+    # Audible dump as metadata.json, and no audible.json
+    (folder / entries[0].m4b_name).write_bytes(b"old copy")
+    (folder / "metadata.json").write_text(json.dumps(MOSS_WITH_SUMMARY))
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=True)
+
+    assert log == [f"SKIP (exists, metadata refreshed): {folder / entries[0].m4b_name}"]
+    assert [p.name for p in lib.iterdir()] == [entries[0].author]
+    assert [p.name for p in (lib / entries[0].author).iterdir()] == [entries[0].book]
+    assert (folder / entries[0].m4b_name).read_bytes() == b"old copy"
+    assert _meta(folder)["authors"] == ["Brian Jacques"]  # ABS schema now
+    assert json.loads((folder / "audible.json").read_text()) == absmeta.product_record(MOSS_WITH_SUMMARY)
+
+
+def test_metadata_json_asin_still_sends_another_edition_to_the_asin_rung(tmp_path):
+    lib = tmp_path / "lib"
+    src = tmp_path / "in.m4b"
+    src.write_bytes(b"x")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = lib / entries[0].dir
+    folder.mkdir(parents=True)
+    (folder / entries[0].m4b_name).write_bytes(b"other")
+    (folder / "metadata.json").write_text(json.dumps(dict(MOSS_WITH_SUMMARY, asin="B000000009")))
+
+    organizer.apply_plan(entries, lib, None, write_cover=False, copy=True)
+    assert entries[0].why == "asin (folder taken)"
+    assert (lib / entries[0].dir / entries[0].m4b_name).read_bytes() == b"x"
+    assert json.loads((folder / "metadata.json").read_text())["asin"] == "B000000009"
+
+
+def _failing_sidecars(monkeypatch, bad_folder_name):
+    real = absmeta.write_sidecars
+
+    def write(folder, item, force=False):
+        if folder.name == bad_folder_name:
+            raise PermissionError(13, "Permission denied")
+        return real(folder, item, force=force)
+
+    monkeypatch.setattr(absmeta, "write_sidecars", write)
+
+
+def test_write_metadata_reports_a_failed_folder_and_goes_on(tmp_path, monkeypatch):
+    bad, good = tmp_path / "bad", tmp_path / "good"
+    bad.mkdir()
+    good.mkdir()
+    _failing_sidecars(monkeypatch, "bad")
+    written, kept, failed = organizer.write_metadata([(bad, MOSS_WITH_SUMMARY), (good, MOSS_WITH_SUMMARY)])
+    assert written == 1 and kept == [] and failed == [(bad, "Permission denied")]
+    assert _meta(good)["title"] == "Mossflower"
+
+
+def test_apply_plan_reports_a_failed_folder_and_goes_on(tmp_path, monkeypatch):
+    other = dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall")
+    srcs = {}
+    for item in (MOSS_WITH_SUMMARY, other):
+        p = tmp_path / "in" / f"{item['title']}_{item['asin']}.m4b"
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(b"x")
+        srcs[p] = item["asin"]
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY, other["asin"]: other}, srcs, {})
+    moss = next(e for e in entries if e.asin == MOSS_WITH_SUMMARY["asin"])
+    _failing_sidecars(monkeypatch, moss.dir.name)
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=True)
+    errors = [line for line in log if line.startswith(organizer.FAILED)]
+    assert len(errors) == 1 and "Permission denied" in errors[0]
+    redwall = next(e for e in entries if e.asin == other["asin"])
+    assert _meta(tmp_path / "lib" / redwall.dir)["title"] == "Redwall"
+    assert errors[0] in organizer.problems(log)
+
+
+def test_skipped_count_and_problems():
+    log = [
+        f"{organizer.SKIPPED}/x/a.m4b",
+        "KEPT /y/metadata.json: edited",
+        "Author/Book/b.m4b",
+        f"{organizer.FAILED}/z: couldn't write",
+    ]
+    assert organizer.skipped_count(log) == 1
+    assert organizer.problems(log) == [log[0], log[1], log[3]]

@@ -123,10 +123,14 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
     return good
 
 
-def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=None) -> list[dict]:
+def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=None, warn_cb=None) -> list[dict]:
     """Fetch (or load-from-cache) the full library with the response groups
     in :data:`LIBRARY_GROUPS`. Cached to disk so repeated CLI runs are
-    instant."""
+    instant.
+
+    When Audible refuses a name in :data:`LIBRARY_GROUPS`, ``warn_cb`` (if
+    given) is called once with a message naming every group dropped, so the
+    list can be fixed; this module prints nothing itself."""
     from audible.exceptions import BadRequest
 
     cache = config.library_cache_file()
@@ -144,6 +148,12 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
     except BadRequest:
         # Audible refused a group name: find the ones it still accepts
         groups = probe_groups(client, LIBRARY_GROUPS)
+        dropped = [g for g in LIBRARY_GROUPS if g not in groups]
+        if warn_cb and dropped:
+            warn_cb(
+                f"Audible refused the library response group(s) {', '.join(dropped)}; "
+                "synced without them. Please report this so stacks' list can be fixed."
+            )
         items = _fetch_pages(client, groups, progress_cb)
 
     seen, out = set(), []

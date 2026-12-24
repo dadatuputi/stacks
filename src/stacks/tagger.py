@@ -30,6 +30,8 @@ COVER_MAX_BYTES = 20 * 1024 * 1024
 #: Players can read a tag named RATING as the user's own star rating, so the
 #: value now lives in AUDIBLE_RATING and the old atom is removed on restamp.
 _LEGACY_RATING = f"----:{FF}:RATING"
+#: Account data older versions wrote; see :func:`stamp`.
+_PURCHASE_DATE = f"----:{FF}:PURCHASE_DATE"
 
 
 @dataclass
@@ -289,7 +291,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     edits survive a re-run. The exceptions are the tags stacks owns and must
     migrate: the ASIN (organize keys on it, so a stale one must be
     corrected), the album, the grouping and the series atoms (trkn, ©mvn,
-    ©mvi, SERIES, SERIES-PART), plus removal of the legacy RATING atom.
+    ©mvi, SERIES, SERIES-PART), plus removal of the legacy RATING and PURCHASE_DATE atoms.
 
     The album is the title that ends up in the file: the kept ©nam when a
     hand-edited title survives, the library title otherwise. So a library
@@ -309,6 +311,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     # Decide before stamping: only a file stacks stamped before carries both.
     legacy_rating = f"----:{FF}:ASIN" in t and _LEGACY_RATING in t and _is_stacks_rating(t[_LEGACY_RATING])
     ours = _stacks_series(t, opts.force)
+    stamped_before = f"----:{FF}:ASIN" in t
 
     def setif(key, value, label=None, owned=False):
         if value in (None, "", []):
@@ -389,9 +392,15 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     ff("LANGUAGE", item.get("language"))
     ff("RUNTIME_MIN", item.get("runtime_length_min"))
     ff("FORMAT", item.get("format_type"))
+    # The SKU is the catalog's id for this edition, the same for every buyer:
+    # product data, like the ASIN.
     ff("SKU", item.get("sku"))
     ff("GENRES", " | ".join(_genres(item)))
-    ff("PURCHASE_DATE", (item.get("purchase_date") or "")[:10])
+    # Older versions wrote the account's purchase date, which Audiobookshelf
+    # shows to every user of the library: remove it from files stacks stamped.
+    if stamped_before and _PURCHASE_DATE in t:
+        del t[_PURCHASE_DATE]
+        changed.append("-purchase-date")
     if legacy_rating:
         drop(_LEGACY_RATING, "rating")
     if r := (item.get("rating") or {}).get("overall_distribution", {}):

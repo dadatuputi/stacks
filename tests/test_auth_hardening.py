@@ -6,12 +6,6 @@ import pytest
 from stacks import auth as auth_mod, config
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    return tmp_path / "h"
-
-
 def _with_deregister(monkeypatch, exc):
     def deregister_device():
         if exc is not None:

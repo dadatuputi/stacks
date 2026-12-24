@@ -190,7 +190,7 @@ def auth_deregister_all(ctx: typer.Context):
 def library_sync(ctx: typer.Context):
     with open_session(ctx.obj["profile"]) as (_auth, client):
         with console.status("Fetching your Audible library...", spinner="dots12"):
-            items = api.fetch_library(client, refresh=True)
+            items = api.fetch_library(client, refresh=True, warn_cb=lambda m: warn(plain(m)))
     success(f"cached {len(items)} titles")
 
 
@@ -265,7 +265,7 @@ def download(
     if not items:
         with open_session(ctx.obj["profile"]) as (_, client):
             with console.status("First run — fetching your library...", spinner="dots12"):
-                items = api.fetch_library(client)
+                items = api.fetch_library(client, warn_cb=lambda m: warn(plain(m)))
 
     unmatched: list[str] = []  # ASINs and search terms that named no single book
     if all_:

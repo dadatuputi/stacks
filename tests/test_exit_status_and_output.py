@@ -11,14 +11,6 @@ from stacks import api, auth as auth_mod, catalog, cli, config, doctor, interact
 from stacks.downloader import DownloadResult
 
 
-@pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("STACKS_DEBUG", raising=False)
-    return tmp_path
-
-
 class _Session:
     def __enter__(self):
         return (None, None)

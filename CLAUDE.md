@@ -303,6 +303,13 @@ because:
   there (see "Audiobookshelf sidecars" above), so writing a correct one is
   also the repair path for libraries organized by older versions.
 
+Only product data goes into the `.m4b`. Embedded tags are served by ABS to
+every user of a library, so account data stays out: until 2026-12 the
+tagger wrote a `----:com.apple.iTunes:PURCHASE_DATE` atom, and `stamp` now
+removes it from any file that carries stacks' ASIN atom. The `SKU` atom
+stays: it is the catalog's id for the edition (`BK_RECO_000123`-style), the
+same for every buyer, not an order or account value.
+
 Not verified here: whether Quick Match would produce the same series,
 narrator and genre values as `absmeta.build_metadata` for a real library,
 and how ABS's prober reads a freeform `----:com.apple.iTunes:ASIN` atom.

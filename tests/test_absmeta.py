@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -233,3 +234,196 @@ def test_write_sidecars_overwrites_a_poisoned_legacy_metadata_json(tmp_path: Pat
     written = json.loads((tmp_path / "metadata.json").read_text())
     assert written["series"] == ["Redwall #2"]
     assert "customer_reviews" not in written
+
+
+def test_absmeta_description_keeps_comparisons():
+    meta = absmeta.build_metadata({"asin": "B1", "title": "T", "publisher_summary": "a &lt; b and c &gt; d"})
+    assert meta["description"] == "a < b and c > d"
+
+
+MOSS = {
+    "asin": "B002V8MHS2",
+    "title": "Mossflower",
+    "authors": [{"name": "Brian Jacques"}],
+    "narrators": [{"name": "Brian Jacques"}],
+    "release_date": "2004-10-29",
+    "product_images": {"500": "https://example.invalid/c.jpg"},
+}
+
+
+def test_sidecar_write_replaces_a_planted_symlink_not_its_target(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("precious")
+    book = tmp_path / "book"
+    book.mkdir()
+    (book / "metadata.json").symlink_to(victim)
+    (book / "audible.json").symlink_to(victim)
+
+    # audible.json is stacks' own: always rewritten, through a rename
+    r = absmeta.write_sidecars(book, MOSS)
+    assert victim.read_text() == "precious"
+    assert not (book / "audible.json").is_symlink()
+    assert json.loads((book / "audible.json").read_text())["asin"] == MOSS["asin"]
+    # a symlinked metadata.json is not provably stacks' own: kept by default
+    assert r.metadata is None and (book / "metadata.json").is_symlink()
+
+    absmeta.write_sidecars(book, MOSS, force=True)
+    assert victim.read_text() == "precious"
+    assert not (book / "metadata.json").is_symlink()
+    assert json.loads((book / "metadata.json").read_text())["authors"] == ["Brian Jacques"]
+
+
+def _meta(book):
+    return json.loads((book / "metadata.json").read_text())
+
+
+def test_absent_metadata_json_is_written(tmp_path):
+    assert absmeta.write_sidecars(tmp_path, MOSS).metadata is not None
+    assert _meta(tmp_path)["title"] == "Mossflower"
+
+
+def test_legacy_raw_dump_is_replaced(tmp_path):
+    (tmp_path / "metadata.json").write_text(json.dumps(MOSS))  # has product_images
+    assert absmeta.write_sidecars(tmp_path, MOSS).metadata is not None
+    assert _meta(tmp_path)["authors"] == ["Brian Jacques"]
+
+    (tmp_path / "metadata.json").write_text(json.dumps({"authors": [{"name": "X"}]}))
+    assert absmeta.write_sidecars(tmp_path, MOSS).metadata is not None
+
+
+def test_unedited_stacks_output_is_refreshed(tmp_path):
+    absmeta.write_sidecars(tmp_path, MOSS)
+    newer = dict(MOSS, title="Mossflower (Redwall, Book 2)")
+    assert absmeta.write_sidecars(tmp_path, newer).metadata is not None
+    assert _meta(tmp_path)["title"] == "Mossflower (Redwall, Book 2)"
+
+
+def test_pre_pruning_stacks_output_is_refreshed(tmp_path):
+    # what stacks wrote before empty keys were dropped: nulls and []
+    (tmp_path / "audible.json").write_text(json.dumps(MOSS))
+    (tmp_path / "metadata.json").write_text(json.dumps(absmeta._full_metadata(MOSS)))
+    assert absmeta.write_sidecars(tmp_path, MOSS).metadata is not None
+    assert "series" not in _meta(tmp_path)
+
+
+def test_edited_or_foreign_metadata_json_is_kept(tmp_path):
+    absmeta.write_sidecars(tmp_path, MOSS)
+    edited = dict(_meta(tmp_path), title="My Own Title")
+    (tmp_path / "metadata.json").write_text(json.dumps(edited))
+    r = absmeta.write_sidecars(tmp_path, MOSS)
+    assert r.metadata is None and r.kept
+    assert _meta(tmp_path)["title"] == "My Own Title"
+    raw, meta = r  # still unpacks like the old tuple
+    assert raw.name == "audible.json" and meta is None
+
+    assert absmeta.write_sidecars(tmp_path, MOSS, force=True).metadata is not None
+    assert _meta(tmp_path)["title"] == "Mossflower"
+
+
+def test_unparseable_metadata_json_is_kept(tmp_path):
+    (tmp_path / "metadata.json").write_text("{not json")
+    assert absmeta.write_sidecars(tmp_path, MOSS).metadata is None
+    assert (tmp_path / "metadata.json").read_text() == "{not json"
+
+
+def test_abs_written_metadata_json_without_audible_json_is_kept(tmp_path):
+    (tmp_path / "metadata.json").write_text(json.dumps({"title": "Mossflower", "authors": ["Brian Jacques"]}))
+    assert absmeta.write_sidecars(tmp_path, MOSS).metadata is None
+
+
+def test_double_encoded_entities_decode_as_before():
+    meta = absmeta.build_metadata({"title": "Tom &amp;amp; Jerry", "publisher_summary": "<p>a &amp;lt; b</p>"})
+    assert meta["title"] == "Tom & Jerry"
+    assert meta["description"] == "a < b"
+
+
+def test_no_null_or_empty_array_is_written(tmp_path):
+    absmeta.write_sidecars(tmp_path, {"asin": "B000000001", "title": "Solo", "narrators": [], "series": []})
+    meta = _meta(tmp_path)
+    assert meta == {"title": "Solo", "asin": "B000000001"}
+
+
+MOSS_WITH_SUMMARY = {
+    "asin": "B002V8MHS2",
+    "title": "Mossflower",
+    "authors": [{"name": "Brian Jacques"}],
+    "narrators": [{"name": "Brian Jacques"}],
+    "release_date": "2004-10-29",
+    "publisher_summary": "<p>Martin &amp; friends</p>",
+    "product_images": {"500": "https://example.invalid/c.jpg"},
+}
+
+
+def test_digest_is_recorded_in_sha256sum_format(tmp_path):
+    absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY)
+    digest, name = (tmp_path / absmeta.DIGEST_FILENAME).read_text().split()
+    assert name == "metadata.json"
+    assert digest == hashlib.sha256((tmp_path / "metadata.json").read_bytes()).hexdigest()
+
+
+def test_own_file_is_refreshed_after_build_metadata_changes(tmp_path, monkeypatch):
+    absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY)
+    real = absmeta.build_metadata
+    monkeypatch.setattr(absmeta, "build_metadata", lambda item, chapters=None: dict(real(item), subtitle="new shape"))
+    monkeypatch.setattr(absmeta, "_full_metadata", lambda item, chapters=None: {})
+    assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is not None
+    assert _meta(tmp_path)["subtitle"] == "new shape"
+
+
+def test_edit_after_digest_is_kept_with_an_uncertain_reason(tmp_path):
+    absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY)
+    (tmp_path / "metadata.json").write_text(json.dumps(dict(_meta(tmp_path), title="Mine")))
+    r = absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY)
+    assert r.metadata is None
+    assert r.kept == "differs from what stacks last wrote (edited in Audiobookshelf?) — kept; use --force to replace"
+    assert _meta(tmp_path)["title"] == "Mine"
+
+
+def test_older_stacks_output_without_digest_is_refreshed(tmp_path):
+    # the Aug-27 stacks stripped the description differently, so today's
+    # build doesn't reproduce it, and it wrote no digest
+    old = dict(absmeta._full_metadata(MOSS_WITH_SUMMARY), description="<p>Martin & friends</p>")
+    (tmp_path / "audible.json").write_text(json.dumps(MOSS_WITH_SUMMARY))
+    (tmp_path / "metadata.json").write_text(json.dumps(old))
+    assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is not None
+    assert _meta(tmp_path)["description"] == "Martin & friends"
+    assert (tmp_path / absmeta.DIGEST_FILENAME).exists()
+
+
+def _abs_saved(item):
+    """What Audiobookshelf's "store metadata with item" writes for a book."""
+    m = absmeta._full_metadata(item)
+    return {
+        "tags": [],
+        "chapters": [{"id": 0, "start": 0, "end": 10, "title": "One"}],
+        **{k: v for k, v in m.items() if k != "tags"},
+        "explicit": False,
+        "abridged": False,
+    }
+
+
+def test_files_not_shaped_like_stacks_output_are_kept_without_a_digest(tmp_path):
+    shaped = dict(absmeta.build_metadata(MOSS_WITH_SUMMARY), title="Hand-edited")
+    cases = {
+        "abs-saved": _abs_saved(MOSS_WITH_SUMMARY),
+        "other book": dict(shaped, asin="B000000009"),
+        "no asin": {k: v for k, v in shaped.items() if k != "asin"},
+        "extra key": dict(shaped, rating=5),
+        "wrong type": dict(shaped, explicit="yes"),
+    }
+    for why, meta in cases.items():
+        (tmp_path / "metadata.json").write_text(json.dumps(meta))
+        assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is None, why
+        assert _meta(tmp_path) == meta, why
+
+    # the same stacks-shaped file is ours only while no digest was recorded
+    (tmp_path / "metadata.json").write_text(json.dumps(shaped))
+    assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is not None
+    (tmp_path / "metadata.json").write_text(json.dumps(shaped))
+    assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is None
+
+
+def test_malformed_digest_counts_as_none(tmp_path):
+    (tmp_path / absmeta.DIGEST_FILENAME).write_text("not a digest\n")
+    (tmp_path / "metadata.json").write_text(json.dumps(absmeta.build_metadata(MOSS_WITH_SUMMARY)))
+    assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is not None
