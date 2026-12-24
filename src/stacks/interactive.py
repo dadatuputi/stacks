@@ -14,7 +14,7 @@ from rich.markup import escape
 from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
 
-from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
+from . import api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
 from .ui import THEME, banner, console, download_progress, error, info, make_table, panel, random_tagline, step_progress, success, warn
@@ -527,9 +527,7 @@ def _menu_organize(settings: Settings) -> None:
     if not aliases and _confirm("No author-alias file yet — suggest one now?", default=True):
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
-        import json
-
-        suggested_path.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
+        organizer.write_suggested_aliases(suggested_path, suggested)
         info(f"wrote {len(suggested)} proposed merges to {suggested_path} — review, then rename to author_aliases.json")
 
     files, unmatched = {}, []
@@ -577,9 +575,10 @@ def _menu_metadata(profile: str) -> None:
 
     with console.status(f"Writing metadata.json + audible.json under {root}...", spinner="dots12"):
         targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
-        for folder, item in targets:
-            absmeta.write_sidecars(folder, item)
-    written = len(targets)
+        written, kept = organizer.write_metadata(targets)
+
+    if kept:
+        warn(f"kept {len(kept)} metadata.json file(s) that stacks didn't write (edited, or written by Audiobookshelf)")
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")
@@ -661,6 +660,11 @@ def _menu_audit(settings: Settings) -> None:
         style = "success" if n == s["total_files"] else ("warn" if n else "danger")
         table.add_row(label, f"[{style}]{n}/{s['total_files']}[/{style}]")
     console.print(table)
+
+    if s["errors"]:
+        warn(f"{len(s['errors'])} unreadable file(s):")
+        for name, why in s["errors"][:10]:
+            console.print(f"    [dim]{escape(name)} — {escape(why)}[/dim]")
 
     if s["no_chapters"]:
         warn(f"{len(s['no_chapters'])} file(s) with no chapters:")

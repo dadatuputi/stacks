@@ -14,7 +14,7 @@ from typing import List, Optional
 import typer
 from rich.markup import escape
 
-from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
+from . import api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
@@ -297,7 +297,7 @@ def organize(
     if suggest_aliases:
         suggested = organizer.suggest_aliases(items)
         dest = path / "author_aliases.suggested.json"
-        dest.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
+        organizer.write_suggested_aliases(dest, suggested)
         success(f"wrote {len(suggested)} proposed merges to {dest}")
         return
 
@@ -353,9 +353,10 @@ def metadata(
     by_asin = {i["asin"]: i for i in items}
 
     targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
-    for folder, item in targets:
-        absmeta.write_sidecars(folder, item)
-    written = len(targets)
+    written, kept = organizer.write_metadata(targets)
+    if kept:
+        warn(f"kept {len(kept)} metadata.json file(s) that stacks didn't write (edited, or written by Audiobookshelf): "
+             + ", ".join(str(f) for f in kept[:5]))
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
@@ -427,6 +428,8 @@ def audit(
     for label, n in s["tag_coverage"].items():
         table.add_row(label, f"{n}/{s['total_files']}")
     console.print(table)
+    for name, why in s["errors"][:20]:
+        warn(f"unreadable: {escape(name)} — {escape(why)}")
 
     if json_out:
         json_out.write_text(json.dumps(rows, indent=1, ensure_ascii=False))

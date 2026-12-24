@@ -105,14 +105,14 @@ def test_probe_groups_raises_on_persistent_failure(stacks_home):
 def test_doctor_fails_when_missing_dir_cannot_be_created(tmp_path, monkeypatch):
     volumes = tmp_path / "Volumes"
     volumes.mkdir()
-    real_touch = Path.touch
+    real_tmp = doctor.tempfile.TemporaryFile
 
-    def touch(self, *a, **k):
-        if self.parent == volumes:
+    def temporary_file(*a, dir=None, **k):
+        if Path(dir) == volumes:
             raise PermissionError(13, "Permission denied")
-        return real_touch(self, *a, **k)
+        return real_tmp(*a, dir=dir, **k)
 
-    monkeypatch.setattr(Path, "touch", touch)
+    monkeypatch.setattr(doctor.tempfile, "TemporaryFile", temporary_file)
     c = doctor.check_download_dir(str(volumes / "Drive" / "Audiobooks"))
     assert c.status == "fail" and "can't be created" in c.detail
 
