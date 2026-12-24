@@ -66,7 +66,8 @@ is a layer on top.
   Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
   (its `-audible_key`/`-audible_iv` options); a build without them still
   copies the encrypted audio into a file that looks valid but won't play.
-  `stacks doctor` checks your ffmpeg for AAXC support.
+  `stacks doctor` checks your ffmpeg for AAXC support. ffprobe, which comes
+  with ffmpeg, must be on `PATH` too: every download is checked with it.
 
 ## Install
 

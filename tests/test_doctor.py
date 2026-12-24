@@ -50,17 +50,18 @@ def test_check_ffmpeg_present_with_aaxc():
     assert "6.1.1" in c.detail
 
 
-def test_check_ffmpeg_present_without_aaxc_warns():
+def test_check_ffmpeg_present_without_aaxc_fails():
     def capture(cmd):
         return "ffmpeg version 3.0 Copyright" if "-version" in cmd else "no audible options here"
 
     c = doctor.check_ffmpeg(which=lambda _: "/usr/bin/ffmpeg", capture=capture)
-    assert c.status == "warn"
+    assert c.status == "fail"
     assert "AAXC" in c.detail
 
 
-def test_check_ffprobe_missing_is_only_a_warning():
-    assert doctor.check_ffprobe(which=lambda _: None).status == "warn"
+def test_check_ffprobe_missing_fails_because_downloads_need_it():
+    c = doctor.check_ffprobe(which=lambda _: None)
+    assert c.status == "fail" and "downloads fail" in c.hint and "enrich" not in c.hint
     assert doctor.check_ffprobe(which=lambda _: "/usr/bin/ffprobe").status == "ok"
 
 

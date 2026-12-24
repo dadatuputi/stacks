@@ -41,10 +41,14 @@ class FfmpegTimeout(DownloadError):
 
 
 def require_ffmpeg() -> None:
-    if shutil.which("ffmpeg") is None:
+    """Refuse a batch up front when ffmpeg or ffprobe is missing: every
+    download is checked with ffprobe after the remux, so without it each
+    book would fail only after the whole file had been fetched."""
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if missing:
         raise DownloadError(
-            "ffmpeg is not on your PATH. Install it first "
-            "(macOS: `brew install ffmpeg`, Debian/Ubuntu: `apt install ffmpeg`) "
+            f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not on your PATH. Install ffmpeg first "
+            "(macOS: `brew install ffmpeg`, Debian/Ubuntu: `apt install ffmpeg`; ffprobe ships with it) "
             "— stacks needs an ffmpeg build with AAX/AAXC demuxer support "
             "(any ffmpeg from the last few years has this)."
         )
@@ -302,14 +306,21 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
                     scaled_timeout(raw_path, ENCODE_MIN_BYTES_PER_S))
 
 
+def ffprobe(path: Path, *args: str, timeout: float = PROBE_TIMEOUT_S) -> subprocess.CompletedProcess:
+    """Run ffprobe with ``args`` on one local file; every ffprobe call in
+    stacks goes through here. As with :func:`_input`, the path is made
+    absolute (a file named ``-version.m4b`` can't be read as an option, nor
+    ``x:y.m4b`` as a protocol) and ``-protocol_whitelist file`` keeps a
+    crafted container from opening anything else. Raises OSError when
+    ffprobe can't be run and ``subprocess.TimeoutExpired`` past ``timeout``."""
+    return subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", *args, _abs(path)],
+                          capture_output=True, text=True, errors="replace", timeout=timeout)
+
+
 def _probe_audio(path: Path, field: str) -> Optional[str]:
     """One field of the first audio stream, or None if ffprobe can't tell."""
     try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
-             "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1", _abs(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
-        )
+        proc = ffprobe(path, "-select_streams", "a:0", "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1")
     except (OSError, subprocess.TimeoutExpired):
         return None
     return proc.stdout.strip().lower() or None
@@ -355,10 +366,7 @@ def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
 
 def _has_titled_chapters(path: Path) -> bool:
     try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_chapters", _abs(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
-        )
+        proc = ffprobe(path, "-of", "json", "-show_chapters")
         import json as _json
         chapters = _json.loads(proc.stdout).get("chapters", [])
         return bool(chapters) and all((c.get("tags") or {}).get("title") for c in chapters)

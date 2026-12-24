@@ -105,3 +105,13 @@ def test_stale_scratch_is_removed_fresh_is_kept(tmp_path):
     os.utime(old, (past, past))
     downloader._clean_stale_scratch(tmp_path)
     assert not old.exists() and new.exists()
+
+
+@pytest.mark.parametrize("missing", ["ffmpeg", "ffprobe"])
+def test_a_batch_without_ffmpeg_or_ffprobe_fails_before_downloading(monkeypatch, tmp_path, missing):
+    """Every download is checked with ffprobe after the remux: without it,
+    each book used to fail only after its whole file had been fetched."""
+    monkeypatch.setattr(downloader.shutil, "which", lambda tool: None if tool == missing else f"/usr/bin/{tool}")
+    monkeypatch.setattr(downloader, "download_one", lambda *a, **k: pytest.fail("downloaded without " + missing))
+    with pytest.raises(downloader.DownloadError, match=f"{missing} is not on your PATH"):
+        downloader.download_many(None, None, [{"asin": "B000000001", "title": "T"}], tmp_path)

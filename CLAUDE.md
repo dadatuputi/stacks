@@ -209,7 +209,9 @@ when touching `absmeta.py`:
 - ~~No `stacks doctor`/preflight command~~ — done. `stacks doctor` (and the
   🩺 menu entry) checks ffmpeg presence + **AAXC decrypt support** (probes
   `ffmpeg -h demuxer=mov` for `-audible_key`, the accurate signal — note the
-  standalone `aax` demuxer ffmpeg lists is CRI's unrelated format), ffprobe,
+  standalone `aax` demuxer ffmpeg lists is CRI's unrelated format; a build
+  without it is a `fail`), ffprobe (a `fail` too: `_verify_decodes` needs it,
+  and `require_ffmpeg` refuses a batch without it),
   auth file + the three device-identity fields the voucher key derives from,
   library-cache freshness, and download-dir writability/free space. `--online`
   adds a live single-item library call to confirm the token isn't expired.
