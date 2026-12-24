@@ -8,16 +8,23 @@ list of tags written.
 
 from __future__ import annotations
 
-import urllib.request
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
+from .api import BROWSER_UA
 from .utils import strip_audible, strip_html
 
 FF = "com.apple.iTunes"
+
+#: Largest cover we will download. Audible's 2400 px JPEGs are well under
+#: 2 MB; anything near this is not a cover.
+COVER_MAX_BYTES = 20 * 1024 * 1024
+
 
 
 @dataclass
@@ -71,7 +78,6 @@ def _cover_candidates(item: dict, want: int) -> list[str]:
     sizes = sorted((int(k) for k in imgs if str(k).isdigit()), reverse=True)
     if not sizes:
         return []
-    import re
 
     urls, biggest = [], imgs[str(sizes[0])]
     if want > sizes[0] and re.search(r"_SL\d+_", biggest):
@@ -85,26 +91,50 @@ def _cover_candidates(item: dict, want: int) -> list[str]:
     return out
 
 
-def _fetch(url: str, timeout: int = 30) -> tuple[bytes, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(), r.headers.get_content_type()
+def _https_only(request: httpx.Request) -> None:
+    # httpx runs request hooks for every hop, so this covers redirects too.
+    if request.url.scheme != "https":
+        raise httpx.UnsupportedProtocol(f"refusing non-https cover URL {request.url}", request=request)
+
+
+def _cover_client(timeout: float = 30, transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
+    return httpx.Client(
+        headers={"User-Agent": BROWSER_UA, "Accept-Encoding": "identity"},
+        follow_redirects=True, timeout=timeout, event_hooks={"request": [_https_only]},
+        transport=transport,
+    )
+
+
+def _fetch(client: httpx.Client, url: str) -> tuple[bytes, str]:
+    """GET an https cover URL, refusing anything over COVER_MAX_BYTES."""
+    with client.stream("GET", url) as r:
+        r.raise_for_status()
+        declared = r.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > COVER_MAX_BYTES:
+            raise ValueError(f"cover too large ({declared} bytes)")
+        buf = bytearray()
+        for chunk in r.iter_bytes():
+            buf += chunk
+            if len(buf) > COVER_MAX_BYTES:
+                raise ValueError("cover too large")
+        return bytes(buf), r.headers.get("content-type", "").split(";")[0].strip().lower()
 
 
 def _best_cover(item: dict, want: int):
     best = None
-    for url in _cover_candidates(item, want):
-        try:
-            data, ctype = _fetch(url)
-        except Exception:  # noqa: BLE001
-            continue
-        dims = _image_size(data)
-        if dims is None:
-            continue
-        if best is None or dims[0] > best[2][0]:
-            best = (data, ctype, dims)
-        if dims[0] >= want:
-            break
+    with _cover_client() as client:
+        for url in _cover_candidates(item, want):
+            try:
+                data, ctype = _fetch(client, url)
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
+                continue
+            dims = _image_size(data)
+            if dims is None:
+                continue
+            if best is None or dims[0] > best[2][0]:
+                best = (data, ctype, dims)
+            if dims[0] >= want:
+                break
     return best
 
 
@@ -249,7 +279,9 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
             if existing and w <= existing[0] and not opts.force_covers:
                 changed.append(f"cover-kept({existing[0]}px, offered {w}px)")
             else:
-                fmt = MP4Cover.FORMAT_PNG if "png" in ctype else MP4Cover.FORMAT_JPEG
+                # by the bytes, not the server's Content-Type: _image_size
+                # accepted only PNG or JPEG
+                fmt = MP4Cover.FORMAT_PNG if data[:8] == b"\x89PNG\r\n\x1a\n" else MP4Cover.FORMAT_JPEG
                 t["covr"] = [MP4Cover(data, imageformat=fmt)]
                 was = f" was {existing[0]}px" if existing else ""
                 changed.append(f"cover({w}x{h}, {len(data)//1024}kB{was})")
