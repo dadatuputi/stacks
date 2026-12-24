@@ -1,0 +1,118 @@
+"""ops.py: the one implementation of each operation the CLI and the menu
+share, and the shared renderers both front ends print it with."""
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from stacks import api, auth as auth_mod, catalog, cli, interactive, matcher, ops, organizer, tagger, ui
+
+BOOK = {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}], "pdf_url": "https://x/one.pdf"}
+OTHER = {"asin": "B000000002", "title": "Two", "authors": [{"name": "B"}]}
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return tmp_path
+
+
+def _files(tmp_path, *names):
+    d = tmp_path / "in"
+    d.mkdir(exist_ok=True)
+    for n in names:
+        (d / n).write_bytes(b"x")
+    return d
+
+
+def test_enrich_counts_matches_misses_and_failures(tmp_path, monkeypatch):
+    d = _files(tmp_path, "good.m4b", "broken.m4b", "stranger.m4b")
+    by_name = {"good.m4b": BOOK, "broken.m4b": OTHER}
+    monkeypatch.setattr(matcher, "match_file", lambda f, *a: matcher.MatchResult(by_name.get(f.name), "title"
+                                                                                 if f.name in by_name else "no title match"))
+
+    def stamp(f, item, opts):
+        if f.name == "broken.m4b":
+            raise OSError("read-only file system")
+        return ["title", "cover"]
+
+    monkeypatch.setattr(tagger, "stamp", stamp)
+    ticks = []
+    result = ops.enrich(ops.m4b_files(d), [BOOK, OTHER], tagger.TagOptions(), on_item=lambda: ticks.append(1))
+    assert len(ticks) == 3 and result.matched == 2
+    assert [r.file.name for r in result.failed] == ["broken.m4b"]
+    assert [(r.file.name, r.how) for r in result.unmatched] == [("stranger.m4b", "no title match")]
+    assert [r.changes for r in result.rows if r.file.name == "good.m4b"] == [["title", "cover"]]
+
+
+def test_plan_organize_splits_matched_from_unmatched(tmp_path, monkeypatch):
+    d = _files(tmp_path, "a.m4b", "b.m4b", "c.m4b")
+    asins = {"a.m4b": BOOK["asin"], "b.m4b": "B0NOTMINE0"}
+    monkeypatch.setattr(organizer, "file_asin", lambda p: asins.get(p.name))
+    planned = ops.plan_organize(ops.m4b_files(d), [BOOK], {})
+    assert [e.asin for e in planned.entries] == [BOOK["asin"]]
+    assert [p.name for p in planned.unmatched] == ["b.m4b", "c.m4b"]
+    assert ops.plan_organize([], [BOOK], {}).entries == []
+
+
+def test_fetch_pdfs_counts_each_outcome(tmp_path, monkeypatch):
+    bad = {**OTHER, "pdf_url": "https://x/two.pdf"}
+    monkeypatch.setattr(api, "fetch_companion_pdf",
+                        lambda auth, item, dest: (True, "downloaded") if item is BOOK else (False, "HTTP 500"))
+    result = ops.fetch_pdfs(None, [BOOK, bad, {"asin": "B000000003", "title": "None"}], tmp_path / "pdfs")
+    assert (result.fetched, result.none, result.failed, result.tried) == (1, 1, [("Two", "HTTP 500")], 2)
+    assert (tmp_path / "pdfs").is_dir()
+
+
+def _menu_answers(monkeypatch, texts, confirms):
+    texts, confirms = iter(texts), iter(confirms)
+    monkeypatch.setattr(interactive, "_text", lambda *a, **k: next(texts))
+    monkeypatch.setattr(interactive, "_confirm", lambda *a, **k: next(confirms))
+
+
+def test_menu_enrich_lists_unmatched_files_like_the_cli(tmp_path, monkeypatch, capsys):
+    """The menu used to print only a count of unmatched files."""
+    d = _files(tmp_path, "stranger.m4b")
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [BOOK])
+    monkeypatch.setattr(matcher, "match_file", lambda *a: matcher.MatchResult(None, "no title match for 'X'"))
+    _menu_answers(monkeypatch, [str(d)], [False, False])
+    interactive._menu_enrich(interactive.Settings())
+    menu = " ".join(capsys.readouterr().out.split())
+    r = CliRunner().invoke(cli.app, ["enrich", str(d)])
+    out = " ".join(r.output.split())
+    for text in (menu, out):
+        assert "1 unmatched:" in text and "stranger.m4b: no title match for 'X'" in text
+
+
+def test_organize_summary_is_an_error_when_sidecars_fail(tmp_path, monkeypatch, capsys):
+    """The CLI printed a ✓ summary and then exited 1; it now says ✗, as the menu did."""
+    d = _files(tmp_path, "a.m4b")
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [BOOK])
+    monkeypatch.setattr(organizer, "file_asin", lambda p: BOOK["asin"])
+    monkeypatch.setattr(organizer, "apply_plan", lambda *a, **k: [f"{organizer.FAILED}/lib/A: couldn't write"])
+    r = CliRunner().invoke(cli.app, ["organize", str(d), "--apply"])
+    assert r.exit_code == 1 and "✗ organized 1 book(s)" in r.output and "✓ organized" not in r.output
+
+
+def test_menu_import_is_one_flow_for_first_run_and_account(tmp_path, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(auth_mod, "import_file", lambda path, profile, dest_password=None: seen.append((path, profile)))
+    _menu_answers(monkeypatch, [str(tmp_path / "auth.txt")], [False])
+    assert interactive._menu_import("p") is True
+    assert seen == [(tmp_path / "auth.txt", "p")]
+    assert "imported" in capsys.readouterr().out
+    _menu_answers(monkeypatch, [""], [])
+    assert interactive._menu_import("p") is False
+    _menu_answers(monkeypatch, [str(tmp_path / "auth.txt")], [None])
+    with pytest.raises(auth_mod.AuthError, match="cancelled"):
+        interactive._menu_import("p")
+
+
+def test_metadata_renderer_names_the_files_it_kept(tmp_path, capsys):
+    kept = [tmp_path / f"b{i}" / "metadata.json" for i in range(7)]
+    result = ops.MetadataResult(targets=[(tmp_path, BOOK)], unmatched=[], mixed=[], written=1, kept=kept)
+    ui.render_metadata(result, tmp_path, kept_hint="use --force to replace", enrich_hint="run enrich first")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "7 metadata.json file(s)" in out and "use --force to replace" in out and "(+2 more)" in out
+    assert str(Path("b0") / "metadata.json") in out
