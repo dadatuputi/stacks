@@ -18,11 +18,12 @@ from typing import Optional, Union
 import audible
 import httpx
 import questionary
+import typer
 from audible.exceptions import FileEncryptionError
 from rich.console import Console
 
 from . import config
-from .ui import THEME, panel, warn
+from .ui import THEME, panel, plain, warn
 
 console = Console()
 
@@ -53,7 +54,7 @@ def _prompt_code(message: str) -> str:
 def _captcha_callback(captcha_url: str) -> str:
     panel(
         "A CAPTCHA is required to continue.\n\n"
-        f"Open this URL in a browser, then type what you see:\n[link]{captcha_url}[/link]",
+        f"Open this URL in a browser, then type what you see:\n[link]{plain(captcha_url)}[/link]",
         title="CAPTCHA",
         style=THEME["warn"],
     )
@@ -88,14 +89,24 @@ def _approval_callback() -> None:
 
 
 def choose_file_password(prompt: str = "Choose a password to protect the local auth file: ", attempts: int = 3) -> str:
-    """Ask for a non-empty password. Pressing Enter would otherwise save the
-    tokens unencrypted although the user asked for encryption."""
-    for _ in range(attempts):
-        pw = getpass.getpass(prompt)
+    """Ask for a non-empty password, then for it again to confirm. Pressing
+    Enter would otherwise save the tokens unencrypted although the user asked
+    for encryption. An empty entry is refused before the confirmation is
+    asked for: the prompt's value check rejects it and asks again."""
+    empties = 0
+
+    def non_empty(pw: str) -> str:
+        nonlocal empties
         if pw:
             return pw
+        empties += 1
         console.print("[warn]An empty password can't protect the file — type one, or start over and decline encryption.[/warn]")
-    raise AuthError("no password chosen; nothing saved")
+        if empties >= attempts:
+            raise AuthError("no password chosen; nothing saved")
+        raise typer.BadParameter("empty password")  # the prompt asks again
+
+    return typer.prompt(prompt, default="", hide_input=True, confirmation_prompt="Type it again to confirm: ",
+                        prompt_suffix="", show_default=False, value_proc=non_empty)
 
 
 def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
@@ -225,7 +236,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
 
     dest = config.auth_file(profile)
     _save(auth, dest, file_password)
-    console.print(f"[success]✓ Signed in and saved to {dest}[/success]")
+    console.print(f"[success]✓ Signed in and saved to {plain(dest)}[/success]")
     return auth
 
 

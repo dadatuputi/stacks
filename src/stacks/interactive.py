@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import questionary
@@ -10,14 +12,15 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
-from rich.markup import escape
 from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
+from rich.text import Text
 
 from . import api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
-from .config import Settings, pdf_cache_dir
+from .config import Quality, Settings, pdf_cache_dir
 from .session import open_session
-from .ui import THEME, banner, console, download_progress, error, info, make_table, panel, random_tagline, step_progress, success, warn
+from .ui import (THEME, banner, console, detail_line, download_progress, error, info, literal, make_table, panel, plain, print_traceback,
+                 random_tagline, render_doctor, step_progress, strip_control, success, warn)
 
 QMARK = "?"
 _STYLE = questionary.Style(
@@ -46,6 +49,20 @@ def _text(message: str, **kw):
 
 def _confirm(message: str, default: bool = True):
     return questionary.confirm(message, default=default, style=_STYLE, qmark=QMARK).ask()
+
+
+def _new_file_password(encrypt) -> str | None:
+    """Ask for a new auth-file password twice; None when not encrypting.
+    Raises AuthError on cancel, an empty password, or a mismatch."""
+    if not encrypt:
+        return auth_mod.check_file_password(None, False)
+    pw = auth_mod.check_file_password(questionary.password("Choose a password:", style=_STYLE, qmark=QMARK).ask(), True)
+    again = questionary.password("Type it again to confirm:", style=_STYLE, qmark=QMARK).ask()
+    if again is None:
+        raise auth_mod.AuthError("cancelled")
+    if again != pw:
+        raise auth_mod.AuthError("the two passwords didn't match — nothing saved")
+    return pw
 
 
 _MENU_STYLE = PTStyle.from_dict(
@@ -137,7 +154,7 @@ def _key_select(message: str, choices, *, inp=None, out=None):
     if result is not None:  # leave a compact record of the choice, like questionary
         picked = next((c for c in items if c.value == result), None)
         if picked is not None:
-            console.print(f"[accent]?[/accent] {message} [accent2]{_choice_title(picked)}[/accent2]")
+            console.print(f"[accent]?[/accent] {plain(message)} [accent2]{plain(_choice_title(picked))}[/accent2]")
     return result
 
 
@@ -166,7 +183,7 @@ def run(profile: str = "default") -> None:
 
     status = auth_mod.status(profile)
     if status.get("locked"):
-        error(f"couldn't open your saved login ({status['path']}): {status.get('error', '')[:120]}")
+        error(f"couldn't open your saved login ({plain(status['path'])}): {plain(status.get('error', '')[:120])}")
         info("If the password was mistyped, run `stacks` again. If the file is damaged, `stacks auth logout` and sign in again.")
         return
     if not status["signed_in"]:
@@ -189,19 +206,20 @@ def run(profile: str = "default") -> None:
                 encrypt = _confirm("Password-protect the copy stacks saves?", default=True)
                 if encrypt is None:
                     raise auth_mod.AuthError("import cancelled")
-                dest_password = auth_mod.check_file_password(
-                    questionary.password("Choose a password:").ask() if encrypt else None, bool(encrypt))
+                dest_password = _new_file_password(encrypt)
                 auth_mod.import_file(Path(path).expanduser(), profile, dest_password=dest_password)
             else:
                 return
         except auth_mod.AuthError as e:
-            error(str(e))
+            error(plain(e))
             return
     else:
-        success(f"Signed in as {status.get('name', 'unknown')} ({status.get('locale', '?')})")
+        success(f"Signed in as {plain(status.get('name', 'unknown'))} ({plain(status.get('locale', '?'))})")
     console.print(f"  [dim]{random_tagline()}[/dim]\n")
 
     settings = Settings.load()
+    for w in settings.warnings:
+        warn(plain(w))
 
     while True:
         choice = _key_select("What would you like to do?", MENU_MAIN)
@@ -213,7 +231,9 @@ def run(profile: str = "default") -> None:
         except KeyboardInterrupt:
             warn("cancelled")
         except Exception as e:  # noqa: BLE001
-            error(f"unexpected error: {e}")
+            error(f"unexpected error: {plain(e)}")
+            if os.environ.get("STACKS_DEBUG"):
+                print_traceback()
         console.print()
 
 
@@ -292,7 +312,7 @@ def pick_books(items: list[dict]) -> list[dict]:
             if len(matches) > 200:
                 warn(f"{len(matches)} matches — showing the first 200; narrow your search for the rest.")
             shown = matches[:200]
-            choices = [Choice(catalog.label_for(i), value=i["asin"], checked=i["asin"] in picked) for i in shown]
+            choices = [Choice(strip_control(catalog.label_for(i)), value=i["asin"], checked=i["asin"] in picked) for i in shown]
             chosen = _checkbox("Select books (space to toggle, enter to confirm):", choices)
             if chosen is not None:
                 chosen_set = set(chosen)
@@ -318,13 +338,14 @@ def _menu_download(profile: str, settings: Settings) -> None:
         return
 
     dest = _text("Download into which folder?", default=settings.download_dir) or settings.download_dir
-    quality = _select("Audio quality:", [Choice("High (best available)", "high"), Choice("Normal", "normal")], default=settings.quality) or settings.quality
+    quality = _select("Audio quality:", [Choice("High (best available)", Quality.high.value), Choice("Normal", Quality.normal.value)],
+                      default=settings.quality) or settings.quality
     do_enrich = _confirm("Stamp full metadata + cover art after downloading?", default=settings.auto_enrich)
     do_organize = _confirm("Move into Author/Title folders after downloading?", default=settings.auto_organize)
     do_pdfs = _confirm("Fetch companion PDFs where available?", default=settings.fetch_pdfs)
 
     panel(
-        f"[bold]{len(picked)}[/bold] book(s) → [bold]{dest}[/bold]\n"
+        f"[bold]{len(picked)}[/bold] book(s) → [bold]{plain(dest)}[/bold]\n"
         f"quality: {quality}   enrich: {do_enrich}   organize: {do_organize}   pdfs: {do_pdfs}",
         title="Ready to download",
         style=THEME["accent2"],
@@ -361,24 +382,42 @@ def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dic
     if skipped:
         info(f"skipping {len(skipped)} book(s) already in your library:")
         for i in skipped[:10]:
-            console.print(f"    [dim]{i.get('title', i['asin'])} — {on_disk[i['asin']]}[/dim]")
+            console.print(Text.assemble("    ", literal(i.get("title", i["asin"])), " — ", literal(on_disk[i["asin"]]), style="dim"))
         if len(skipped) > 10:
             console.print(f"    [dim]... and {len(skipped) - 10} more[/dim]")
     return keep
 
 
+@dataclass
+class DownloadRun:
+    """What ``run_downloads`` did: one result per book handed to the
+    downloader (books skipped as already on disk aren't in it), and one line
+    per failed follow-up step (tagging, a companion PDF, organizing)."""
+
+    results: list[downloader.DownloadResult] = field(default_factory=list)
+    step_failures: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return all(r.ok for r in self.results) and not self.step_failures
+
+
 def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, do_organize, do_pdfs,
-                  skip_existing: bool = True, library_roots=()) -> None:
+                  skip_existing: bool = True, library_roots=()) -> DownloadRun:
+    """Download, then enrich/fetch PDFs/organize as asked. The returned
+    ``DownloadRun`` is ``ok`` only if every download and every follow-up
+    step succeeded, so callers can set an exit status from it."""
+    run = DownloadRun()
     if skip_existing:
         items = skip_books_on_disk(items, dest_path, library_roots)
         if not items:
             success("every selected book is already on disk")
-            return
+            return run
     progress = download_progress()
     task_ids = {}
     with progress:
         for item in items:
-            task_ids[item["asin"]] = progress.add_task("download", label=item.get("title", item["asin"])[:48], total=None)
+            task_ids[item["asin"]] = progress.add_task("download", label=strip_control(item.get("title", item["asin"]))[:48], total=None)
 
         def on_progress(asin, done, total):
             tid = task_ids.get(asin)
@@ -388,7 +427,7 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
                 progress.update(tid, total=total)
             progress.update(tid, completed=done)
 
-        results = []
+        results = run.results
 
         def on_done(result):
             results.append(result)
@@ -403,16 +442,18 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
 
     ok = [r for r in results if r.ok]
     failed = [r for r in results if not r.ok]
-    success(f"{len(ok)}/{len(results)} downloaded to {dest_path}")
     if failed:
-        warn(f"{len(failed)} failed:")
+        error(f"{len(ok)}/{len(results)} downloaded to {plain(dest_path)}; {len(failed)} failed:")
         for r in failed:
-            console.print(f"    [danger]{r.title}[/danger] — {r.error}")
+            console.print(Text.assemble("    ", literal(r.title, style="danger"), " — ", literal(r.error)))
+    else:
+        success(f"{len(ok)}/{len(results)} downloaded to {plain(dest_path)}")
 
     by_asin = {i["asin"]: i for i in items}
     downloaded = [(r, by_asin[r.asin]) for r in ok if r.path]
 
     if do_enrich and downloaded:
+        tag_failed = []
         with step_progress("Stamping metadata") as p:
             t = p.add_task("tag", total=len(downloaded))
             # A fresh download carries whatever ffmpeg copied from Audible's
@@ -422,34 +463,69 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
             for r, item in downloaded:
                 try:
                     tagger.stamp(r.path, item, existing if r.existing else fresh)
-                except Exception as e:  # noqa: BLE001
-                    warn(f"tagging failed for {r.title}: {e}")
+                except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
+                    tag_failed.append((r.title, str(e)))
                 p.advance(t)
-        success("metadata stamped")
+        if tag_failed:
+            error(f"metadata stamped on {len(downloaded) - len(tag_failed)}/{len(downloaded)}; {len(tag_failed)} failed:")
+            for title, reason in tag_failed:
+                console.print(detail_line(title, reason, style="dim"))
+            run.step_failures += [f"tagging {strip_control(title)}: {strip_control(why)}" for title, why in tag_failed]
+        else:
+            success("metadata stamped")
 
     if do_pdfs and downloaded:
         pdf_dir = pdf_cache_dir()
+        got, none, pdf_failed = 0, 0, []
         with step_progress("Fetching companion PDFs") as p:
             t = p.add_task("pdf", total=len(downloaded))
             for r, item in downloaded:
-                if item.get("pdf_url"):
-                    api.fetch_companion_pdf(auth, item, pdf_dir / f"{item['asin']}.pdf")
+                if not item.get("pdf_url"):
+                    none += 1
+                else:
+                    fetched, reason = api.fetch_companion_pdf(auth, item, pdf_dir / f"{item['asin']}.pdf")
+                    if fetched:
+                        got += 1
+                    else:
+                        pdf_failed.append((r.title, reason))
                 p.advance(t)
-        success("companion PDFs fetched (see cache/pdfs)")
+        summary = f"companion PDFs: {got} fetched to {plain(pdf_dir)}, {none} book(s) have none"
+        if pdf_failed:
+            error(f"{summary}, {len(pdf_failed)} failed:")
+            for title, reason in pdf_failed:
+                console.print(detail_line(title, reason, style="dim"))
+            run.step_failures += [f"PDF for {strip_control(title)}: {strip_control(why)}" for title, why in pdf_failed]
+        else:
+            success(summary)
 
     if do_organize and downloaded:
-        aliases = organizer.load_aliases(dest_path / "author_aliases.json")
-        files = {r.path: r.asin for r, _ in downloaded}
-        by_asin_map = {item["asin"]: item for _, item in downloaded}
-        entries = organizer.plan(by_asin_map, files, aliases)
-        log = organizer.apply_plan(entries, dest_path, pdf_cache_dir(), write_cover=True, copy=False)
-        problems = organizer.problems(log)
-        success(f"organized {len(entries) - organizer.skipped_count(log)} book(s)")
-        for line in log:
-            if line not in problems:
-                console.print(f"    [dim]{escape(line)}[/dim]")
-        for line in problems:
-            warn(escape(line))
+        try:
+            aliases = organizer.load_aliases(dest_path / "author_aliases.json")
+            files = {r.path: r.asin for r, _ in downloaded}
+            by_asin_map = {item["asin"]: item for _, item in downloaded}
+            entries = organizer.plan(by_asin_map, files, aliases)
+            log = organizer.apply_plan(entries, dest_path, pdf_cache_dir(), write_cover=True, copy=False)
+        except Exception as e:  # noqa: BLE001 — the downloads themselves are done; say so and fail the run
+            error(f"organizing failed: {plain(e)}")
+            run.step_failures.append(f"organizing: {strip_control(e)}")
+        else:
+            problems = organizer.problems(log)
+            failures = organizer.failures(log)
+            done = f"organized {len(entries) - organizer.skipped_count(log)} book(s)"
+            if failures:
+                error(f"{done}; couldn't write sidecars for {len(failures)}")
+            else:
+                success(done)
+            for line in log:
+                if line not in problems:
+                    console.print(literal(f"    {line}", style="dim"))
+            # a skipped book or a kept metadata.json is a warning; a sidecar
+            # that couldn't be written is a failure of the run
+            for line in problems:
+                warn(plain(line))
+            run.step_failures += [f"organizing: {strip_control(line)}" for line in failures]
+
+    return run
 
 
 # ------------------------------------------------------------------ enrich
@@ -461,7 +537,7 @@ def _menu_enrich(settings: Settings) -> None:
         return
     d = Path(directory).expanduser()
     if not d.is_dir():
-        error(f"{d} is not a directory")
+        error(f"{plain(d)} is not a directory")
         return
 
     items = catalog.load_cached_items()
@@ -480,7 +556,7 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool, force: bool =
     by_asin, by_title = matcher.build_index(items)
     files = sorted(directory.glob("*.m4b"))
     if not files:
-        warn(f"no .m4b files in {directory}")
+        warn(f"no .m4b files in {plain(directory)}")
         return
 
     opts = tagger.TagOptions(dry_run=dry_run, force=force)
@@ -493,18 +569,20 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool, force: bool =
             result = matcher.match_file(f, by_asin, by_title)
             if result.item is None:
                 unmatched.append((f, result.how))
-                table.add_row(f.name[:50], "[danger]no match[/danger]", result.how[:40])
+                table.add_row(literal(f.name[:50]), "[danger]no match[/danger]", literal(result.how[:40]))
             else:
                 matched += 1
                 try:
                     changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     failed.append(f)
-                    changed = f"[danger]failed: {escape(str(e)[:50])}[/danger]"
-                table.add_row(f.name[:50], f"[success]{result.how}[/success]", changed)
+                    changed = literal(f"failed: {str(e)[:50]}", style="danger")
+                else:
+                    changed = literal(changed)
+                table.add_row(literal(f.name[:50]), literal(result.how, style="success"), changed)
             p.advance(t)
     console.print(table)
-    success(f"{matched}/{len(files)} matched")
+    (success if matched == len(files) else warn)(f"{matched}/{len(files)} matched")
     if failed:
         warn(f"{len(failed)} file(s) couldn't be tagged (read-only? disk full?)")
     if unmatched:
@@ -538,7 +616,7 @@ def _menu_organize(settings: Settings) -> None:
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
         organizer.write_suggested_aliases(suggested_path, suggested)
-        info(f"wrote {len(suggested)} proposed merges to {suggested_path} — review, then rename to author_aliases.json")
+        info(f"wrote {len(suggested)} proposed merges to {plain(suggested_path)} — review, then rename to author_aliases.json")
 
     files, unmatched = {}, []
     for p in sorted(src_dir.glob("*.m4b")):
@@ -556,17 +634,18 @@ def _menu_organize(settings: Settings) -> None:
     entries = organizer.plan(by_asin, files, aliases)
     table = make_table("Organize plan", ["Destination", "Source file"])
     for e in sorted(entries, key=lambda e: str(e.dir)):
-        table.add_row(f"{e.dir}/{e.m4b_name}", e.src.name[:50])
+        table.add_row(literal(f"{e.dir}/{e.m4b_name}"), literal(e.src.name[:50]))
     console.print(table)
 
-    if not _confirm(f"Move {len(entries)} book(s) into {out_dir}?", default=False):
+    if not _confirm(f"Move {len(entries)} book(s) into {strip_control(out_dir)}?", default=False):
         return
     copy = _confirm("Copy instead of move (uses ~2x disk, leaves originals in place)?", default=False)
     force = _confirm(_FORCE_PROMPT, default=False)
     log = organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy, force=force)
     for line in organizer.problems(log):
-        warn(escape(line))
-    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {out_dir}")
+        warn(plain(line))
+    done = error if organizer.failures(log) else success
+    done(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {plain(out_dir)}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -580,14 +659,14 @@ def _menu_metadata(profile: str) -> None:
         return
     root = Path(directory).expanduser()
     if not root.is_dir():
-        error(f"{root} is not a directory")
+        error(f"{plain(root)} is not a directory")
         return
 
     items = _ensure_library(profile)
     by_asin = {i["asin"]: i for i in items}
     force = _confirm(_FORCE_PROMPT, default=False)
 
-    with console.status(f"Writing metadata.json + audible.json under {root}...", spinner="dots12"):
+    with console.status(f"Writing metadata.json + audible.json under {plain(root)}...", spinner="dots12"):
         targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
         written, kept, failed = organizer.write_metadata(targets, force=force)
 
@@ -595,16 +674,16 @@ def _menu_metadata(profile: str) -> None:
         warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
              "re-run and answer yes to replace them")
     for folder, reason in failed:
-        warn(escape(f"couldn't write sidecars in {folder}: {reason}"))
+        warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match — enrich them first")
     if not targets:
-        error(f"no matching .m4b files under {root}")
+        error(f"no matching .m4b files under {plain(root)}")
         return
-    success(f"wrote metadata.json + audible.json for {written} book(s)")
+    (error if failed else success)(f"wrote metadata.json + audible.json for {written} book(s)")
 
 
 # ------------------------------------------------------------------ pdfs
@@ -635,13 +714,14 @@ def _menu_pdfs(profile: str) -> None:
                 if success_:
                     ok += 1
                 else:
-                    fail.append((item["title"], reason))
+                    fail.append((item.get("title", item["asin"]), reason))
                 p.advance(t)
-    success(f"{ok}/{len(picked)} PDFs in {dest_dir}")
     if fail:
-        warn(f"{len(fail)} failed")
+        warn(f"{ok}/{len(picked)} PDFs in {plain(dest_dir)}; {len(fail)} failed:")
         for title, reason in fail[:10]:
-            console.print(f"    [dim]{title[:50]}: {reason}[/dim]")
+            console.print(detail_line(title[:50], reason, style="dim"))
+    else:
+        success(f"{ok}/{len(picked)} PDFs in {plain(dest_dir)}")
 
 
 # ------------------------------------------------------------------ audit
@@ -653,10 +733,10 @@ def _menu_audit(settings: Settings) -> None:
         return
     d = Path(directory).expanduser()
     if not d.is_dir():
-        error(f"{d} is not a directory")
+        error(f"{plain(d)} is not a directory")
         return
 
-    with console.status(f"Probing .m4b files in {d}...", spinner="dots12"):
+    with console.status(f"Probing .m4b files in {plain(d)}...", spinner="dots12"):
         rows = audit_mod.audit_dir(d)
     if not rows:
         warn("no .m4b files found")
@@ -668,33 +748,31 @@ def _menu_audit(settings: Settings) -> None:
         f"chapters present: [bold]{s['with_chapters']}/{s['total_files']}[/bold] "
         f"([bold]{s['fully_titled_chapters']}[/bold] fully titled)\n"
         f"cover art: [bold]{s['covers']}/{s['total_files']}[/bold]",
-        title=f"Audit — {d}",
+        title=Text.assemble("Audit — ", literal(d)),
         style=THEME["accent"],
     )
 
     table = make_table("Tag coverage", ["Tag", "Coverage"])
     for label, n in s["tag_coverage"].items():
         style = "success" if n == s["total_files"] else ("warn" if n else "danger")
-        table.add_row(label, f"[{style}]{n}/{s['total_files']}[/{style}]")
+        table.add_row(literal(label), f"[{style}]{n}/{s['total_files']}[/{style}]")
     console.print(table)
 
     if s["errors"]:
         warn(f"{len(s['errors'])} unreadable file(s):")
         for name, why in s["errors"][:10]:
-            console.print(f"    [dim]{escape(name)} — {escape(why)}[/dim]")
+            console.print(detail_line(name, why, style="dim"))
 
     if s["no_chapters"]:
         warn(f"{len(s['no_chapters'])} file(s) with no chapters:")
         for f in s["no_chapters"][:10]:
-            console.print(f"    [dim]{f}[/dim]")
+            console.print(Text.assemble("    ", literal(f), style="dim"))
 
 
 # ------------------------------------------------------------------ doctor
 
 
 def _menu_doctor(profile: str) -> None:
-    from .cli import render_doctor
-
     online = _confirm("Also make a live Audible API call to confirm your login still works?", default=False)
     if online:
         # no spinner: opening the session may prompt for the auth-file
@@ -725,7 +803,7 @@ def _menu_account(profile: str) -> None:
         s = auth_mod.status(profile)
         table = make_table("Account", ["Field", "Value"])
         for k, v in s.items():
-            table.add_row(k, str(v))
+            table.add_row(literal(k), literal(v))
         console.print(table)
     elif choice == "import":
         path = _text("Path to the existing auth file:")
@@ -735,21 +813,20 @@ def _menu_account(profile: str) -> None:
         try:
             if encrypt is None:
                 raise auth_mod.AuthError("import cancelled")
-            dest_password = auth_mod.check_file_password(
-                questionary.password("Choose a password:").ask() if encrypt else None, bool(encrypt))
+            dest_password = _new_file_password(encrypt)
             auth_mod.import_file(Path(path).expanduser(), profile, dest_password=dest_password)
             success(f"imported into profile '{profile}'")
         except auth_mod.AuthError as e:
-            error(str(e))
+            error(plain(e))
     elif choice == "logout":
         if _confirm(f"Sign out profile '{profile}'? This deregisters the device with Amazon and deletes the local auth file.", default=False):
             removed, note = auth_mod.logout(profile)
             if removed:
-                success(note)
+                success(plain(note))
             else:
-                warn(note)
+                warn(plain(note))
                 if _confirm("Delete the local auth file anyway, leaving the device registered with Amazon?", default=False):
                     _, note = auth_mod.logout(profile, deregister=False)
-                    success(note)
+                    success(plain(note))
     elif choice == "switch":
         info("Run `stacks --profile <name>` to use a different saved login.")

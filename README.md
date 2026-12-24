@@ -59,8 +59,11 @@ is a layer on top.
 ## Requirements
 
 - Python 3.10+
-- [ffmpeg](https://ffmpeg.org/) on `PATH` (any recent build; AAX/AAXC demuxer
-  support is required and has shipped in ffmpeg for years)
+- [ffmpeg](https://ffmpeg.org/) on `PATH`, version 4.4 or later. Current
+  Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
+  (its `-audible_key`/`-audible_iv` options); a build without them still
+  copies the encrypted audio into a file that looks valid but won't play.
+  `stacks doctor` checks your ffmpeg for AAXC support.
 
 ## Install
 
@@ -86,8 +89,9 @@ stacks
 ```
 
 The first run signs you in to Audible (email, password, and any 2FA/CAPTCHA),
-then presents the menu: download, enrich, organize, fetch PDFs, audit, or run
-doctor.
+then presents the menu: download, enrich, organize, write Audiobookshelf
+metadata, fetch PDFs, audit, run doctor, refresh the library cache, or manage
+your account.
 
 Scriptable subcommands:
 
@@ -103,13 +107,25 @@ stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
 stacks enrich ~/Audiobooks                 # tag files from any source
-stacks organize ~/Audiobooks --out ~/Library --apply
+stacks organize ~/Audiobooks --out ~/Library --apply   # without --out: ~/Audiobooks/Library
 stacks metadata ~/Library                  # refresh Audiobookshelf sidecars in place
 stacks pdfs
 stacks audit ~/Library
 ```
 
-Run `stacks <command> --help` for the options on any subcommand.
+Run `stacks <command> --help` for the options on any subcommand, and
+`stacks --version` for the installed version.
+
+`stacks organize <folder>` builds the library in `<folder>/Library` unless you
+pass `--out`; the menu's Organize entry offers the same default. Organizing as
+part of a download (`stacks download --organize`, or the menu's "Move into
+Author/Title folders" question) is different: it files books into
+`Author/Title/` folders directly inside the download folder.
+
+> **Changed after 0.1.0.** Up to 0.1.0, `stacks organize` without `--out`
+> built `Library` in the current working directory. It now builds it inside the
+> folder being organized. Scripts that relied on the old location should pass
+> `--out ./Library`.
 
 `stacks download` skips books that are already on disk: anything in a
 subfolder of the download folder, or under a folder passed with
@@ -121,8 +137,40 @@ example to repair a broken download.
 
 `stacks auth login` won't replace an existing login for a profile, since that
 would leave the old device registered with Amazon. Run `stacks auth logout`
-first (it deregisters the device, and removes the local file even if that
-fails), or use another `--profile`. The same applies to `stacks auth import`.
+first (it deregisters the device; if that fails for any reason other than an
+expired login it keeps the file and exits 1, and `--keep-device` just deletes
+it), or use another `--profile`. The same applies to `stacks auth import`.
+
+### Exit status
+
+Commands exit with `0` when they did all their work, and `2` for a usage error
+such as an unknown option or a folder that doesn't exist. They exit with `1`
+in these cases:
+
+| Command | Exits 1 when |
+|---|---|
+| `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
+| `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
+| `organize` | no file matched a book in the library; with `--apply`, a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `auth logout` | the device couldn't be deregistered (or the auth file couldn't be opened), so the auth file was kept; `--keep-device` just deletes it |
+| `metadata` | no `.m4b` file under the folder matched a book in the library; a book folder's sidecars couldn't be written |
+| `pdfs` | a companion PDF failed to download |
+| `audit` | the folder has no `.m4b` files |
+| `doctor` | a check failed (warnings alone exit 0) |
+| `auth login`, `auth import` | the sign-in or import failed or was cancelled |
+| `auth deregister-all` | the deregistration failed |
+
+`enrich`, `organize`, `metadata`, `pdfs` and `library list` also exit 1 when
+there is no cached library yet. Any command exits 1 when its saved login can't
+be opened (for example, a mistyped auth-file password), when the stacks home
+folder can't be used safely (for example, it belongs to another user), or when
+an unexpected error occurs. Some things are reported without changing the exit
+status: books skipped because they are already on disk, files that `enrich`
+couldn't match to a book, files that `organize` or `metadata` couldn't match
+while others did match, books `organize` left in place because their
+destination holds another book (`SKIP` lines), a `metadata.json` kept because
+it differs from what stacks last wrote (`KEPT` lines; `--force` replaces it),
+and files that `audit` couldn't read.
 
 ### Sign-in verification codes
 
@@ -184,10 +232,31 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | Path | Contents |
 |---|---|
 | `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
-| `settings.json` | Defaults: download directory, quality, worker count, auto-enrich/organize |
+| `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
+
+Settings that are missing take their defaults. A value of the wrong type in
+`settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
+its default with a warning from `stacks download` and the menu; `stacks doctor`
+lists such values too.
+
+### Errors and debugging
+
+A subcommand that hits an unexpected error prints a one-line message and
+exits with status 1; the menu prints the message and returns to the menu. Set
+`STACKS_DEBUG=1` to print the traceback as well, in either case:
+
+```bash
+STACKS_DEBUG=1 stacks download B002V1O3XG
+```
+
+The traceback never includes local variables, since they can hold passwords
+and tokens, and terminal control characters are removed from error messages.
+Check it for file paths and book titles before you share it.
+
+### Multiple accounts
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
 than `default` keeps its own library and chapter cache under

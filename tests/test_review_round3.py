@@ -32,8 +32,7 @@ def test_online_doctor_runs_without_a_spinner(monkeypatch):
     monkeypatch.setattr(interactive, "_confirm", lambda *a, **k: True)
     monkeypatch.setattr(interactive.console, "status", lambda *a, **k: pytest.fail("spinner over a prompt"))
     monkeypatch.setattr(doctor, "run_checks", lambda profile, online: [])
-    import stacks.cli as cli
-    monkeypatch.setattr(cli, "render_doctor", lambda checks: None)
+    monkeypatch.setattr(interactive, "render_doctor", lambda checks: None)
     interactive._menu_doctor("p")
 
 

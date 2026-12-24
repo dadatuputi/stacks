@@ -316,6 +316,12 @@ def problems(log: list[str]) -> list[str]:
     return [line for line in log if line.startswith((SKIPPED, KEPT, FAILED))]
 
 
+def failures(log: list[str]) -> list[str]:
+    """The :func:`apply_plan` log lines that are real failures (sidecars that
+    couldn't be written), as opposed to books skipped or sidecars kept."""
+    return [line for line in log if line.startswith(FAILED)]
+
+
 def skipped_count(log: list[str]) -> int:
     """Books :func:`apply_plan` left where they were (not organized)."""
     return sum(line.startswith(SKIPPED) for line in log)
