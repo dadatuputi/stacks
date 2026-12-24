@@ -26,19 +26,26 @@ References: ``server/utils/generators/abmetadataGenerator.js``,
 
 from __future__ import annotations
 
-import html
+import hashlib
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from .utils import strip_html
+from .utils import atomic_write, read_json, read_small, release_date, strip_html, unescape_all, valid_asin, write_json
 
 #: Raw Audible product dump — deliberately *not* ``metadata.json``, so ABS
 #: ignores it entirely.
 RAW_FILENAME = "audible.json"
 #: The ABS-schema sidecar.
 ABS_FILENAME = "metadata.json"
+#: sha256 of the exact ``metadata.json`` bytes stacks last wrote, in
+#: ``sha256sum`` format. Hidden, so Audiobookshelf's scanner skips it.
+DIGEST_FILENAME = ".stacks-metadata.sha256"
+
+#: Why :func:`write_sidecars` kept an existing ``metadata.json``.
+KEPT_REASON = "differs from what stacks last wrote (edited in Audiobookshelf?) — kept; use --force to replace"
 
 ABS_KEYS = (
     "title", "subtitle", "authors", "narrators", "series", "genres", "tags",
@@ -52,30 +59,10 @@ ABS_KEYS = (
 #: drop such a sequence rather than mis-name the series.
 _SAFE_SEQUENCE = re.compile(r"^[^#\s]+$")
 
-#: ``publishedYear``/``publishedDate`` are the *recording's* release date — when
-#: Audible published this audiobook, not when the book was first published.
-#: Redwall (the 1986 novel) carries a 2003 recording date, and that is what ABS
-#: gets: it is the honest value for an audiobook library, but it is not the
-#: work's publication year and must not be presented as one.
-_DATE_KEYS = ("release_date", "issue_date", "publication_datetime")
-
 #: Explicit, because "not unabridged" is not the same as "abridged".
 _ABRIDGED_BY_FORMAT = {"abridged": True, "unabridged": False, "original_recording": False}
 
-#: Bound on :func:`_plain_text`'s decode/strip loop.
-_MAX_DECODE_PASSES = 5
 _SUMMARY_KEYS = ("publisher_summary", "merchandising_summary", "extended_product_description")
-
-
-def _decode_entities(value: str) -> str:
-    """``html.unescape`` until the string stops changing. Audible sometimes
-    double-encodes (``&amp;amp;``), which a single pass leaves as ``&amp;``."""
-    for _ in range(_MAX_DECODE_PASSES):
-        decoded = html.unescape(value)
-        if decoded == value:
-            break
-        value = decoded
-    return value
 
 
 def _text(value: Any) -> Optional[str]:
@@ -88,7 +75,7 @@ def _text(value: Any) -> Optional[str]:
         value = str(value)
     if not isinstance(value, str):
         return None
-    return _decode_entities(value).strip() or None
+    return unescape_all(value).strip() or None
 
 
 def _bool(value: Any) -> Optional[bool]:
@@ -132,18 +119,6 @@ def _series(item: dict) -> list[str]:
     return out
 
 
-def _published(item: dict) -> tuple[Optional[str], Optional[str]]:
-    """(publishedYear, publishedDate) — year is always a 4-char *string*."""
-    for key in _DATE_KEYS:
-        value = _text(item.get(key))
-        if not value:
-            continue
-        date = value[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", value) else value
-        year = value[:4] if re.match(r"^\d{4}", value) else None
-        return year, date
-    return None, None
-
-
 def _language(item: dict) -> Optional[str]:
     """Audible ships ``"english"``; ABS displays what it is given."""
     lang = _text(item.get("language"))
@@ -167,18 +142,13 @@ def _genres_and_tags(item: dict) -> tuple[list[str], list[str]]:
     return names[:1], names[1:]
 
 
-def _plain_text(raw: str) -> str:
-    """Strip markup down to plain text. ``utils.strip_html`` decodes
-    double-encoded entities before stripping tags, which is what Audible's
-    summaries need."""
-    return strip_html(raw)
-
-
 def _description(item: dict) -> Optional[str]:
     for key in _SUMMARY_KEYS:
         raw = item.get(key)
         if isinstance(raw, str) and raw.strip():
-            return _plain_text(raw) or None
+            # strip_html decodes double-encoded entities before stripping
+            # tags, which is what Audible's summaries need
+            return strip_html(raw) or None
     return None
 
 
@@ -264,14 +234,14 @@ def clean_chapters(chapters: Any) -> Optional[list[dict]]:
     return out
 
 
-def build_metadata(item: dict, chapters: Any = None) -> dict:
-    """Map an Audible library/product ``item`` onto the ABS book schema.
-
-    Every value is already in the type ABS expects, so nothing gets silently
-    validated away. ``chapters`` is optional — omitted entirely when absent or
-    invalid, in which case ABS falls back to the chapters embedded in the
-    ``.m4b`` itself."""
-    year, date = _published(item)
+def _full_metadata(item: dict, chapters: Any = None) -> dict:
+    """:func:`build_metadata` before empty values are dropped — the shape
+    stacks wrote up to 2026-12, kept so such a file is still recognised as
+    stacks' own (see :func:`_ours`)."""
+    # publishedYear/publishedDate are the *recording's* release date (see
+    # utils.release_date): honest for an audiobook library, but not the
+    # work's publication year and must not be presented as one.
+    year, date = release_date(item)
     genres, tags = _genres_and_tags(item)
     meta = {
         "title": _text(item.get("title")),
@@ -297,17 +267,132 @@ def build_metadata(item: dict, chapters: Any = None) -> dict:
     return meta
 
 
-def _dump(path: Path, data: Any) -> Path:
-    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    return path
+def build_metadata(item: dict, chapters: Any = None) -> dict:
+    """Map an Audible library/product ``item`` onto the ABS book schema.
+
+    Every value is already in the type ABS expects, so nothing gets silently
+    validated away. A key with no value (None or an empty list) is left out
+    rather than written: ABS skips a null, but it *applies* an empty
+    ``narrators`` or ``series`` array (``AbsMetadataFileScanner`` skips empty
+    arrays only for authors, genres, tags and chapters), which would blank the
+    narrators ABS read from the audio tags. ``chapters`` is optional — omitted
+    when absent or invalid, so ABS uses the chapters embedded in the ``.m4b``."""
+    return {k: v for k, v in _full_metadata(item, chapters).items() if v is not None and v != []}
 
 
-def write_sidecars(book_dir: Path, item: dict, chapters: Any = None) -> tuple[Path, Path]:
+def _legacy_dump(meta: dict) -> bool:
+    """A raw Audible product dump written as ``metadata.json`` by stacks
+    <= 0.1.0 — the file that blanked authors and series in ABS."""
+    authors = meta.get("authors")
+    return "product_images" in meta or (
+        isinstance(authors, list) and any(isinstance(a, dict) for a in authors)
+    )
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _recorded_digest(book_dir: Path) -> Optional[str]:
+    """The digest :func:`write_sidecars` recorded, or None if there is none
+    (a folder written before digests existed) or it is malformed."""
+    raw = read_small(book_dir / DIGEST_FILENAME, 4096)
+    try:
+        token = raw.decode("ascii").split()[0].lower() if raw else ""
+    except (UnicodeDecodeError, IndexError):
+        return None
+    return token if re.fullmatch(r"[0-9a-f]{64}", token) else None
+
+
+def _stacks_shaped(meta: dict, asin: Optional[str]) -> bool:
+    """Whether a ``metadata.json`` with no recorded digest looks like an
+    older stacks' output for this book: the same ASIN, only ABS-schema keys,
+    each in the type stacks writes. A file Audiobookshelf saved ("store
+    metadata with item", ``LibraryItem.saveMetadataFile``) always carries a
+    ``chapters`` array, which stacks has never written, so that one is still
+    kept."""
+    if not asin or valid_asin(meta.get("asin")) != asin or "chapters" in meta:
+        return False
+    if not set(meta) <= set(ABS_KEYS):
+        return False
+    for key, value in meta.items():
+        if key in ("authors", "narrators", "series", "genres", "tags"):
+            if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                return False
+        elif key in ("explicit", "abridged"):
+            if value is not None and not isinstance(value, bool):
+                return False
+        elif value is not None and not isinstance(value, str):
+            return False
+    return True
+
+
+def _ours(book_dir: Path, raw_bytes: Optional[bytes], old_raw: Any, asin: Optional[str]) -> bool:
+    """Whether an existing ``metadata.json`` (its bytes ``raw_bytes``) is
+    stacks' own, unedited output.
+
+    The record is the digest stacks wrote beside it. Fallbacks, so a change
+    to :func:`build_metadata` never freezes an older stacks' file as
+    "edited": a legacy raw dump; exactly what stacks builds from the
+    ``audible.json`` beside it (today's shape or the pre-2026-12 one with
+    empty keys); and, only where no digest was ever recorded, a file shaped
+    like stacks' output for the same ASIN (see :func:`_stacks_shaped`)."""
+    if raw_bytes is None:
+        return False
+    recorded = _recorded_digest(book_dir)
+    if recorded is not None and recorded == _digest(raw_bytes):
+        return True
+    try:
+        meta = json.loads(raw_bytes.decode("utf-8"))
+    except ValueError:
+        return False
+    if not isinstance(meta, dict):
+        return False
+    if _legacy_dump(meta):
+        return True
+    if isinstance(old_raw, dict) and meta in (build_metadata(old_raw), _full_metadata(old_raw)):
+        return True
+    return recorded is None and _stacks_shaped(meta, asin)
+
+
+@dataclass
+class Sidecars:
+    """What :func:`write_sidecars` did. ``metadata`` is None when an existing
+    ``metadata.json`` was kept (``kept`` says why)."""
+    raw: Path
+    metadata: Optional[Path]
+    kept: str = ""
+
+    def __iter__(self):  # ``raw, meta = write_sidecars(...)`` still works
+        return iter((self.raw, self.metadata))
+
+
+def write_sidecars(book_dir: Path, item: dict, chapters: Any = None, force: bool = False) -> Sidecars:
     """Write ``audible.json`` (raw dump) and ``metadata.json`` (ABS schema).
 
-    Overwrites an existing ``metadata.json`` — which is exactly what migrates
-    a folder written by an older stacks, where ``metadata.json`` *was* the raw
-    dump and was blanking authors/series in Audiobookshelf."""
-    raw = _dump(book_dir / RAW_FILENAME, item)
-    abs_meta = _dump(book_dir / ABS_FILENAME, build_metadata(item, chapters))
-    return raw, abs_meta
+    ``audible.json`` is stacks' own file and is always rewritten.
+    ``metadata.json`` is shared with Audiobookshelf, which writes it too when
+    "store metadata with item" is on, and with anyone who edits it by hand —
+    so an existing one is replaced only when it is stacks' own unedited work
+    (see :func:`_ours`): that still migrates a folder from stacks <= 0.1.0,
+    whose ``metadata.json`` was the raw dump that blanked authors/series in
+    ABS. Anything else — edited, written by ABS, unparseable, a symlink — is
+    kept unless ``force``. A sha256 of what was written goes to
+    ``DIGEST_FILENAME``, which is how the next run knows the file is ours.
+
+    All three files are written atomically, never through a planted symlink."""
+    book_dir = Path(book_dir)
+    raw_path, meta_path = book_dir / RAW_FILENAME, book_dir / ABS_FILENAME
+    kept = ""
+    if not force and (meta_path.exists() or meta_path.is_symlink()):
+        # read before audible.json is rewritten: "unedited" means "equal to
+        # what stacks built from the audible.json that was there"
+        if not _ours(book_dir, read_small(meta_path), read_json(raw_path), valid_asin(item.get("asin"))):
+            kept = KEPT_REASON
+    raw = write_json(raw_path, item)
+    if kept:
+        return Sidecars(raw, None, kept)
+    data = json.dumps(build_metadata(item, chapters), indent=1, ensure_ascii=False).encode("utf-8")
+    meta = atomic_write(meta_path, data)
+    atomic_write(book_dir / DIGEST_FILENAME, f"{_digest(data)}  {ABS_FILENAME}\n")
+    return Sidecars(raw, meta)

@@ -4,7 +4,7 @@ import types
 import pytest
 
 from stacks import api, config, downloader
-from stacks.utils import is_asin
+from stacks.utils import valid_asin
 
 GOOD = "B06Y4G67WB"
 HOSTILE = ["../../etc/x", "B06Y4G67W", "B06Y4G67WB\n", "b06y4g67wb", "B06Y4G67W/", "", None, 1234567890]
@@ -18,13 +18,13 @@ def stacks_home(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("value", HOSTILE)
-def test_is_asin_rejects(value):
-    assert not is_asin(value)
+def test_valid_asin_rejects(value):
+    assert not valid_asin(value)
 
 
 @pytest.mark.parametrize("value", [GOOD, "0553293354"])
-def test_is_asin_accepts(value):
-    assert is_asin(value)
+def test_valid_asin_accepts(value):
+    assert valid_asin(value)
 
 
 class _Client:

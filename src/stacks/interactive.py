@@ -14,7 +14,7 @@ from rich.markup import escape
 from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
 
-from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
+from . import api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
 from .config import Settings, pdf_cache_dir
 from .session import open_session
 from .ui import THEME, banner, console, download_progress, error, info, make_table, panel, random_tagline, step_progress, success, warn
@@ -440,9 +440,13 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
         by_asin_map = {item["asin"]: item for _, item in downloaded}
         entries = organizer.plan(by_asin_map, files, aliases)
         log = organizer.apply_plan(entries, dest_path, pdf_cache_dir(), write_cover=True, copy=False)
-        success(f"organized {len(entries)} book(s)")
+        problems = organizer.problems(log)
+        success(f"organized {len(entries) - organizer.skipped_count(log)} book(s)")
         for line in log:
-            console.print(f"    [dim]{line}[/dim]")
+            if line not in problems:
+                console.print(f"    [dim]{escape(line)}[/dim]")
+        for line in problems:
+            warn(escape(line))
 
 
 # ------------------------------------------------------------------ enrich
@@ -505,6 +509,8 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
 
 # ------------------------------------------------------------------ organize
 
+_FORCE_PROMPT = "Replace any metadata.json that differs from what stacks last wrote (e.g. edited in Audiobookshelf)?"
+
 
 def _menu_organize(settings: Settings) -> None:
     src = _text("Folder of .m4b files to organize:", default=settings.download_dir)
@@ -527,9 +533,7 @@ def _menu_organize(settings: Settings) -> None:
     if not aliases and _confirm("No author-alias file yet — suggest one now?", default=True):
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
-        import json
-
-        suggested_path.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
+        organizer.write_suggested_aliases(suggested_path, suggested)
         info(f"wrote {len(suggested)} proposed merges to {suggested_path} — review, then rename to author_aliases.json")
 
     files, unmatched = {}, []
@@ -554,8 +558,11 @@ def _menu_organize(settings: Settings) -> None:
     if not _confirm(f"Move {len(entries)} book(s) into {out_dir}?", default=False):
         return
     copy = _confirm("Copy instead of move (uses ~2x disk, leaves originals in place)?", default=False)
-    organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy)
-    success(f"organized {len(entries)} book(s) into {out_dir}")
+    force = _confirm(_FORCE_PROMPT, default=False)
+    log = organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy, force=force)
+    for line in organizer.problems(log):
+        warn(escape(line))
+    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {out_dir}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -574,18 +581,23 @@ def _menu_metadata(profile: str) -> None:
 
     items = _ensure_library(profile)
     by_asin = {i["asin"]: i for i in items}
+    force = _confirm(_FORCE_PROMPT, default=False)
 
     with console.status(f"Writing metadata.json + audible.json under {root}...", spinner="dots12"):
         targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
-        for folder, item in targets:
-            absmeta.write_sidecars(folder, item)
-    written = len(targets)
+        written, kept, failed = organizer.write_metadata(targets, force=force)
+
+    if kept:
+        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
+             "re-run and answer yes to replace them")
+    for folder, reason in failed:
+        warn(escape(f"couldn't write sidecars in {folder}: {reason}"))
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match — enrich them first")
-    if not written:
+    if not targets:
         error(f"no matching .m4b files under {root}")
         return
     success(f"wrote metadata.json + audible.json for {written} book(s)")
@@ -661,6 +673,11 @@ def _menu_audit(settings: Settings) -> None:
         style = "success" if n == s["total_files"] else ("warn" if n else "danger")
         table.add_row(label, f"[{style}]{n}/{s['total_files']}[/{style}]")
     console.print(table)
+
+    if s["errors"]:
+        warn(f"{len(s['errors'])} unreadable file(s):")
+        for name, why in s["errors"][:10]:
+            console.print(f"    [dim]{escape(name)} — {escape(why)}[/dim]")
 
     if s["no_chapters"]:
         warn(f"{len(s['no_chapters'])} file(s) with no chapters:")

@@ -27,7 +27,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import NAME_BYTES, fit_bytes, is_asin, sanitize
+from .utils import NAME_BYTES, fit_bytes, valid_asin, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -403,7 +403,7 @@ def download_one(
     the scratch space is on the destination drive, not a small /tmp)."""
     asin = item.get("asin")
     title = item.get("title", asin)
-    if not is_asin(asin):
+    if not valid_asin(asin):
         # it goes into a scratch path, an output name and URL paths
         return DownloadResult(asin=str(asin), title=str(title), path=None, ok=False, error="invalid ASIN")
     dest_dir.mkdir(parents=True, exist_ok=True)

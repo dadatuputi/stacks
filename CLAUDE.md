@@ -117,18 +117,73 @@ when touching `absmeta.py`:
   `fmt != "unabridged"`: Audible uses `original_recording` for lecture series
   and audio-first works (238/18/4 unabridged/original_recording/abridged in a
   261-book sample), so the naive comparison mislabels ~7% of a library.
-  Unrecognized formats stay null.
-- Entities are decoded in a loop (`_decode_entities`, `_plain_text`) because
+  Unrecognized formats are left out.
+- A key with no value (None or `[]`) is left out, never written. ABS's
+  `AbsMetadataFileScanner` skips a null, and skips an empty array only for
+  authors/genres/tags/chapters — an empty `narrators` or `series` *is*
+  applied, blanking what ABS read from the audio tags.
+- Entities are decoded in a loop (`utils.unescape_all`, `utils.strip_html`) because
   Audible summaries are sometimes double-encoded — one `html.unescape` pass
   leaves `&amp;` behind, or reveals markup that then still needs stripping.
 - `publishedYear`/`publishedDate` are the *recording's* release date, not the
   work's publication date. That's the honest value for an audiobook library;
-  just don't describe it as the book's publication year.
+  just don't describe it as the book's publication year. `utils.release_date`
+  is the one place that picks it (release_date → issue_date →
+  publication_datetime); the organizer's year rung uses it too, and only a
+  four-digit year ever reaches a folder name. Before 2026-12 the year rung
+  tried the keys in the opposite order (publication_datetime first). The
+  change is deliberate — publication_datetime is a UTC timestamp that can
+  land in the next or previous year — but it means a year-disambiguated
+  folder from an older stacks can get a different name on a new organize.
 - Migration: renaming doesn't clean up files already on disk, so
   `stacks metadata <library>` (menu: 🧾) rewrites the sidecars for an existing
   tree, and `apply_plan` refreshes them even on its `SKIP (exists)` path.
+- `metadata.json` is shared: ABS writes it too ("store metadata with item"),
+  and people edit it. Each time stacks writes one it records the sha256 of
+  the exact bytes in `.stacks-metadata.sha256` (sha256sum format; ABS skips
+  dotfiles). `write_sidecars` replaces an existing `metadata.json` when its
+  bytes match that digest, so a later change to `build_metadata` never
+  freezes stacks' own files. Fallbacks for folders from before the digest:
+  a legacy raw dump; exactly what stacks builds from the `audible.json`
+  beside it; or — only when no digest was ever recorded — a file with this
+  book's `asin`, only ABS-schema keys in stacks' types, and no `chapters`
+  (ABS's own saved file always has `chapters`; stacks has never written
+  one). That last rule would also accept a hand edit of a pre-digest stacks
+  file — a one-time cost of migrating. Anything else is kept and reported;
+  `stacks metadata --force` / `stacks organize --force` (menu: a confirm
+  prompt) replace it. `audible.json` is stacks' own and always rewritten.
+  All of these go through `utils.atomic_write` (temp file, fsync,
+  `os.replace`), so a planted symlink is replaced, never written through.
+- Replace-by-rename has a cost: the write needs write permission on the
+  book *directory*, not just the file, and the new file starts out owned by
+  the process. `atomic_open` copies the old file's mode and tries
+  `fchown` to its owner/group; that only succeeds as root (or for the same
+  owner), so otherwise the replaced file ends up owned by whoever ran
+  stacks. A library owned by another user (say, the ABS container's) needs
+  stacks to run as that user or with group write. A folder whose sidecars
+  can't be written (read-only, full disk) is reported and skipped; the rest
+  of the run goes on.
+- `organizer._held` also reads `asin` from an existing `metadata.json`, so a
+  folder organized before 2026-08-27 (raw-dump `metadata.json`, no
+  `audible.json`, an .m4b with neither ASIN tag nor `_ASIN` name) is matched
+  and migrated instead of being copied again into an `[ASIN]` folder.
+- The flip side: a destination folder holding an .m4b that can't be
+  identified at all (no ASIN tag, no `_ASIN` in its name, and no
+  `audible.json`/`metadata.json` beside it) counts as another book, so the
+  new book goes to the `Title [ASIN]` folder instead of being written
+  beside it. If that folder is taken too, the book is skipped with
+  `SKIP (destination holds another book)`, which `organize` (CLI and menu)
+  prints as a warning and leaves out of the "organized N book(s)" count.
 
 ## Things a next pass might reasonably improve
+
+- `doctor.check_auth` relies on audible's `detect_file_encryption`, which
+  returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
+  as "possibly encrypted" (warn), not "damaged" (fail). The probe can't do
+  better without the password; the message says "encrypted (or not JSON)".
+  The probe lives in audible's private `aescipher` module; if a future
+  audible moves it and the import fails, doctor gives the same warn rather
+  than calling the file damaged.
 
 - No CI secrets/mechanism for testing the live download path automatically
   (by nature — it needs a real Audible account). The GitHub Actions

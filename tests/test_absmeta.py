@@ -35,7 +35,6 @@ def test_reference_mapping():
     meta = absmeta.build_metadata(MOSSFLOWER)
     assert meta == {
         "title": "Mossflower",
-        "subtitle": None,
         "authors": ["Brian Jacques"],
         "narrators": ["Brian Jacques", "Full Cast"],
         "series": ["Redwall #2"],
@@ -58,11 +57,12 @@ def test_no_key_outside_the_abs_schema():
     assert set(meta) <= set(absmeta.ABS_KEYS)
 
 
-def test_standalone_book_emits_empty_series():
+def test_standalone_book_omits_empty_keys():
+    # ABS applies an empty narrators/series array over what it read from the
+    # audio tags (only authors/genres/tags/chapters are skipped when empty),
+    # and skips a null — so neither is ever written.
     meta = absmeta.build_metadata({"asin": "B1", "title": "Standalone"})
-    assert meta["series"] == []
-    assert meta["authors"] == [] and meta["narrators"] == []
-    assert meta["publishedYear"] is None and meta["explicit"] is None
+    assert meta == {"title": "Standalone", "asin": "B1"}
 
 
 def test_non_numeric_sequences_survive():
@@ -129,10 +129,10 @@ def test_abridged_is_mapped_explicitly_never_inferred_from_not_unabridged():
     assert absmeta.build_metadata({"format_type": "Unabridged"})["abridged"] is False
     assert absmeta.build_metadata({"format_type": "original_recording"})["abridged"] is False
     # an unrecognized format is left null rather than guessed at
-    assert absmeta.build_metadata({"format_type": "audio_drama"})["abridged"] is None
-    assert absmeta.build_metadata({})["abridged"] is None
+    assert "abridged" not in absmeta.build_metadata({"format_type": "audio_drama"})
+    assert "abridged" not in absmeta.build_metadata({})
     assert absmeta.build_metadata({"is_adult_product": "true"})["explicit"] is True
-    assert absmeta.build_metadata({"is_adult_product": "nope"})["explicit"] is None
+    assert "explicit" not in absmeta.build_metadata({"is_adult_product": "nope"})
 
 
 def test_numeric_isbn_is_coerced_to_string():

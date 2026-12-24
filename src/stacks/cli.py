@@ -14,7 +14,7 @@ from typing import List, Optional
 import typer
 from rich.markup import escape
 
-from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
+from . import api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
 from .config import HomeDirError, Settings, pdf_cache_dir
 from .session import open_session
 from .ui import console, error, info, make_table, panel, step_progress, success, warn
@@ -287,6 +287,7 @@ def organize(
     apply_: bool = typer.Option(False, "--apply", help="Actually move/copy files. Without this, only a plan is printed."),
     copy: bool = typer.Option(False, help="Copy instead of move."),
     cover_file: bool = typer.Option(True, help="Extract a cover.jpg/png alongside each book."),
+    force: bool = typer.Option(False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."),
 ):
     """Lay out .m4b files as Author/Author - Title/, resolving collisions."""
     items = catalog.load_cached_items()
@@ -297,7 +298,7 @@ def organize(
     if suggest_aliases:
         suggested = organizer.suggest_aliases(items)
         dest = path / "author_aliases.suggested.json"
-        dest.write_text(json.dumps(suggested, indent=1, ensure_ascii=False))
+        organizer.write_suggested_aliases(dest, suggested)
         success(f"wrote {len(suggested)} proposed merges to {dest}")
         return
 
@@ -326,8 +327,10 @@ def organize(
     if not apply_:
         info("dry run — pass --apply to actually move files")
         return
-    organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy)
-    success(f"organized {len(entries)} book(s) into {out}")
+    log = organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
+    for line in organizer.problems(log):
+        warn(escape(line))
+    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {out}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -336,6 +339,7 @@ def organize(
 @app.command()
 def metadata(
     path: Path = typer.Argument(..., help="An organized library, or any folder tree containing .m4b files."),
+    force: bool = typer.Option(False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."),
 ):
     """Write Audiobookshelf sidecars next to every .m4b in a folder tree.
 
@@ -353,19 +357,24 @@ def metadata(
     by_asin = {i["asin"]: i for i in items}
 
     targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
-    for folder, item in targets:
-        absmeta.write_sidecars(folder, item)
-    written = len(targets)
+    written, kept, failed = organizer.write_metadata(targets, force=force)
+    if kept:
+        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
+             "use --force to replace: " + escape(", ".join(str(f) for f in kept[:5])))
+    for folder, reason in failed:
+        warn(escape(f"couldn't write sidecars in {folder}: {reason}"))
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
              + ", ".join(str(f) for f in mixed[:5]))
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(p.name for p in unmatched[:5]))
-    if not written:
+    if not targets:
         error(f"no matching .m4b files under {path}")
         raise typer.Exit(1)
     success(f"wrote metadata.json + audible.json for {written} book(s)")
+    if failed:
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------- pdfs
@@ -427,6 +436,8 @@ def audit(
     for label, n in s["tag_coverage"].items():
         table.add_row(label, f"{n}/{s['total_files']}")
     console.print(table)
+    for name, why in s["errors"][:20]:
+        warn(f"unreadable: {escape(name)} — {escape(why)}")
 
     if json_out:
         json_out.write_text(json.dumps(rows, indent=1, ensure_ascii=False))
