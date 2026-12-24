@@ -75,3 +75,12 @@ def test_unknown_quality_in_settings_falls_back():
     assert s.quality == "high" and s.workers == 2
     assert cap.get() == ""  # load() reports, the caller prints
     assert len(s.warnings) == 1 and "unknown quality 'ultra'" in s.warnings[0]
+
+
+def test_default_download_dir_follows_the_home_folder_at_load_time(tmp_path, monkeypatch):
+    # Read when Settings is made, not frozen at import: the import-time value
+    # pointed every test run at the real ~/Audiobooks.
+    monkeypatch.setenv("HOME", str(tmp_path / "one"))
+    assert config.Settings().download_dir == str(tmp_path / "one" / "Audiobooks")
+    monkeypatch.setenv("HOME", str(tmp_path / "two"))
+    assert config.Settings.load().download_dir == str(tmp_path / "two" / "Audiobooks")

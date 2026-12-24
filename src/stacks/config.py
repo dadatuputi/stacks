@@ -163,7 +163,9 @@ class Settings:
     ``load`` never prints: problems with settings.json go into ``warnings``
     (not saved), and the caller shows them."""
 
-    download_dir: str = str(Path.home() / "Audiobooks")
+    # A factory, so the home folder is read when Settings is made, not
+    # frozen at import (tests and $HOME changes would point at the wrong one).
+    download_dir: str = field(default_factory=lambda: str(Path.home() / "Audiobooks"))
     quality: str = Quality.high.value  # a Quality value
     workers: int = 4  # concurrent downloads
     auto_enrich: bool = True  # stamp metadata right after download

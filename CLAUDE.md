@@ -211,9 +211,10 @@ when touching `absmeta.py`:
   returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
   as "possibly encrypted" (warn), not "damaged" (fail). The probe can't do
   better without the password; the message says "encrypted (or not JSON)".
-  The probe lives in audible's private `aescipher` module; if a future
-  audible moves it and the import fails, doctor gives the same warn rather
-  than calling the file damaged.
+  The probe is `audible.aescipher.detect_file_encryption`, in the same
+  public module as the `decrypt_voucher_from_licenserequest` that
+  `crypto.py` wraps; if a future audible moves it and the import fails,
+  doctor gives the same warn rather than calling the file damaged.
 
 - No CI secrets/mechanism for testing the live download path automatically
   (by nature — it needs a real Audible account). The GitHub Actions
