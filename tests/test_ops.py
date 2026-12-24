@@ -58,10 +58,19 @@ def test_fetch_pdfs_counts_each_outcome(tmp_path, monkeypatch):
     assert (tmp_path / "pdfs").is_dir()
 
 
+class _Ask:
+    def __init__(self, value):
+        self.value = value
+
+    def ask(self):
+        return self.value
+
+
 def _menu_answers(monkeypatch, texts, confirms):
+    """Answer the questionary prompts; None is a Ctrl-C."""
     texts, confirms = iter(texts), iter(confirms)
-    monkeypatch.setattr(interactive, "_text", lambda *a, **k: next(texts))
-    monkeypatch.setattr(interactive, "_confirm", lambda *a, **k: next(confirms))
+    monkeypatch.setattr(interactive.questionary, "text", lambda *a, **k: _Ask(next(texts)))
+    monkeypatch.setattr(interactive.questionary, "confirm", lambda *a, **k: _Ask(next(confirms)))
 
 
 def test_menu_enrich_lists_unmatched_files_like_the_cli(tmp_path, monkeypatch, capsys):
@@ -98,8 +107,9 @@ def test_menu_import_is_one_flow_for_first_run_and_account(tmp_path, monkeypatch
     _menu_answers(monkeypatch, [""], [])
     assert interactive._menu_import("p") is False
     _menu_answers(monkeypatch, [str(tmp_path / "auth.txt")], [None])
-    with pytest.raises(auth_mod.AuthError, match="cancelled"):
+    with pytest.raises(KeyboardInterrupt):
         interactive._menu_import("p")
+    assert len(seen) == 1
 
 
 def test_metadata_renderer_names_the_files_it_kept(tmp_path, capsys):

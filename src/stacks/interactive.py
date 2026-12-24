@@ -32,20 +32,31 @@ _STYLE = questionary.Style(
 )
 
 
+def _answered(value):
+    """questionary's ``.ask()`` returns None when the user presses Ctrl-C.
+    Treating that as an answer would carry on with a default (a falsy "no",
+    the default folder), so it is turned back into the KeyboardInterrupt it
+    was: ``run()`` reports "cancelled" and returns to the main menu, and a
+    CLI command aborts."""
+    if value is None:
+        raise KeyboardInterrupt
+    return value
+
+
 def _select(message: str, choices, **kw):
-    return questionary.select(message, choices=choices, style=_STYLE, qmark=QMARK, **kw).ask()
+    return _answered(questionary.select(message, choices=choices, style=_STYLE, qmark=QMARK, **kw).ask())
 
 
 def _checkbox(message: str, choices, **kw):
-    return questionary.checkbox(message, choices=choices, style=_STYLE, qmark=QMARK, **kw).ask()
+    return _answered(questionary.checkbox(message, choices=choices, style=_STYLE, qmark=QMARK, **kw).ask())
 
 
 def _text(message: str, **kw):
-    return questionary.text(message, style=_STYLE, qmark=QMARK, **kw).ask()
+    return _answered(questionary.text(message, style=_STYLE, qmark=QMARK, **kw).ask())
 
 
-def _confirm(message: str, default: bool = True):
-    return questionary.confirm(message, default=default, style=_STYLE, qmark=QMARK).ask()
+def _confirm(message: str, default: bool = True) -> bool:
+    return _answered(questionary.confirm(message, default=default, style=_STYLE, qmark=QMARK).ask())
 
 
 def _new_file_password(encrypt) -> str | None:
@@ -65,7 +76,10 @@ def _new_file_password(encrypt) -> str | None:
 def _key_select(message: str, choices, *, inp=None, out=None):
     """``questionary.select`` with ``use_shortcuts``, where a shortcut key
     selects AND confirms in one press (no Enter). Arrow keys + Enter still
-    work, and Ctrl-C cancels (returns None).
+    work, and Ctrl-C cancels: unlike the other prompt helpers this returns
+    None rather than raising, because each caller is a menu where None means
+    "leave" (the main menu exits, the Account menu goes back) and no default
+    is acted on.
 
     questionary's own shortcut binding only moves the pointer; the one-press
     submit is the only thing added here. It is bound after questionary's, so
@@ -129,15 +143,15 @@ def run(profile: str = "default") -> None:
         return
     if not status["signed_in"]:
         info("You're not signed in yet.")
-        how = _select(
-            "How would you like to sign in?",
-            [
-                Choice("Log in to Audible now", "login"),
-                Choice("Import an existing auth file (auth.txt / audible-cli)", "import"),
-                Choice("« not now", "skip"),
-            ],
-        )
         try:
+            how = _select(
+                "How would you like to sign in?",
+                [
+                    Choice("Log in to Audible now", "login"),
+                    Choice("Import an existing auth file (auth.txt / audible-cli)", "import"),
+                    Choice("« not now", "skip"),
+                ],
+            )
             if how == "login":
                 auth_mod.login(profile)
             elif how == "import":
@@ -147,6 +161,9 @@ def run(profile: str = "default") -> None:
                 return
         except auth_mod.AuthError as e:
             error(plain(e))
+            return
+        except KeyboardInterrupt:
+            warn("cancelled")
             return
     else:
         success(f"Signed in as {plain(status.get('name', 'unknown'))} ({plain(status.get('locale', '?'))})")
@@ -234,9 +251,7 @@ def pick_books(items: list[dict]) -> list[dict]:
             if picked
             else "Search your library (title/author/series — Enter for everything):"
         )
-        query = _text(prompt)
-        if query is None:  # cancelled
-            break
+        query = _text(prompt)  # Ctrl-C raises KeyboardInterrupt: the whole pick is cancelled
         if picked and query == "":  # empty search once something's picked = done
             break
 
@@ -249,13 +264,12 @@ def pick_books(items: list[dict]) -> list[dict]:
             shown = matches[:200]
             choices = [Choice(strip_control(catalog.label_for(i)), value=i["asin"], checked=i["asin"] in picked) for i in shown]
             chosen = _checkbox("Select books (space to toggle, enter to confirm):", choices)
-            if chosen is not None:
-                chosen_set = set(chosen)
-                for a in chosen:
-                    picked[a] = by_asin[a]
-                for i in shown:  # honor un-checks of previously-picked titles shown this round
-                    if i["asin"] in picked and i["asin"] not in chosen_set:
-                        picked.pop(i["asin"], None)
+            chosen_set = set(chosen)
+            for a in chosen:
+                picked[a] = by_asin[a]
+            for i in shown:  # honor un-checks of previously-picked titles shown this round
+                if i["asin"] in picked and i["asin"] not in chosen_set:
+                    picked.pop(i["asin"], None)
 
         if not _confirm("Search and add more books?", default=False):
             break
@@ -470,7 +484,7 @@ def _menu_enrich(settings: Settings) -> None:
         warn(f"no .m4b files in {plain(d)}")
         return
 
-    force = bool(_confirm("Overwrite tags you've edited? (like --force)", default=False))
+    force = _confirm("Overwrite tags you've edited? (like --force)", default=False)
     dry_run = _confirm("Dry run first (show what would change, write nothing)?", default=True)
     _run_enrich(files, items, dry_run, force)
     if dry_run and _confirm("Apply for real now?", default=False):
@@ -611,13 +625,12 @@ def _menu_doctor(profile: str) -> None:
 
 def _menu_import(profile: str) -> bool:
     """Ask for an auth file and import it into ``profile``. False when no
-    path was given; AuthError when the import fails or is cancelled."""
+    path was given; AuthError when the import fails or a password prompt is
+    cancelled; KeyboardInterrupt when another prompt is."""
     path = _text("Path to the existing auth file:")
     if not path:
         return False
     encrypt = _confirm("Password-protect the copy stacks saves?", default=True)
-    if encrypt is None:
-        raise auth_mod.AuthError("import cancelled")
     dest_password = _new_file_password(encrypt)
     path = Path(path).expanduser()
     auth_mod.import_file(path, profile, dest_password=dest_password)
