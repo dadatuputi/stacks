@@ -2,7 +2,8 @@
 elsewhere, downloaded by another tool, etc.) back to your Audible library.
 
 Matching order: ASIN tag -> ASIN in filename -> normalized title
-(+duration when the title alone is ambiguous) -> title tokens/prefix with
+(+duration when the title alone is ambiguous; a unique title hit whose
+runtime clearly disagrees is rejected) -> title tokens/prefix with
 duration agreement as a last resort. Every fallback beyond an exact ASIN or
 unambiguous title is guarded by runtime agreement, because word-bag/prefix
 matching alone is not safe.
@@ -10,7 +11,6 @@ matching alone is not safe.
 
 from __future__ import annotations
 
-import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,30 +22,16 @@ from .utils import ASIN_IN_NAME, norm
 
 FF = "com.apple.iTunes"
 DUR_TOLERANCE_MIN = 3.0
+#: A unique title hit is still rejected when the runtimes disagree by more
+#: than this fraction (or DUR_TOLERANCE_MIN, whichever is larger): a 2 h
+#: dramatization and a 21 h unabridged reading share a title, not a book.
+DUR_TOLERANCE_FRAC = 0.05
 
 
 @dataclass
 class MatchResult:
     item: Optional[dict]
     how: str  # method name, or a human-readable reason for failure
-
-
-def probe_duration_minutes(path: Path) -> Optional[float]:
-    try:
-        r = subprocess.run(
-            ["ffprobe", "-v", "error", "-of", "json", "-show_entries", "format=duration", str(path)],
-            capture_output=True, text=True,
-        )
-    except OSError:  # ffprobe not installed: match without the runtime check
-        return None
-    if r.returncode:
-        return None
-    try:
-        import json
-
-        return float(json.loads(r.stdout)["format"]["duration"]) / 60.0
-    except (KeyError, ValueError, __import__("json").JSONDecodeError):
-        return None
 
 
 def title_variants(item: dict) -> set[str]:
@@ -97,6 +83,12 @@ def match(path: Path, tags, minutes: Optional[float], by_asin: dict, by_title: d
     if not hits:
         return MatchResult(None, f"no title match for {title!r}")
     if len(hits) == 1:
+        rt = hits[0].get("runtime_length_min")
+        if minutes is not None and isinstance(rt, (int, float)) and rt > 0:
+            if abs(rt - minutes) > max(DUR_TOLERANCE_MIN, DUR_TOLERANCE_FRAC * max(rt, minutes)):
+                # runtimes first: the enrich tables cut this reason at 40 chars
+                return MatchResult(None, f"runtime {minutes:.0f} min vs library {rt:.0f} min "
+                                         f"(title matches {hits[0]['asin']})")
         return MatchResult(hits[0], "title")
 
     if minutes is not None:
@@ -145,13 +137,21 @@ def match_prefix(title: str, minutes: Optional[float], by_title: dict) -> MatchR
     return MatchResult(None, "no prefix candidate")
 
 
+def duration_minutes(f: MP4) -> Optional[float]:
+    """The file's runtime from mutagen's parse of the mvhd/mdhd atoms, or None
+    when the container doesn't state one."""
+    length = getattr(f.info, "length", None)
+    return length / 60.0 if isinstance(length, (int, float)) and length > 0 else None
+
+
 def match_file(path: Path, by_asin: dict, by_title: dict) -> MatchResult:
     try:
-        tags = MP4(path).tags
+        f = MP4(path)
     except Exception as e:  # noqa: BLE001
         return MatchResult(None, f"unreadable: {e}")
 
-    minutes = probe_duration_minutes(path)
+    tags = f.tags
+    minutes = duration_minutes(f)
     result = match(path, tags, minutes, by_asin, by_title)
     if result.item is None and not ASIN_IN_NAME.search(path.name):
         title = (tags or {}).get("\xa9nam", [""])[0]
@@ -159,5 +159,6 @@ def match_file(path: Path, by_asin: dict, by_title: dict) -> MatchResult:
             fb = fallback(title, minutes, by_title)
             if fb.item is not None:
                 return fb
-            result = fb
+            if fb.how.startswith("ambiguous"):
+                result = fb  # more useful than the title miss it replaces
     return result

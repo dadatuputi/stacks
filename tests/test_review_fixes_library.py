@@ -6,7 +6,7 @@ import httpx
 
 import pytest
 
-from stacks import absmeta, api, audit, catalog, config, doctor, matcher, organizer
+from stacks import absmeta, api, audit, catalog, config, doctor, organizer
 from stacks.utils import strip_html
 
 
@@ -51,7 +51,6 @@ def test_missing_ffprobe_does_not_crash(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", boom)
     f = tmp_path / "x.m4b"
     f.write_bytes(b"x")
-    assert matcher.probe_duration_minutes(f) is None
     assert "ffprobe unavailable" in audit.inspect(f)["error"]
 
 
