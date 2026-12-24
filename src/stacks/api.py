@@ -22,7 +22,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
-from .utils import atomic_open, atomic_write, valid_asin
+from .utils import atomic_open, atomic_write, https_client, valid_asin
 
 #: The response groups every library sync asks for, in one request, the way
 #: audible-cli's ``library export`` does (it passes one fixed list too). Every
@@ -84,6 +84,20 @@ def valid_items(items: Any) -> list[dict]:
     return [it for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
 
 
+def load_cached_library(path: Optional[Path] = None) -> Optional[list[dict]]:
+    """The cached library's valid items (see :func:`valid_items`), or None
+    when there is no usable cache: missing, unreadable, not JSON, or not an
+    object with an ``items`` list. The one reader of ``library.json``: the
+    cache is a file on disk, so its items are checked like the API's."""
+    path = config.library_cache_file() if path is None else path
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    items = data.get("items") if isinstance(data, dict) else None
+    return valid_items(items) if isinstance(items, list) else None
+
+
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
     """Drop any response group the API rejects — one bad name fails the whole
     request. Only the fallback when the fixed :data:`LIBRARY_GROUPS` request
@@ -121,13 +135,11 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
     from audible.exceptions import BadRequest
 
     cache = config.library_cache_file()
-    if cache.exists() and not refresh:
-        try:
-            cached = json.loads(cache.read_text(encoding="utf-8"))["items"]
-            if isinstance(cached, list):
-                return valid_items(cached)
-        except (json.JSONDecodeError, KeyError, TypeError, OSError, UnicodeDecodeError):
-            pass  # damaged cache (e.g. an interrupted sync): fetch afresh
+    if not refresh:
+        cached = load_cached_library(cache)
+        if cached is not None:
+            return cached
+        # missing, or damaged (e.g. an interrupted sync): fetch afresh
 
     groups = list(LIBRARY_GROUPS)
     try:
@@ -174,11 +186,11 @@ def _fetch_pages(client: audible.Client, groups: list[str], progress_cb=None) ->
         page += 1
 
 
-def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
+def fetch_chapters(client: audible.Client, asin: str) -> dict:
+    """The book's ``content_metadata`` (chapters under ``chapter_info``).
+    Not cached: it is asked for only when a fresh download's container has
+    no titled chapters."""
     require_asin(asin)
-    cache = cache if cache is not None else _load_chapters_cache()
-    if asin in cache:
-        return cache[asin]
     r = client.get(
         f"1.0/content/{asin}/metadata",
         response_groups="chapter_info, content_reference, always-returned",
@@ -188,22 +200,7 @@ def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = No
         # children.
         chapter_titles_type="Flat",
     )
-    data = r.get("content_metadata", {})
-    cache[asin] = data
-    return data
-
-
-def _load_chapters_cache() -> dict:
-    p = config.chapters_cache_file()
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}  # missing, unreadable or damaged: refetch on demand
-    return data if isinstance(data, dict) else {}
-
-
-def save_chapters_cache(cache: dict) -> None:
-    atomic_write(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
+    return r.get("content_metadata", {})
 
 
 # --------------------------------------------------------------- licensing
@@ -223,7 +220,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     require_asin(asin)
     body = {
         "supported_drm_types": ["Mpeg", "Adrm"],
-        "quality": "High" if quality in ("high", "best") else "Normal",
+        "quality": "High" if quality == "high" else "Normal",
         "consumption_type": "Download",
         "response_groups": "last_position_heard, pdf_url, content_reference, chapter_info",
     }
@@ -335,8 +332,8 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
         try:
             if httpx.URL(url).scheme != "https":
                 raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
-            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60,
-                              event_hooks={"request": [_require_https]}) as c, c.stream("GET", url) as r:
+            with https_client(_PdfRefused, cookies=jar, headers=headers, timeout=60) as c, \
+                    c.stream("GET", url) as r:
                 r.raise_for_status()
                 if r.url.scheme != "https":
                     raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")
@@ -364,13 +361,6 @@ PDF_MAX_BYTES = 200 * 1024 * 1024
 
 class _PdfRefused(Exception):
     pass
-
-
-def _require_https(request: httpx.Request) -> None:
-    """Refuse every hop that isn't https, redirects included, before the
-    request is sent."""
-    if request.url.scheme != "https":
-        raise _PdfRefused(f"refusing a non-https redirect (host {request.url.host or '?'})")
 
 
 def _stream_pdf(r: httpx.Response, f: Any) -> None:

@@ -14,10 +14,11 @@ def _install(monkeypatch, handler, hook=False):
         calls.append(request)
         return handler(request, len(calls))
 
-    kwargs = {"event_hooks": {"request": [downloader._require_https]}} if hook else {}
+    real = downloader._http_client
     monkeypatch.setattr(
         downloader, "_http_client",
-        lambda: httpx.Client(transport=httpx.MockTransport(wrapped), follow_redirects=True, **kwargs),
+        lambda: real(transport=httpx.MockTransport(wrapped)) if hook
+        else httpx.Client(transport=httpx.MockTransport(wrapped), follow_redirects=True),
     )
     return calls
 
@@ -123,6 +124,9 @@ def test_redirect_to_plain_http_is_refused(tmp_path, monkeypatch, hook):
         assert [c.url.scheme for c in calls] == ["https"]
 
 
-def test_real_client_carries_the_https_hook():
-    with downloader._http_client() as c:
-        assert downloader._require_https in c.event_hooks["request"]
+def test_real_client_refuses_http_before_sending():
+    seen = []
+    with downloader._http_client(transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200))) as c:
+        with pytest.raises(downloader.DownloadError, match="non-https URL \\(host cdn.example.net\\)"):
+            c.get("http://cdn.example.net/a?Signature=SECRETSIG")
+    assert seen == []

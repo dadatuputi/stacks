@@ -63,8 +63,8 @@ def test_standalone_book_omits_empty_keys():
     # ABS applies an empty narrators/series array over what it read from the
     # audio tags (only authors/genres/tags/chapters are skipped when empty),
     # and skips a null — so neither is ever written.
-    meta = absmeta.build_metadata({"asin": "B1", "title": "Standalone"})
-    assert meta == {"title": "Standalone", "asin": "B1"}
+    meta = absmeta.build_metadata({"asin": "B000000001", "title": "Standalone"})
+    assert meta == {"title": "Standalone", "asin": "B000000001"}
 
 
 def test_non_numeric_sequences_survive():
@@ -180,7 +180,8 @@ def test_chapters_key_omitted_when_unusable():
 
 
 def test_write_sidecars_names_the_raw_dump_audible_json(tmp_path: Path):
-    raw, meta = absmeta.write_sidecars(tmp_path, MOSSFLOWER)
+    written = absmeta.write_sidecars(tmp_path, MOSSFLOWER)
+    raw, meta = written.raw, written.metadata
     assert raw.name == "audible.json" and meta.name == "metadata.json"
     assert json.loads(raw.read_text()) == absmeta.product_record(MOSSFLOWER)
     assert json.loads(meta.read_text())["authors"] == ["Brian Jacques"]
@@ -206,7 +207,7 @@ ACCOUNT_FIELDS = {
 
 def test_account_fields_never_reach_audible_json(tmp_path: Path):
     item = {**MOSSFLOWER, **ACCOUNT_FIELDS}
-    raw, _ = absmeta.write_sidecars(tmp_path, item)
+    raw = absmeta.write_sidecars(tmp_path, item).raw
     written = json.loads(raw.read_text())
     assert set(written) <= set(absmeta.RAW_KEYS)
     assert not set(ACCOUNT_FIELDS) & set(written)
@@ -238,7 +239,7 @@ def test_write_sidecars_overwrites_a_poisoned_legacy_metadata_json(tmp_path: Pat
 
 
 def test_absmeta_description_keeps_comparisons():
-    meta = absmeta.build_metadata({"asin": "B1", "title": "T", "publisher_summary": "a &lt; b and c &gt; d"})
+    meta = absmeta.build_metadata({"asin": "B000000001", "title": "T", "publisher_summary": "a &lt; b and c &gt; d"})
     assert meta["description"] == "a < b and c > d"
 
 
@@ -314,8 +315,7 @@ def test_edited_or_foreign_metadata_json_is_kept(tmp_path):
     r = absmeta.write_sidecars(tmp_path, MOSS)
     assert r.metadata is None and r.kept
     assert _meta(tmp_path)["title"] == "My Own Title"
-    raw, meta = r  # still unpacks like the old tuple
-    assert raw.name == "audible.json" and meta is None
+    assert r.raw.name == "audible.json"
 
     assert absmeta.write_sidecars(tmp_path, MOSS, force=True).metadata is not None
     assert _meta(tmp_path)["title"] == "Mossflower"

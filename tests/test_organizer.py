@@ -481,3 +481,326 @@ def test_skipped_count_and_problems():
            f"{organizer.FAILED}/z: couldn't write"]
     assert organizer.skipped_count(log) == 1
     assert organizer.problems(log) == [log[0], log[1], log[3]]
+
+
+def test_sidecar_targets_never_target_a_library_root_even_for_one_loose_book(tmp_path, monkeypatch):
+    root = tmp_path / "Audiobooks"
+    loose = _book_file(root / "a.m4b", "B00000000A")
+    filed = _book_file(root / "Frank Herbert" / "Dune (Full Cast)" / "Dune.m4b", "B00000000B")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A" if p == loose else "B00000000B")
+    targets, unmatched, mixed = organizer.sidecar_targets(root, {"B00000000A": ITEM_A, "B00000000B": ITEM_B})
+    assert targets == [(filed.parent, ITEM_B)] and unmatched == [] and mixed == [root]
+    assert loose.exists() and not (root / "metadata.json").exists()
+
+
+def test_sidecar_targets_never_target_a_library_root_whose_other_books_arent_m4b(tmp_path, monkeypatch):
+    """One loose .m4b and an mp3 book in a subfolder: the root is still a
+    library root, not that one book's folder."""
+    root = tmp_path / "Audiobooks"
+    loose = _book_file(root / "a.m4b", "B00000000A")
+    _book_file(root / "Other Author" / "MP3 Book" / "01.mp3", "")
+    _book_file(root / ".stacks-scratch" / "x", "")  # a dot folder doesn't count
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
+    targets, unmatched, mixed = organizer.sidecar_targets(root, {"B00000000A": ITEM_A})
+    assert targets == [] and unmatched == [] and mixed == [root]
+    assert loose.exists() and not (root / "metadata.json").exists()
+
+
+def test_sidecar_targets_take_a_book_folder_with_only_dot_subfolders(tmp_path, monkeypatch):
+    book = tmp_path / "Frank Herbert - Dune"
+    _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
+    (book / ".stacks-tmp").mkdir()
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
+    targets, _, mixed = organizer.sidecar_targets(book, {"B00000000A": ITEM_A})
+    assert targets == [(book, ITEM_A)] and mixed == []
+
+
+def test_sidecar_targets_skip_a_root_with_an_unmatched_loose_book(tmp_path, monkeypatch):
+    """A matched and an unmatched .m4b side by side: the folder's sidecars
+    would describe one book for both."""
+    book = tmp_path / "Frank Herbert - Dune"
+    _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
+    stray = _book_file(book / "Something Else.m4b", "")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None if p == stray else "B00000000A")
+    targets, unmatched, mixed = organizer.sidecar_targets(book, {"B00000000A": ITEM_A})
+    assert targets == [] and unmatched == [stray] and mixed == [book]
+
+
+def test_sidecar_targets_skip_a_book_folder_with_an_extras_subfolder(tmp_path, monkeypatch):
+    book = tmp_path / "Frank Herbert - Dune"
+    _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
+    _book_file(book / "Extras" / "map.jpg", "")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
+    targets, _, mixed = organizer.sidecar_targets(book, {"B00000000A": ITEM_A})
+    assert targets == [] and mixed == [book]
+
+
+def test_sidecar_targets_take_a_single_book_folder_given_as_the_root(tmp_path, monkeypatch):
+    """`stacks metadata "Lib/Author/Author - Title"` wrote nothing and exited
+    1 once the root was never a target."""
+    from stacks import ops
+    book = tmp_path / "Lib" / "Frank Herbert" / "Frank Herbert - Dune"
+    _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
+    targets, unmatched, mixed = organizer.sidecar_targets(book, {"B00000000A": ITEM_A})
+    assert targets == [(book, ITEM_A)] and unmatched == [] and mixed == []
+    result = ops.write_metadata(book, [ITEM_A])
+    assert result.written == 1 and _meta(book)["title"] == "Dune"
+
+
+def _two_books(tmp_path):
+    other = dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall")
+    srcs = {}
+    for item in (MOSS_WITH_SUMMARY, other):
+        p = _book(tmp_path / "in" / f"{item['title']}_{item['asin']}.m4b")
+        srcs[p] = item["asin"]
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY, other["asin"]: other}, srcs, {})
+    moss = next(e for e in entries if e.asin == MOSS_WITH_SUMMARY["asin"])
+    redwall = next(e for e in entries if e.asin == other["asin"])
+    return entries, moss, redwall
+
+
+def test_a_book_that_cant_be_placed_fails_and_the_run_goes_on(tmp_path):
+    """A plain file where a folder should be: mkdir raises. That used to
+    abort the run and lose the log of books already moved."""
+    entries, moss, redwall = _two_books(tmp_path)
+    lib = tmp_path / "lib"
+    _book(lib / moss.dir, b"a file, not a folder")
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+    failed = organizer.failures(log)
+    assert len(failed) == 1 and failed[0].startswith(organizer.UNPLACED) and moss.src.name in failed[0]
+    assert failed[0] in organizer.problems(log)
+    assert moss.src.exists()  # left where it was
+    assert (lib / redwall.dir / redwall.m4b_name).exists() and f"{redwall.dir}/{redwall.m4b_name}" in log
+    assert organizer.skipped_count(log) == 1
+
+
+def test_a_cover_or_pdf_that_cant_be_written_is_only_a_warning(tmp_path, monkeypatch):
+    entries, moss, redwall = _two_books(tmp_path)
+    pdfs = tmp_path / "pdfs"
+    _book(pdfs / f"{moss.asin}.pdf", b"%PDF-1")
+    lib = tmp_path / "lib"
+    _book(lib / moss.dir / moss.pdf_name / "in the way")  # a folder where the PDF goes
+
+    def no_cover(m4b, dest):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(organizer, "extract_cover", no_cover)
+    log = organizer.apply_plan(entries, lib, pdfs, write_cover=True, copy=False)
+    warned = [line for line in log if line.startswith(organizer.WARNED)]
+    assert len(warned) == 3  # moss's PDF, and both covers
+    assert organizer.failures(log) == [] and organizer.skipped_count(log) == 0
+    assert all(line in organizer.problems(log) for line in warned)
+    assert (lib / moss.dir / moss.m4b_name).exists() and _meta(lib / moss.dir)["title"] == "Mossflower"
+
+
+def test_replace_puts_a_fresh_download_over_the_organized_copy(tmp_path, monkeypatch):
+    """download --redownload --organize left the fresh file loose at the
+    download root, beside the organized copy it was meant to replace."""
+    src = _book(tmp_path / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = tmp_path / entries[0].dir
+    old = _book(folder / entries[0].m4b_name, b"old")
+    absmeta.write_sidecars(folder, MOSS_WITH_SUMMARY)
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: MOSS_WITH_SUMMARY["asin"] if p == old else None)
+
+    log = organizer.apply_plan(entries, tmp_path, None, write_cover=False, copy=False, replace=True)
+    assert (folder / entries[0].m4b_name).read_bytes() == b"fresh" and not src.exists()
+    assert log == [f"{entries[0].dir}/{entries[0].m4b_name} (replaced the copy already there)"]
+    assert [p.name for p in folder.iterdir() if p.name.endswith(".part")] == []
+
+
+def test_skip_line_says_what_happened_to_the_sidecars(tmp_path, monkeypatch):
+    src = _book(tmp_path / "in" / "Mossflower.m4b")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = tmp_path / "lib" / entries[0].dir
+    dest = _book(folder / entries[0].m4b_name)
+    (folder / "audible.json").write_text(json.dumps({"asin": MOSS_WITH_SUMMARY["asin"]}))
+    (folder / "metadata.json").write_text('{"title": "hand-edited"}')
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=True)
+    assert f"SKIP (exists, metadata kept): {dest}" in log
+    _failing_sidecars(monkeypatch, folder.name)
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=True)
+    assert f"SKIP (exists, metadata failed): {dest}" in log and organizer.failures(log)
+
+
+def test_replace_never_overwrites_on_a_sidecar_alone(tmp_path, monkeypatch):
+    """A sidecar names the folder, not the file: an untagged file there may
+    be anything, so --redownload leaves it and says so."""
+    src = _book(tmp_path / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = tmp_path / entries[0].dir
+    there = _book(folder / entries[0].m4b_name, b"untagged")
+    (folder / "audible.json").write_text(json.dumps({"asin": MOSS_WITH_SUMMARY["asin"]}))
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: None)
+
+    log = organizer.apply_plan(entries, tmp_path, None, write_cover=False, copy=False, replace=True)
+    assert there.read_bytes() == b"untagged" and src.read_bytes() == b"fresh"
+    warned = [line for line in log if line.startswith(organizer.WARNED)]
+    assert len(warned) == 1 and "not replaced: couldn't confirm the file there is this book" in warned[0]
+    assert warned[0] in organizer.problems(log)
+
+
+def test_replace_leaves_a_different_tagged_book_at_the_destination_untouched(tmp_path, monkeypatch):
+    src = _book(tmp_path / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = tmp_path / entries[0].dir
+    other = _book(folder / entries[0].m4b_name, b"another book")
+    # even a sidecar naming this book doesn't outweigh the file's own tag
+    (folder / "audible.json").write_text(json.dumps({"asin": MOSS_WITH_SUMMARY["asin"]}))
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: "B000000002" if p == other else None)
+
+    log = organizer.apply_plan(entries, tmp_path, None, write_cover=False, copy=False, replace=True)
+    assert other.read_bytes() == b"another book"
+    assert json.loads((folder / "audible.json").read_text()) == {"asin": MOSS_WITH_SUMMARY["asin"]}
+    placed = tmp_path / entries[0].dir / entries[0].m4b_name
+    assert entries[0].why == "asin (folder taken)" and placed.read_bytes() == b"fresh"
+    assert organizer.failures(log) == []
+
+
+def test_replace_finds_the_old_copy_filed_under_a_narrator_folder(tmp_path, monkeypatch):
+    """--redownload --organize wrote a second copy at the planned path when
+    the old one had been filed under a narrator (or year) folder."""
+    src = _book(tmp_path / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    elsewhere = tmp_path / entries[0].author / f"{entries[0].base} (Some Narrator)"
+    old = _book(elsewhere / f"{entries[0].base} (Some Narrator).m4b", b"old")
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: MOSS_WITH_SUMMARY["asin"] if p in (old, src) else None)
+
+    log = organizer.apply_plan(entries, tmp_path, None, write_cover=False, copy=False, replace=True)
+    assert old.read_bytes() == b"fresh" and not src.exists()
+    assert not (tmp_path / entries[0].dir).exists()
+    assert _meta(elsewhere)["title"] == "Mossflower"
+    assert log[-1] == f"{old.relative_to(tmp_path).as_posix()} (replaced the copy already there)"
+
+
+def test_a_cross_drive_move_whose_original_cant_be_removed_is_placed_with_a_warning(tmp_path, monkeypatch):
+    entries, moss, redwall = _two_books(tmp_path)
+    monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
+    real_unlink = Path.unlink
+
+    def stuck(self, *a, **k):
+        if self == moss.src:
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", stuck)
+
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=False)
+    assert organizer.failures(log) == [] and organizer.skipped_count(log) == 0
+    warned = [line for line in log if line.startswith(organizer.WARNED)]
+    assert len(warned) == 1 and "original couldn't be removed" in warned[0]
+    assert (tmp_path / "lib" / moss.dir / moss.m4b_name).exists() and moss.src.exists()
+    assert _meta(tmp_path / "lib" / moss.dir)["title"] == "Mossflower"
+    assert not redwall.src.exists()
+
+
+def _snapshot(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def test_replace_leaves_an_old_copy_that_shares_a_folder_with_other_books(tmp_path, monkeypatch):
+    """A flat Author/ folder with two books and the other book's sidecars:
+    replacing in place there would overwrite that book's metadata and cover."""
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    lib = tmp_path / "lib"
+    flat = lib / entries[0].author
+    old = _book(flat / "Mossflower.m4b", b"old")
+    other = _book(flat / "Redwall.m4b", b"another book")
+    absmeta.write_sidecars(flat, dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall"))
+    _book(flat / "cover.jpg", b"redwall cover")
+    tags = {old: MOSS_WITH_SUMMARY["asin"], other: "B000000002"}
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: tags.get(p))
+    before = _snapshot(lib)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
+    assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
+    assert log == [f"{organizer.WARNED}old copy at {entries[0].author}/Mossflower.m4b shares a folder with other "
+                   f"books; not replaced (the new download stays at {src})"]
+    assert organizer.failures(log) == [] and log[0] in organizer.problems(log)
+
+
+def test_replace_leaves_a_book_filed_twice_and_names_both_copies(tmp_path, monkeypatch):
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    lib = tmp_path / "lib"
+    a = _book(lib / entries[0].dir / entries[0].m4b_name, b"old a")
+    b = _book(lib / entries[0].author / "Mossflower (Narrator)" / "Mossflower.m4b", b"old b")
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: MOSS_WITH_SUMMARY["asin"] if p in (a, b) else None)
+    before = _snapshot(lib)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False, replace=True)
+    assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
+    assert len(log) == 1 and log[0].startswith(organizer.WARNED) and "2 copies" in log[0]
+    assert a.relative_to(lib).as_posix() in log[0] and b.relative_to(lib).as_posix() in log[0]
+
+
+def test_replace_uses_the_one_copy_in_its_own_folder_and_warns_about_the_shared_one(tmp_path, monkeypatch):
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    lib = tmp_path / "lib"
+    own = _book(lib / entries[0].dir / entries[0].m4b_name, b"old")
+    shared = _book(lib / "Mixed" / "Mossflower.m4b", b"old shared")
+    other = _book(lib / "Mixed" / "Redwall.m4b", b"another book")
+    tags = {own: MOSS_WITH_SUMMARY["asin"], shared: MOSS_WITH_SUMMARY["asin"], other: "B000000002"}
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: tags.get(p))
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False, replace=True)
+    assert own.read_bytes() == b"fresh" and not src.exists()
+    assert shared.read_bytes() == b"old shared" and other.read_bytes() == b"another book"
+    assert log[0].startswith(organizer.WARNED) and "Mixed/Mossflower.m4b shares a folder" in log[0]
+    assert log[-1] == f"{entries[0].dir}/{entries[0].m4b_name} (replaced the copy already there)"
+
+
+def test_organized_copies_skips_the_batchs_own_downloads_inside_the_out_tree(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    old = _book(lib / "Brian Jacques" / "Mossflower" / "Mossflower.m4b", b"old")
+    fresh = _book(lib / "downloads" / "Mossflower_B000000001.m4b", b"fresh")
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: "B000000001")
+    assert organizer.organized_copies(lib, {"B000000001"}) == {"B000000001": [old, fresh]}
+    assert organizer.organized_copies(lib, {"B000000001"}, exclude=[fresh]) == {"B000000001": [old]}
+
+
+def test_replace_ignores_a_download_that_sits_inside_the_out_tree(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    src = _book(lib / "0-downloads" / "Mossflower.m4b", b"fresh")  # listed before the old copy
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    old = _book(lib / entries[0].dir / entries[0].m4b_name, b"old")
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: MOSS_WITH_SUMMARY["asin"] if p in (old, src) else None)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False, replace=True)
+    assert old.read_bytes() == b"fresh" and not src.exists()
+    assert log == [f"{entries[0].dir}/{entries[0].m4b_name} (replaced the copy already there)"]
+
+
+def test_replace_leaves_a_copy_beside_another_books_mp3_and_sidecars(tmp_path, monkeypatch):
+    """The folder's only .m4b is this book, but its sidecars are another
+    book's (an mp3 one): replacing there overwrote that book's audible.json."""
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    asin = MOSS_WITH_SUMMARY["asin"]
+    entries = organizer.plan({asin: MOSS_WITH_SUMMARY}, {src: asin}, {})
+    lib = tmp_path / "lib"
+    folder = lib / entries[0].author / "Shelf"
+    old = _book(folder / f"Mossflower_{asin}.m4b", b"old")
+    _book(folder / "Redwall 01.mp3", b"redwall audio")
+    absmeta.write_sidecars(folder, dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall"))
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: asin if p == old else None)
+    before = _snapshot(lib)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
+    assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
+    assert len(log) == 1 and log[0].startswith(organizer.WARNED) and "shares a folder with other books" in log[0]
+
+
+def test_replace_leaves_a_copy_whose_folder_has_a_subfolder(tmp_path, monkeypatch):
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    asin = MOSS_WITH_SUMMARY["asin"]
+    entries = organizer.plan({asin: MOSS_WITH_SUMMARY}, {src: asin}, {})
+    lib = tmp_path / "lib"
+    old = _book(lib / entries[0].author / "Mossflower.m4b", b"old")
+    _book(lib / entries[0].author / "Redwall" / "01.mp3", b"redwall audio")
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: asin if p == old else None)
+    before = _snapshot(lib)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
+    assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
+    assert len(log) == 1 and log[0].startswith(organizer.WARNED) and "shares a folder with other books" in log[0]

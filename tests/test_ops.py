@@ -58,10 +58,19 @@ def test_fetch_pdfs_counts_each_outcome(tmp_path, monkeypatch):
     assert (tmp_path / "pdfs").is_dir()
 
 
+class _Ask:
+    def __init__(self, value):
+        self.value = value
+
+    def ask(self):
+        return self.value
+
+
 def _menu_answers(monkeypatch, texts, confirms):
+    """Answer the questionary prompts; None is a Ctrl-C."""
     texts, confirms = iter(texts), iter(confirms)
-    monkeypatch.setattr(interactive, "_text", lambda *a, **k: next(texts))
-    monkeypatch.setattr(interactive, "_confirm", lambda *a, **k: next(confirms))
+    monkeypatch.setattr(interactive.questionary, "text", lambda *a, **k: _Ask(next(texts)))
+    monkeypatch.setattr(interactive.questionary, "confirm", lambda *a, **k: _Ask(next(confirms)))
 
 
 def test_menu_enrich_lists_unmatched_files_like_the_cli(tmp_path, monkeypatch, capsys):
@@ -98,8 +107,9 @@ def test_menu_import_is_one_flow_for_first_run_and_account(tmp_path, monkeypatch
     _menu_answers(monkeypatch, [""], [])
     assert interactive._menu_import("p") is False
     _menu_answers(monkeypatch, [str(tmp_path / "auth.txt")], [None])
-    with pytest.raises(auth_mod.AuthError, match="cancelled"):
+    with pytest.raises(KeyboardInterrupt):
         interactive._menu_import("p")
+    assert len(seen) == 1
 
 
 def test_metadata_renderer_names_the_files_it_kept(tmp_path, capsys):
@@ -109,3 +119,32 @@ def test_metadata_renderer_names_the_files_it_kept(tmp_path, capsys):
     out = " ".join(capsys.readouterr().out.split())
     assert "7 metadata.json file(s)" in out and "use --force to replace" in out and "(+2 more)" in out
     assert str(Path("b0") / "metadata.json") in out
+
+
+def test_metadata_renderer_says_a_book_folder_with_subfolders_is_skipped(tmp_path, capsys):
+    result = ops.MetadataResult(targets=[], unmatched=[], mixed=[tmp_path], written=0, kept=[])
+    ui.render_metadata(result, tmp_path, kept_hint="use --force to replace", enrich_hint="run enrich first")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "skipped 1 folder(s)" in out and "Extras/ subfolder" in out and "unmatched .m4b" in out
+
+
+def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monkeypatch):
+    """ops.m4b_files picked up macOS's ._Book.m4b companions and ignored
+    Book.M4B; every listing of books now goes through utils.m4b_files."""
+    from stacks import audit, utils
+    for name in ["a.m4b", "B.M4B", "._a.m4b", ".hidden.m4b", "notes.txt",
+                 "Author/Book/c_B000000003.M4b", "Author/Book/._c_B000000003.M4b", ".stacks-x/d.m4b"]:
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    (tmp_path / "folder.m4b").mkdir()
+    assert [p.name for p in ops.m4b_files(tmp_path)] == ["B.M4B", "a.m4b"]
+    deep = ["c_B000000003.M4b", "B.M4B", "a.m4b"]
+    assert [p.name for p in utils.m4b_files(tmp_path, recursive=True)] == deep
+    monkeypatch.setattr(audit, "inspect", lambda p: {"file": p.name})
+    assert [r["file"] for r in audit.audit_dir(tmp_path)] == deep
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: None)
+    assert organizer.asins_on_disk([tmp_path]) == {"B000000003": tmp_path / "Author/Book/c_B000000003.M4b"}
+    targets, unmatched, mixed = organizer.sidecar_targets(tmp_path, {"B000000003": BOOK})
+    assert targets == [(tmp_path / "Author/Book", BOOK)]
+    assert sorted(p.name for p in unmatched) == ["B.M4B", "a.m4b"]

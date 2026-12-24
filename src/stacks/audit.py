@@ -11,6 +11,11 @@ from pathlib import Path
 
 from mutagen.mp4 import MP4
 
+# PROBE_TIMEOUT_S: ffprobe reads only headers; longer is a hung process (a
+# stalled network mount, a crafted file), and one file must not stall the audit.
+from .downloader import PROBE_TIMEOUT_S, ffprobe
+from .utils import m4b_files
+
 KNOWN = [
     ("\xa9nam", "title"), ("\xa9ART", "artist"), ("aART", "albumartist"),
     ("\xa9alb", "album"), ("\xa9wrt", "narrator/composer"), ("\xa9day", "date"),
@@ -20,17 +25,9 @@ KNOWN = [
 ]
 
 
-#: ffprobe reads only headers; longer than this is a hung process (a stalled
-#: network mount, a crafted file), and one file must not stall the audit.
-PROBE_TIMEOUT_S = 120
-
-
 def _ffprobe(p: Path) -> dict:
     try:
-        r = subprocess.run(
-            ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
-            capture_output=True, text=True, errors="replace", timeout=PROBE_TIMEOUT_S,
-        )
+        r = ffprobe(p, "-of", "json", "-show_format", "-show_streams", "-show_chapters")
     except OSError as e:  # ffprobe not installed
         return {"_error": f"ffprobe unavailable: {e.strerror or e}"}
     except subprocess.TimeoutExpired:
@@ -102,8 +99,7 @@ def _inspect(p: Path) -> dict:
 
 def audit_dir(directory: Path, workers: int = 6) -> list[dict]:
     # recursive: an organized library is <root>/<Author>/<Book>/<Book>.m4b
-    files = sorted(p for p in directory.rglob("*.m4b")
-                   if not any(part.startswith(".") for part in p.relative_to(directory).parts))
+    files = m4b_files(directory, recursive=True)
     with ThreadPoolExecutor(workers) as ex:
         return list(ex.map(inspect, files))
 

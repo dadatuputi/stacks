@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import api, audit as audit_mod, matcher, organizer, tagger
+from . import api, audit as audit_mod, matcher, organizer, tagger, utils
 
 #: Called once per item processed, to advance a progress bar.
 Tick = Optional[Callable[[], None]]
@@ -59,8 +59,8 @@ class EnrichResult:
 
 def m4b_files(directory: Path) -> list[Path]:
     """The ``.m4b`` files directly in ``directory`` (enrich and organize work
-    on one folder, not a tree)."""
-    return sorted(Path(directory).glob("*.m4b"))
+    on one folder, not a tree); see :func:`utils.m4b_files`."""
+    return utils.m4b_files(directory)
 
 
 def enrich(files: list[Path], items: list[dict], opts: tagger.TagOptions, on_item: Tick = None) -> EnrichResult:
@@ -123,8 +123,10 @@ class OrganizeResult:
 
 
 def apply_organize(entries: list[organizer.PlanEntry], out_root: Path, pdf_dir: Optional[Path], *,
-                   write_cover: bool = True, copy: bool = False, force: bool = False) -> OrganizeResult:
-    log = organizer.apply_plan(entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force)
+                   write_cover: bool = True, copy: bool = False, force: bool = False,
+                   replace: bool = False) -> OrganizeResult:
+    log = organizer.apply_plan(entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force,
+                               replace=replace)
     return OrganizeResult(entries, log)
 
 

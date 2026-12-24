@@ -119,7 +119,7 @@ def test_leaving_a_series_clears_its_atoms(tmp_path):
     book = tmp_path / "b.m4b"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
                     "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
-    item = {"asin": "B1", "title": "T", "subtitle": "Sub", "authors": [{"name": "A"}],
+    item = {"asin": "B000000001", "title": "T", "subtitle": "Sub", "authors": [{"name": "A"}],
             "series": [{"title": "Foo", "sequence": "3"}]}
     opts = tagger.TagOptions(covers=False)
     tagger.stamp(book, item, opts)
@@ -154,7 +154,7 @@ def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch):
     f.tags["covr"] = [MP4Cover(png(b"old"), imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
     monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(b"new"), (100, 100)))
-    item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
+    item = {"asin": "B000000001", "title": "T", "authors": [{"name": "A"}]}
 
     tagger.stamp(book, item, tagger.TagOptions())
     assert bytes(MP4(book).tags["covr"][0]).endswith(b"old")
@@ -174,7 +174,7 @@ def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch):
     f.tags["covr"] = [MP4Cover(png(3000, b"custom"), imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
     monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), (2400, 2400)))
-    item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
+    item = {"asin": "B000000001", "title": "T", "authors": [{"name": "A"}]}
 
     changed = tagger.stamp(book, item, tagger.TagOptions(force=True))
     assert bytes(MP4(book).tags["covr"][0]).endswith(b"custom")

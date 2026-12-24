@@ -35,12 +35,12 @@ def test_label_for_includes_author_and_title():
 
 
 DUNES = [
-    {"asin": "B3", "title": "Dune Messiah", "authors": [{"name": "Frank Herbert"}]},
-    {"asin": "B1", "title": "Children of Dune", "authors": [{"name": "Frank Herbert"}]},
-    {"asin": "B2", "title": "Dune", "authors": [{"name": "Frank Herbert"}]},
-    {"asin": "B4", "title": "Something", "series": [{"title": "Dune Saga"}], "authors": [{"name": "X"}]},
+    {"asin": "B000000003", "title": "Dune Messiah", "authors": [{"name": "Frank Herbert"}]},
+    {"asin": "B000000001", "title": "Children of Dune", "authors": [{"name": "Frank Herbert"}]},
+    {"asin": "B000000002", "title": "Dune", "authors": [{"name": "Frank Herbert"}]},
+    {"asin": "B000000004", "title": "Something", "series": [{"title": "Dune Saga"}], "authors": [{"name": "X"}]},
 ]
 
 
 def test_search_ranks_exact_then_prefix_then_contains():
-    assert [i["asin"] for i in catalog.search_items(DUNES, "dune")] == ["B2", "B3", "B1", "B4"]
+    assert [i["asin"] for i in catalog.search_items(DUNES, "dune")] == ["B000000002", "B000000003", "B000000001", "B000000004"]

@@ -18,7 +18,9 @@ import tempfile
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
+
+import httpx
 
 #: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
 #: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
@@ -47,7 +49,7 @@ ROLE_SUFFIX = re.compile(
 ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
 
 
-ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
+ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.[mM]4[bB]$")
 
 
 def valid_asin(value: Any, *, strip: bool = False) -> Optional[str]:
@@ -113,10 +115,11 @@ def strip_html(s: str | None) -> str:
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
-#: Stripped from path components by :func:`sanitize`: the bidi embeddings,
-#: overrides and isolates, LRM/RLM/ALM, and the zero-width space, word
-#: joiner and BOM.
-_INVISIBLE = frozenset(
+#: Stripped from path components by :func:`sanitize` and from terminal output
+#: by ``ui.strip_control``: the bidi embeddings, overrides and isolates,
+#: LRM/RLM/ALM, and the zero-width space, word joiner and BOM. Any of them can
+#: make text display other than it reads (U+202E shows a name reversed).
+INVISIBLE = frozenset(
     [chr(c) for c in range(0x202A, 0x202F)] + [chr(c) for c in range(0x2066, 0x206A)]
     + ["\u200e", "\u200f", "\u061c", "\u200b", "\u2060", "\ufeff"]
 )
@@ -133,7 +136,7 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     # name display reversed (U+202E), and invisible spaces/BOM. Not every
     # format (Cf) character: ZWNJ/ZWJ are real spelling in Persian and Indic
     # scripts and in emoji sequences, and a soft hyphen is harmless.
-    s = "".join(c for c in s if c not in _INVISIBLE and unicodedata.category(c) != "Cc")
+    s = "".join(c for c in s if c not in INVISIBLE and unicodedata.category(c) != "Cc")
     s = re.sub(r"\s*:\s*", " - ", s)
     s = re.sub(r"[*<>|]", "-", s)
     s = re.sub(r"\s*-\s*-\s*", " - ", s)
@@ -224,6 +227,26 @@ def human_duration(seconds: float) -> str:
     if m:
         return f"{m}m {s}s"
     return f"{s}s"
+
+
+# ------------------------------------------------------------ finding books
+
+
+def m4b_files(root: Path, recursive: bool = False) -> list[Path]:
+    """The ``.m4b`` files in ``root`` (and, with ``recursive``, its
+    subfolders), sorted; every command that looks for books lists them here.
+
+    The suffix matches in any case (``.M4B``). A name starting with a dot is
+    skipped, file or folder: macOS's AppleDouble ``._Book.m4b`` companions
+    are metadata, not audio, and stacks' own ``.stacks-*`` scratch folders
+    hold partial downloads. Symlinked folders are not followed (no loops);
+    a symlinked file is listed, even a broken one, so a caller can report it."""
+    root = Path(root)
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".")) if recursive else []
+        found += [Path(dirpath) / f for f in filenames if not f.startswith(".") and f.lower().endswith(".m4b")]
+    return sorted(found)
 
 
 # ------------------------------------------------------------ release dates
@@ -406,3 +429,22 @@ def read_json(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Any:
         return json.loads(raw.decode("utf-8"))
     except ValueError:
         return None
+
+
+# ------------------------------------------------------------ https only
+
+
+def https_client(error: Callable[[str], BaseException], **kw: Any) -> httpx.Client:
+    """An ``httpx.Client`` that follows redirects but refuses every request
+    that isn't https before it is sent. httpx runs request hooks for each
+    hop, so a redirect to ``http://`` is stopped too, and a signed URL or a
+    cookie never goes out in cleartext. The refusal is ``error(message)``,
+    so each caller keeps its own exception type; the message names only the
+    host, never the URL (Audible's are signed, bearer-style links). ``kw``
+    goes to ``httpx.Client`` (timeout, headers, cookies, a test transport)."""
+
+    def require_https(request: httpx.Request) -> None:
+        if request.url.scheme != "https":
+            raise error(f"refusing a non-https URL (host {request.url.host or '?'})")
+
+    return httpx.Client(follow_redirects=True, event_hooks={"request": [require_https]}, **kw)

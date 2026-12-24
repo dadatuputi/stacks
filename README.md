@@ -42,6 +42,12 @@ your Audible library, downloaded · decrypted · tagged · shelved
   and removes everything. The Audible rating is now stored as
   `AUDIBLE_RATING`; the old `RATING` atom stacks wrote is removed on the next
   run, and a `RATING` from another tool is left alone.
+  Enrich edits each file in place, with no copy kept. When the new tags
+  don't fit in the room the file has for them, the tagging library
+  ([mutagen](https://mutagen.readthedocs.io/)) moves the audio further into
+  the file to make space, and a crash or power cut during that move can leave
+  the book damaged. Back up files you have no other copy of before you enrich
+  them; a book downloaded with stacks can be downloaded again.
 - **Organize** — lays files out as `Author/Author - Title/`, resolving
   same-author/same-title collisions with a narrator → year → ASIN ladder and
   merging author-name variants (`J.R.R. Tolkien` / `J. R. R. Tolkien`) through
@@ -66,7 +72,8 @@ is a layer on top.
   Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
   (its `-audible_key`/`-audible_iv` options); a build without them still
   copies the encrypted audio into a file that looks valid but won't play.
-  `stacks doctor` checks your ffmpeg for AAXC support.
+  `stacks doctor` checks your ffmpeg for AAXC support. ffprobe, which comes
+  with ffmpeg, must be on `PATH` too: every download is checked with it.
 
 ## Install
 
@@ -136,7 +143,13 @@ subfolder of the download folder, or under a folder passed with
 (read from the book folder's `audible.json`, the file's ASIN tag, or its
 filename). Books moved into `Author/Title/` folders are therefore not fetched
 again. `--redownload` turns the check off and replaces the existing file, for
-example to repair a broken download.
+example to repair a broken download. With `--organize`, the fresh file then
+replaces the organized copy in the download folder, wherever it was filed
+(a narrator, year or `[ASIN]` folder too), but only a copy whose own ASIN tag
+or filename names the book. A copy is left alone, with a `WARN` line, and
+the fresh download stays in the download folder, when only a sidecar vouches
+for it, when its folder also holds another book (another book's `.m4b` or
+sidecars, or a subfolder), or when the book is filed more than once.
 
 `stacks auth login` won't replace an existing login for a profile, since that
 would leave the old device registered with Amazon. Run `stacks auth logout`
@@ -154,7 +167,8 @@ in these cases:
 |---|---|
 | `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
 | `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
-| `organize` | no file matched a book in the library; with `--apply`, a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `organize` | no file matched a book in the library; with `--apply`, a book couldn't be moved or copied into place, or a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `auth status` | a saved login exists but can't be opened (a mistyped password, a damaged file) |
 | `auth logout` | the device couldn't be deregistered (or the auth file couldn't be opened), so the auth file was kept; `--keep-device` just deletes it |
 | `metadata` | no `.m4b` file under the folder matched a book in the library; a book folder's sidecars couldn't be written |
 | `pdfs` | a companion PDF failed to download |
@@ -173,6 +187,11 @@ couldn't match to a book, files that `organize` or `metadata` couldn't match
 while others did match, books `organize` left in place because their
 destination holds another book (`SKIP` lines), a `metadata.json` kept because
 it differs from what stacks last wrote (`KEPT` lines; `--force` replaces it),
+a book placed without its cover image or companion PDF because that file
+couldn't be written, a book placed whose original couldn't be removed after a
+move across drives, an organized copy `--redownload` didn't replace because
+stacks couldn't confirm the file there is the book, because it shares a folder
+with other books, or because the book is filed more than once (`WARN` lines),
 and files that `audit` couldn't read.
 
 ### Sign-in verification codes
@@ -221,7 +240,7 @@ Two details of that mapping are worth knowing:
   than guessed at.
 
 Both files are written by `stacks organize`, and by `stacks metadata <folder>`
-for a library that is already laid out:
+for a library that is already laid out (or one book's folder in it):
 
 ```bash
 stacks metadata ~/Library    # refresh the sidecars in place, no files moved
@@ -244,7 +263,6 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
 | `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
-| `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
 
 Settings that are missing take their defaults. A value of the wrong type in
@@ -269,7 +287,7 @@ Check it for file paths and book titles before you share it.
 ### Multiple accounts
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
-than `default` keeps its own library and chapter cache under
+than `default` keeps its own library cache under
 `cache/profile-<name>/`, so two accounts never overwrite each other's library.
 
 Older versions also cached the account's activation bytes in

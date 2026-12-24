@@ -180,14 +180,29 @@ def test_pdf_part_never_follows_a_planted_symlink(tmp_path, monkeypatch):
     assert not (tmp_path / "b.pdf.part").exists()
 
 
-def test_chapter_cache_write_replaces_a_symlink_not_its_target(tmp_path, monkeypatch):
-    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
+def test_fetch_chapters_asks_audible_every_time():
+    """There was a chapters.json cache that fetch_chapters read on every
+    call but nothing ever wrote."""
+    calls = []
 
-    cache = config.chapters_cache_file()
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    victim = tmp_path / "victim"
-    victim.write_text("precious")
-    cache.symlink_to(victim)
-    api.save_chapters_cache({"B1": {"chapter_info": {}}})
-    assert victim.read_text() == "precious"
-    assert not cache.is_symlink() and json.loads(cache.read_text()) == {"B1": {"chapter_info": {}}}
+    class Client:
+        def get(self, path, **kw):
+            calls.append((path, kw["chapter_titles_type"]))
+            return {"content_metadata": {"chapter_info": {"chapters": []}}}
+    for _ in range(2):
+        assert api.fetch_chapters(Client(), "B000000001") == {"chapter_info": {"chapters": []}}
+    assert calls == [("1.0/content/B000000001/metadata", "Flat")] * 2
+
+
+def test_every_http_client_is_https_only_and_keeps_its_error_type():
+    """api, downloader and tagger used to build their https-only clients by
+    hand; they now share utils.https_client, each with its own error."""
+    from stacks import downloader, tagger, utils
+    seen = []
+    transport = httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200))
+    for client, err in [(utils.https_client(api._PdfRefused, transport=transport), api._PdfRefused),
+                        (downloader._http_client(transport=transport), downloader.DownloadError),
+                        (tagger._cover_client(transport=transport), httpx.UnsupportedProtocol)]:
+        with client, pytest.raises(err, match=r"host example\.net"):
+            client.get("http://example.net/x?sig=SECRET")
+    assert seen == []

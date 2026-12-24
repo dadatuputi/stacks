@@ -118,9 +118,12 @@ def check_ffmpeg(
         )
     version = parse_ffmpeg_version(capture(["ffmpeg", "-version"])) or "unknown version"
     if not ffmpeg_has_aaxc(capture(["ffmpeg", "-hide_banner", "-h", "demuxer=mov"])):
+        # Audible serves AAXC for every modern download, so this ffmpeg can't
+        # decrypt any of them: a failure, not a warning.
         return Check(
-            "ffmpeg", "warn", f"{version} at {path} — no Audible AAXC decrypt support",
-            hint="this build lacks the `-audible_key` demuxer option; a standard ffmpeg from the last several years has it",
+            "ffmpeg", "fail", f"{version} at {path} — no Audible AAXC decrypt support",
+            hint="this build lacks the `-audible_key` demuxer option, so downloads can't be decrypted; "
+                 "a standard ffmpeg from the last several years has it",
         )
     return Check("ffmpeg", "ok", f"{version} at {path}, AAXC decrypt supported")
 
@@ -129,8 +132,9 @@ def check_ffprobe(which: Callable[[str], Optional[str]] = shutil.which) -> Check
     path = which("ffprobe")
     if not path:
         return Check(
-            "ffprobe", "warn", "not found on PATH",
-            hint="ships with ffmpeg — needed by `stacks audit`, chapter checks and enrich's runtime matching; download still works without it",
+            "ffprobe", "fail", "not found on PATH",
+            hint="ships with ffmpeg — every download is checked with it after decrypting, so downloads fail "
+                 "without it; `stacks audit` needs it too",
         )
     return Check("ffprobe", "ok", f"found at {path}")
 
@@ -203,22 +207,21 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
 
 
 def check_library_cache(path: Path, now: Optional[float] = None,
-                        loader: Callable[[Path], list] = None) -> Check:
+                        loader: Optional[Callable[[Path], Optional[list]]] = None) -> Check:
+    """``loader`` reads the cache the way every command does
+    (``api.load_cached_library``): None means unusable."""
     if not path.exists():
         return Check(
             "library cache", "warn", "not synced yet",
             hint="run `stacks library sync` (download will also fetch it on first use)",
         )
     now = time.time() if now is None else now
-    try:
-        if loader is None:
-            import json
-            items = json.loads(path.read_text()).get("items", [])
-        else:
-            items = loader(path)
-    except Exception as e:  # noqa: BLE001
+    if loader is None:
+        from .api import load_cached_library as loader
+    items = loader(path)
+    if items is None:
         return Check(
-            "library cache", "warn", f"present but unreadable ({str(e)[:60]})",
+            "library cache", "warn", "present but unreadable or damaged",
             hint="re-run `stacks library sync` to rebuild it",
         )
     when = _staleness(path.stat().st_mtime, now)

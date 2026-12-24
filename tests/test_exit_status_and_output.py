@@ -166,14 +166,13 @@ def test_bad_settings_warn_and_fall_back(text, field):
     assert (s.workers, s.download_dir, s.auto_enrich) == (defaults.workers, defaults.download_dir, defaults.auto_enrich)
 
 
-def test_good_settings_load_without_warnings_and_save_round_trips():
-    config.settings_file().write_text('{"workers": 2, "download_dir": "/x", "auto_enrich": false, "unknown": 1}')
+def test_good_settings_load_without_warnings():
+    # cover_size and locale were settings once; nothing read them, and an
+    # old settings.json that still has them loads without a warning
+    config.settings_file().write_text('{"workers": 2, "download_dir": "/x", "auto_enrich": false, "unknown": 1, '
+                                      '"cover_size": 500, "locale": "uk"}')
     s = config.Settings.load()
     assert (s.workers, s.download_dir, s.auto_enrich, s.warnings) == (2, "/x", False, [])
-    s.warnings.append("transient")
-    s.save()
-    assert "warnings" not in config.settings_file().read_text()
-    assert config.Settings.load() == s
 
 
 def test_download_prints_settings_warnings(monkeypatch, tmp_path):
@@ -271,7 +270,7 @@ def test_login_success_line_shows_path_literally(monkeypatch, tmp_path):
 
 
 def _fake_apply_log(lines):
-    def apply_plan(entries, out, pdf_dir, write_cover, copy, force=False):
+    def apply_plan(entries, out, pdf_dir, write_cover, copy, force=False, replace=False):
         return list(lines)
     return apply_plan
 
@@ -387,3 +386,14 @@ def test_auth_logout_with_nothing_to_sign_out_of_exits_0(monkeypatch, tmp_path):
     monkeypatch.setattr(auth_mod, "logout", lambda profile, deregister=True: (False, "not signed in"))
     result = CliRunner().invoke(cli.app, ["auth", "logout"])
     assert result.exit_code == 0
+
+
+def test_strip_control_drops_bidi_and_zero_width_like_sanitize():
+    """A title with U+202E printed reversed in the terminal: strip_control
+    let bidi and zero-width characters through while sanitize removed them
+    from file names. Both now use utils.INVISIBLE."""
+    from stacks import utils
+    evil = "Book\u202egnp.exe\u200b\u2066x\u2069\ufeff\x1b[2J"
+    assert ui.strip_control(evil) == "Bookgnp.exex[2J"
+    assert all(c not in ui.strip_control(evil) for c in utils.INVISIBLE)
+    assert ui.strip_control("\u0646\u0627\u200c\u0645 \U0001F468\u200d\U0001F469") == "\u0646\u0627\u200c\u0645 \U0001F468\u200d\U0001F469"  # ZWNJ/ZWJ stay

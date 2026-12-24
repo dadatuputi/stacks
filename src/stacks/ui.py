@@ -30,6 +30,7 @@ from rich.theme import Theme
 from rich.traceback import Traceback
 
 from .doctor import worst_status
+from .utils import INVISIBLE
 
 THEME = {
     "accent": "bold #7dd3fc",
@@ -46,13 +47,17 @@ console = Console(theme=Theme(THEME), highlight=False)
 # C0 and C1 control characters, and DEL, minus tab and newline. Rich drops only
 # a few of these itself (BEL, BS, VT, FF, CR); ESC and CSI would otherwise
 # reach the terminal and let a crafted title or file name clear the screen,
-# move the cursor or rewrite earlier output.
-_CONTROL = dict.fromkeys(c for c in [*range(0x20), *range(0x7F, 0xA0)] if c not in (0x09, 0x0A))
+# move the cursor or rewrite earlier output. Plus the same bidi and
+# zero-width characters sanitize() keeps out of file names, which would let
+# a title display other than it reads.
+_CONTROL = dict.fromkeys([*(c for c in [*range(0x20), *range(0x7F, 0xA0)] if c not in (0x09, 0x0A)),
+                          *map(ord, INVISIBLE)])
 
 
 def strip_control(s) -> str:
-    """``str(s)`` without terminal control characters, for text Rich prints
-    literally (``markup=False``, ``Text``, progress labels)."""
+    """``str(s)`` without terminal control characters or invisible bidi and
+    zero-width characters, for text Rich prints literally (``markup=False``,
+    ``Text``, progress labels)."""
     return str(s).translate(_CONTROL)
 
 
@@ -220,8 +225,9 @@ def render_organize_plan(entries) -> None:
 
 
 def render_organize(result, out_root) -> None:
-    """Skipped books and kept sidecars are warnings; a sidecar that couldn't
-    be written is a failure, so the summary line is an error then."""
+    """Skipped books, kept sidecars and a missing cover/PDF are warnings; a
+    book that couldn't be placed or a sidecar that couldn't be written is a
+    failure, so the summary line is an error then."""
     for line in result.problems:
         warn(plain(line))
     (error if result.failures else success)(f"organized {result.organized} book(s) into {plain(out_root)}")
@@ -234,8 +240,10 @@ def render_metadata(result, root, kept_hint: str, enrich_hint: str) -> None:
     for folder, reason in result.failed:
         warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
     if result.mixed:
-        warn(f"skipped {len(result.mixed)} folder(s) holding more than one book (organize them first): "
-             f"{_names(result.mixed)}")
+        warn(f"skipped {len(result.mixed)} folder(s) that hold, or may hold, more than one book: a folder with "
+             f"several books' .m4b files, or the folder you gave when it has subfolders or an unmatched .m4b "
+             f"(a book folder with only an Extras/ subfolder is skipped too, as a precaution; organize the books, "
+             f"or give each book's own folder): {_names(result.mixed)}")
     render_unmatched_files(result.unmatched, enrich_hint)
     if not result.targets:
         error(f"no matching .m4b files under {plain(root)}")
