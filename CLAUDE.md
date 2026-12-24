@@ -83,10 +83,24 @@ quickest real download to test with.
 ## Running tests
 
 ```bash
-pip install -e ".[dev]"
-pytest -q          # all offline; the ffmpeg round-trip tests skip if ffmpeg is absent
-python -m pyflakes src/stacks/*.py   # should be silent
+pip install --require-hashes -r requirements-dev.txt   # the lock CI installs
+pip install --no-deps -e .
+pytest -q -rs      # all offline; the ffmpeg round-trip tests skip if ffmpeg is absent
+ruff check . && ruff format --check .   # both silent; config in pyproject.toml
+mypy               # checks src; config in pyproject.toml
+deptry .           # no missing, unused or transitive-only imports
 ```
+
+CI fails on any skipped test, any ruff or mypy finding, and an unformatted
+file. `requirements-dev.txt` is pip-compile output from pyproject.toml; after
+changing a dependency, regenerate it with the command in README.md
+("Development"), from Python 3.11.
+
+Typing notes: mypy follows `audible` as untyped (its `Client.get`/`post`
+annotate `**kwargs` as `dict[str, Any]`, so every query parameter would be
+an error), and mutagen declares `FileType.tags = None`, so go through
+`utils.mp4_tags` to get a file's tags. There is no `py.typed`: stacks is a
+CLI, not a library.
 
 ## Audiobookshelf sidecars (2026-08-27)
 
