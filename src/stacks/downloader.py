@@ -233,34 +233,47 @@ def _run_ffmpeg(args: list[str]) -> None:
         raise DownloadError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
 
 
+def _input(path: Path, fmt: Optional[str] = None) -> list[str]:
+    """ffmpeg input options for a local file. ``-protocol_whitelist file``
+    stops a crafted container from making ffmpeg open other protocols
+    (http, a reference to another file over the network), and an absolute
+    path can never be read as an option or a ``proto:`` URL."""
+    return ["-protocol_whitelist", "file", *(["-f", fmt] if fmt else []), "-i", _abs(path)]
+
+
+def _abs(path: Path) -> str:
+    return str(Path(path).absolute())
+
+
 def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Path) -> None:
+    out = ["-c", "copy", "-f", "mp4", _abs(out_path)]
     if target.codec.upper() == "AAXC":
         if not (target.key and target.iv):
             raise DownloadError("AAXC download but no decryption key/iv resolved")
-        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, "-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+        _run_ffmpeg(["-audible_key", target.key, "-audible_iv", target.iv, *_input(raw_path, "mov"), *out])
     elif target.codec.upper().startswith("AAX"):
         if not target.activation_bytes:
             raise DownloadError("AAX download but no activation_bytes resolved")
-        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), "-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+        _run_ffmpeg(["-activation_bytes", str(target.activation_bytes), *_input(raw_path, "mov"), *out])
     else:
         # DRM-free fallback: normalize into an m4b container. MP4 accepts an
         # MP3 stream, so a stream copy "succeeds" for an MP3 book and yields
         # MP3-in-M4B, which many audiobook players reject: copy only AAC/ALAC.
         if _audio_codec(raw_path) in ("aac", "alac"):
             try:
-                _run_ffmpeg(["-i", str(raw_path), "-c", "copy", "-f", "mp4", str(out_path)])
+                _run_ffmpeg([*_input(raw_path), *out])
                 return
             except DownloadError:
                 pass
-        _run_ffmpeg(["-i", str(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", str(out_path)])
+        _run_ffmpeg([*_input(raw_path), "-vn", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", _abs(out_path)])
 
 
-def _audio_codec(path: Path) -> Optional[str]:
-    """The first audio stream's codec name, or None if ffprobe can't tell."""
+def _probe_audio(path: Path, field: str) -> Optional[str]:
+    """One field of the first audio stream, or None if ffprobe can't tell."""
     try:
         proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
-             "-of", "default=nw=1:nk=1", str(path)],
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
+             "-show_entries", f"stream={field}", "-of", "default=nw=1:nk=1", _abs(path)],
             capture_output=True, text=True,
         )
     except OSError:
@@ -268,10 +281,38 @@ def _audio_codec(path: Path) -> Optional[str]:
     return proc.stdout.strip().lower() or None
 
 
+def _audio_codec(path: Path) -> Optional[str]:
+    """The first audio stream's codec name, or None if ffprobe can't tell."""
+    return _probe_audio(path, "codec_name")
+
+
+#: Seconds of audio decoded to prove a decrypt worked.
+VERIFY_SECONDS = 30
+
+
+def _verify_decodes(path: Path) -> None:
+    """Prove the output is real audio, not a well-formed container around
+    still-encrypted bytes. A wrong key passes ffprobe (the container metadata
+    is intact) but decodes as errors or ~27-channel garbage, so decode the
+    first ``VERIFY_SECONDS`` and check the channel count."""
+    channels = _probe_audio(path, "channels")
+    if channels is None or not channels.isdigit():
+        raise DownloadError("decrypted file has no readable audio stream")
+    if int(channels) > 2:
+        raise DownloadError(f"decrypted audio has {channels} channels — the decryption key was likely wrong")
+    proc = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-t", str(VERIFY_SECONDS), *_input(path),
+         "-map", "0:a:0", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0 or proc.stderr.strip():
+        raise DownloadError(f"decrypted audio doesn't decode cleanly: {proc.stderr.strip()[-300:] or 'ffmpeg failed'}")
+
+
 def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-of", "json", "-show_chapters", str(path)],
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_chapters", _abs(path)],
             capture_output=True, text=True,
         )
         import json as _json
@@ -337,9 +378,9 @@ def _inject_chapters(path: Path, chapter_payload: dict) -> bool:
             meta_path.write_text(meta_text, encoding="utf-8")
             fixed = Path(td) / "fixed.m4b"
             _run_ffmpeg([
-                "-i", str(path), "-i", str(meta_path),
+                *_input(path), *_input(meta_path, "ffmetadata"),
                 "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
-                "-c", "copy", "-f", "mp4", str(fixed),
+                "-c", "copy", "-f", "mp4", _abs(fixed),
             ])
             shutil.copy2(fixed, path)
         return True
@@ -396,6 +437,7 @@ def download_one(
             _stream_to_file(target.url, raw_path, on_progress=on_progress, cancel=cancel)
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
+            _verify_decodes(tmp_out)
 
             if fix_chapters and not _has_titled_chapters(tmp_out):
                 try:

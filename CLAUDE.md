@@ -66,6 +66,9 @@ embedded cover art. Two real bugs surfaced and were fixed during that run:
 Regression-check a suspect decrypt by **decoding**, not probing: a bad decrypt
 passes `ffprobe` (container metadata is intact) but `ffmpeg -i file -t 10 -f
 null -` throws `channel element not allocated` / decodes as 27 channels.
+`downloader._verify_decodes` now does exactly this after every remux (decode
+the first 30 s, refuse errors or more than 2 channels), so a bad key fails the
+download instead of producing a garbage `.m4b`.
 
 Legacy true-AAX (voucher-less, `activation_bytes`) and DRM-free branches exist
 but haven't been exercised against a real file — no AAX-only titles were in the
