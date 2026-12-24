@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
+from bs4 import BeautifulSoup
+
 #: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
 #: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
 FF = "com.apple.iTunes"
@@ -81,9 +83,6 @@ def norm(s: str | None) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
 
 
-#: Something shaped like an HTML tag: ``<p>``, ``</b>``, ``<a href="x">``,
-#: ``<br/>``. A bare ``<`` followed by a space (``a < b``) is not one.
-_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
 _MAX_UNESCAPE = 5
 
 
@@ -100,17 +99,25 @@ def unescape_all(s: str) -> str:
 
 
 def strip_html(s: str | None) -> str:
-    """Markup to plain text.
+    """Markup to plain text, with BeautifulSoup's ``html.parser``.
 
     Entities are decoded until stable *first* (Audible summaries are
     sometimes double-encoded: ``&amp;amp;``, or a whole ``&lt;p&gt;`` tag
-    encoded as text), then tag-shaped markup is removed once. Decoding after
-    stripping would turn a literal ``a &lt; b and c &gt; d`` into ``a < b and
-    c > d`` and a second strip would then eat ``< b and c >``."""
-    s = unescape_all(s or "")
-    s = re.sub(r"<(br|/p|/div)\s*/?>", "\n", s, flags=re.I)
-    s = _TAG.sub("", s)
-    return re.sub(r"\n{3,}", "\n\n", s).strip()
+    encoded as text), then the result is parsed once. Decoding after parsing
+    would turn a literal ``a &lt; b and c &gt; d`` into ``a < b and c > d``
+    and a second parse could then read ``<b and c >`` as a tag. A ``<``
+    followed by a space is text to the parser, so the decoded comparison
+    survives the single parse.
+
+    ``<br>`` and the end of a ``<p>``/``<div>`` become line breaks; other
+    tags are dropped and their text kept. Comments and ``<script>``/
+    ``<style>`` contents are dropped entirely."""
+    soup = BeautifulSoup(unescape_all(s or ""), "html.parser")
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for block in soup.find_all(["p", "div"]):
+        block.append("\n")
+    return re.sub(r"\n{3,}", "\n\n", soup.get_text()).strip()
 
 
 #: Stripped from path components by :func:`sanitize`: the bidi embeddings,

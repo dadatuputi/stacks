@@ -12,10 +12,12 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from io import BytesIO
 from typing import Optional
 
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+from PIL import Image
 
 from .absmeta import names
 from .api import BROWSER_UA
@@ -56,27 +58,25 @@ def _freeform(tags, key: str, value, overwrite: bool = True) -> bool:
     return True
 
 
-def _image_size(data: bytes) -> Optional[tuple[int, int]]:
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big"))
-    if data[:2] == b"\xff\xd8":
-        i = 2
-        while i < len(data) - 9:
-            if data[i] != 0xFF:
-                i += 1
-                continue
-            m = data[i + 1]
-            if m == 0xFF:
-                i += 1
-                continue
-            if m in (0x01, 0xD8, 0xD9) or 0xD0 <= m <= 0xD7:
-                i += 2
-                continue
-            seglen = int.from_bytes(data[i + 2 : i + 4], "big")
-            if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
-                return (int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big"))
-            i += 2 + seglen
-    return None
+#: Cover formats an MP4 ``covr`` atom can declare, by Pillow format name.
+_COVER_FORMATS = {"JPEG": MP4Cover.FORMAT_JPEG, "PNG": MP4Cover.FORMAT_PNG}
+
+
+def _image_info(data: bytes) -> Optional[tuple[int, int, int]]:
+    """``(width, height, MP4Cover format)`` of a JPEG or PNG, or None.
+
+    Pillow reads only the header here; no pixels are decoded. Its default
+    ``Image.MAX_IMAGE_PIXELS`` guard stays on, so a header claiming an
+    absurd size is refused rather than reported."""
+    try:
+        with Image.open(BytesIO(data), formats=list(_COVER_FORMATS)) as img:
+            width, height = img.size
+            fmt = img.format
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+    if fmt not in _COVER_FORMATS:
+        return None
+    return width, height, _COVER_FORMATS[fmt]
 
 
 def _cover_candidates(item: dict, want: int) -> list[str]:
@@ -128,7 +128,7 @@ def _fetch(client: httpx.Client, url: str) -> bytes:
         return bytes(buf)
 
 
-def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int]]]:
+def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int, int]]]:
     best = None
     with _cover_client() as client:
         for url in _cover_candidates(item, want):
@@ -136,12 +136,12 @@ def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int]]
                 data = _fetch(client, url)
             except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
                 continue
-            dims = _image_size(data)
-            if dims is None:
+            info = _image_info(data)
+            if info is None:
                 continue
-            if best is None or dims[0] > best[1][0]:
-                best = (data, dims)
-            if dims[0] >= want:
+            if best is None or info[0] > best[1][0]:
+                best = (data, info)
+            if info[0] >= want:
                 break
     return best
 
@@ -398,20 +398,19 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         ff("EDITORIAL_REVIEW", strip_html(reviews[0])[:2000])
     want_cover = opts.covers and (opts.force or opts.force_covers or "covr" not in t)
     if want_cover:
-        existing = _image_size(bytes(t["covr"][0])) if "covr" in t else None
+        existing = _image_info(bytes(t["covr"][0])) if "covr" in t else None
         got = _best_cover(item, opts.cover_size)
         if got is None:
             changed.append("cover-UNAVAILABLE")
         else:
-            data, (w, h) = got
+            data, (w, h, fmt) = got
             # only --force-covers may swap in a cover that isn't larger;
             # --force is for text tags and must not downgrade custom art
             if existing and w <= existing[0] and not opts.force_covers:
                 changed.append(f"cover-kept({existing[0]}px, offered {w}px)")
             else:
-                # by the bytes, not the server's Content-Type: _image_size
-                # accepted only PNG or JPEG
-                fmt = MP4Cover.FORMAT_PNG if data[:8] == b"\x89PNG\r\n\x1a\n" else MP4Cover.FORMAT_JPEG
+                # fmt is what Pillow read from the bytes, not the server's
+                # Content-Type
                 t["covr"] = [MP4Cover(data, imageformat=fmt)]
                 was = f" was {existing[0]}px" if existing else ""
                 changed.append(f"cover({w}x{h}, {len(data)//1024}kB{was})")

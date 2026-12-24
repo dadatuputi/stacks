@@ -70,21 +70,21 @@ def test_names_that_already_fit_are_unchanged():
 
 
 @needs_ffmpeg
-def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch):
+def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch, png):
     book = _m4b(tmp_path / "b.m4b")
-    png = lambda colour: (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (100).to_bytes(4, "big") * 2 + colour)
+    old, new = png(100, 0), png(100, 255)
     f = MP4(book)
     if f.tags is None:
         f.add_tags()
-    f.tags["covr"] = [MP4Cover(png(b"old"), imageformat=MP4Cover.FORMAT_PNG)]
+    f.tags["covr"] = [MP4Cover(old, imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(b"new"), (100, 100)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (new, (100, 100, MP4Cover.FORMAT_PNG)))
     item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
 
     tagger.stamp(book, item, tagger.TagOptions())
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"old")
+    assert bytes(MP4(book).tags["covr"][0]) == old
     tagger.stamp(book, item, tagger.TagOptions(force_covers=True))
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"new")
+    assert bytes(MP4(book).tags["covr"][0]) == new
 
 
 def test_enrich_continues_past_a_file_that_fails(tmp_path, monkeypatch):

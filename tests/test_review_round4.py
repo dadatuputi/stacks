@@ -63,24 +63,24 @@ def test_wrong_import_password_is_a_clean_autherror(home, tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
-def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch):
+def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch, png):
     book = tmp_path / "b.m4b"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
                     "-t", "1", "-c:a", "aac", "-f", "mp4", str(book)], check=True)
-    png = lambda px, tag: b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + px.to_bytes(4, "big") * 2 + tag
+    custom, audible = png(3000, 0), png(2400, 255)
     f = MP4(book)
     if f.tags is None:
         f.add_tags()
-    f.tags["covr"] = [MP4Cover(png(3000, b"custom"), imageformat=MP4Cover.FORMAT_PNG)]
+    f.tags["covr"] = [MP4Cover(custom, imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), (2400, 2400)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (audible, (2400, 2400, MP4Cover.FORMAT_PNG)))
     item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
 
     changed = tagger.stamp(book, item, tagger.TagOptions(force=True))
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"custom")
+    assert bytes(MP4(book).tags["covr"][0]) == custom
     assert any(c.startswith("cover-kept") for c in changed)
     tagger.stamp(book, item, tagger.TagOptions(force_covers=True))
-    assert bytes(MP4(book).tags["covr"][0]).endswith(b"audible")
+    assert bytes(MP4(book).tags["covr"][0]) == audible
 
 
 @pytest.mark.parametrize("bad", ["a/../../x", "../up", "x\\y", "", ".hidden", "a b"])

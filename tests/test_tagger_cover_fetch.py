@@ -1,6 +1,8 @@
 import httpx
 import pytest
+from mutagen.mp4 import MP4Cover
 
+from conftest import png_bytes
 from stacks import tagger
 
 
@@ -9,7 +11,7 @@ def _client(handler):
 
 
 def _png(width=10):
-    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + width.to_bytes(4, "big") + width.to_bytes(4, "big") + b"\x00" * 16
+    return png_bytes(width)
 
 
 @pytest.mark.parametrize("url", ["http://m.media-amazon.com/x.png", "file:///etc/passwd",
@@ -66,7 +68,7 @@ def test_best_cover_skips_refused_candidates(monkeypatch):
     monkeypatch.setattr(tagger, "_cover_client", lambda: real(transport=httpx.MockTransport(handler)))
     item = {"product_images": {"2400": "http://insecure.example/a.png", "500": "https://ok.example/b.png"}}
     data, dims = tagger._best_cover(item, 2400)
-    assert dims == (500, 500)
+    assert dims == (500, 500, MP4Cover.FORMAT_PNG)
 
 
 def test_best_cover_keeps_the_largest_candidate(monkeypatch):
@@ -81,4 +83,32 @@ def test_best_cover_keeps_the_largest_candidate(monkeypatch):
     item = {"product_images": {"500": "https://ok.example/small.png", "1000": "https://ok.example/big.png",
                                "700": "https://ok.example/mid.png"}}
     data, dims = tagger._best_cover(item, 2400)
-    assert dims == (1000, 1000) and data == _png(1000)
+    assert dims == (1000, 1000, MP4Cover.FORMAT_PNG) and data == _png(1000)
+
+
+def test_image_info_reads_jpeg_and_png_and_refuses_the_rest():
+    from io import BytesIO
+
+    from PIL import Image
+
+    jpeg = BytesIO()
+    Image.new("RGB", (40, 30)).save(jpeg, "JPEG")
+    assert tagger._image_info(jpeg.getvalue()) == (40, 30, MP4Cover.FORMAT_JPEG)
+    assert tagger._image_info(png_bytes(12)) == (12, 12, MP4Cover.FORMAT_PNG)
+    gif = BytesIO()
+    Image.new("L", (5, 5)).save(gif, "GIF")
+    for bad in (gif.getvalue(), b"", b"<html>not an image</html>", png_bytes(12)[:20]):
+        assert tagger._image_info(bad) is None
+
+
+def test_image_info_refuses_a_decompression_bomb_header():
+    # A PNG whose header claims far more pixels than Pillow's default limit.
+    import struct
+    import zlib
+
+    w = h = 50_000
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)
+    chunk = b"IHDR" + ihdr
+    data = (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + chunk
+            + struct.pack(">I", zlib.crc32(chunk)))
+    assert tagger._image_info(data) is None
