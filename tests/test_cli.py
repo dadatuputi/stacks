@@ -341,3 +341,37 @@ def test_missing_ffprobe_is_a_clean_error_not_a_crash(monkeypatch, capsys):
     out = capsys.readouterr()
     text = out.out + out.err
     assert "ffprobe not found" in text and "unexpected error" not in text
+
+
+def test_cli_metadata_on_a_single_book_folder(tmp_path, monkeypatch):
+    """`stacks metadata Lib/Author/Author - Title` wrote nothing and exited 1."""
+    folder = _library(tmp_path, monkeypatch)
+    (folder / "metadata.json").unlink()
+    r = CliRunner().invoke(cli.app, ["metadata", str(folder)])
+    assert r.exit_code == 0, r.output
+    assert _meta(folder)["title"] == "Mossflower"
+
+
+def test_download_exits_one_cleanly_when_ffprobe_is_missing(tmp_path, monkeypatch, capsys):
+    """A real `stacks download`, only the network stubbed: download_many's
+    ffmpeg/ffprobe check refuses the batch, and main() turns that into a
+    message and exit 1, not a traceback."""
+    import shutil
+    import sys
+
+    from stacks import downloader
+
+    monkeypatch.setattr(catalog, "load_cached_items", _items)
+    monkeypatch.setattr(cli, "open_session", lambda profile: _Session())
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "ffprobe" else real_which(name, *a, **k))
+    monkeypatch.setattr(downloader, "download_one", lambda *a, **k: pytest.fail("a download was attempted"))
+    monkeypatch.setattr(sys, "argv", ["stacks", "download", "B000000001", "--out", str(tmp_path / "out"),
+                                      "--no-enrich", "--no-organize", "--no-pdfs"])
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    assert ei.value.code == 1
+    out = capsys.readouterr()
+    text = " ".join((out.out + out.err).split())
+    assert "ffprobe" in text and "not on your PATH" in text
+    assert "unexpected error" not in text and "Traceback" not in text

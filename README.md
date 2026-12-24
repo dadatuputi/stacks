@@ -144,7 +144,10 @@ subfolder of the download folder, or under a folder passed with
 filename). Books moved into `Author/Title/` folders are therefore not fetched
 again. `--redownload` turns the check off and replaces the existing file, for
 example to repair a broken download. With `--organize`, the fresh file then
-replaces the organized copy in its `Author/Title/` folder of the download
+replaces the organized copy in the download folder, wherever it was filed
+(a narrator, year or `[ASIN]` folder too), but only a copy whose own ASIN tag
+or filename names the book: a file that only a sidecar vouches for is left
+alone, with a `WARN` line, and the fresh download stays in the download
 folder.
 
 `stacks auth login` won't replace an existing login for a profile, since that
@@ -183,7 +186,11 @@ couldn't match to a book, files that `organize` or `metadata` couldn't match
 while others did match, books `organize` left in place because their
 destination holds another book (`SKIP` lines), a `metadata.json` kept because
 it differs from what stacks last wrote (`KEPT` lines; `--force` replaces it),
-and files that `audit` couldn't read.
+a book placed without its cover image or companion PDF because that file
+couldn't be written, a book placed whose original couldn't be removed after a
+move across drives, an organized copy `--redownload` didn't replace because
+its file doesn't carry the book's ASIN (`WARN` lines), and files that `audit`
+couldn't read.
 
 ### Sign-in verification codes
 
@@ -231,7 +238,7 @@ Two details of that mapping are worth knowing:
   than guessed at.
 
 Both files are written by `stacks organize`, and by `stacks metadata <folder>`
-for a library that is already laid out:
+for a library that is already laid out (or one book's folder in it):
 
 ```bash
 stacks metadata ~/Library    # refresh the sidecars in place, no files moved

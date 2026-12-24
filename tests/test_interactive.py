@@ -349,6 +349,8 @@ def test_redownload_with_organize_replaces_the_organized_copy(tmp_path, monkeypa
     organized.parent.mkdir(parents=True)
     organized.write_bytes(b"old")
     (organized.parent / "audible.json").write_text(json.dumps({"asin": GENRE_ITEM["asin"]}))
+    # the old copy's own ASIN tag is what allows the overwrite
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: GENRE_ITEM["asin"] if p == organized else None)
     fresh = tmp_path / "Brian Jacques - Mossflower.m4b"
 
     def fake_download_many(auth, client, items, dest, *, on_task_done, force, **kw):

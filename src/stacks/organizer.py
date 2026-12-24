@@ -138,20 +138,26 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
     folders whose .m4b files are all one known book; .m4b files with no ASIN
     match; and folders holding several different books, where one folder-wide
     ``metadata.json`` would describe only whichever book was written last.
-    ``root`` itself is never a target: a sidecar there would sit at the top
-    of the library, where Audiobookshelf reads it for no one book, so loose
-    books in it are reported with the mixed folders however many there are."""
+    ``root`` itself is a target only when it is a single book's folder (no
+    .m4b files in any subfolder, as for ``stacks metadata Author/Book``). A
+    library root, with books in subfolders, never is: a sidecar there would
+    sit at the top of the library, where Audiobookshelf reads it for no one
+    book, so loose books in it are reported with the mixed folders however
+    many there are."""
     by_folder: dict[Path, set] = defaultdict(set)
     unmatched: list[Path] = []
-    for m4b in m4b_files(root, recursive=True):
+    top = Path(root)
+    files = m4b_files(root, recursive=True)
+    for m4b in files:
         asin = file_asin(m4b)
         if asin and asin in by_asin:
             by_folder[m4b.parent].add(asin)
         else:
             unmatched.append(m4b)
-    top = Path(root)
-    targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items()) if len(a) == 1 and f != top]
-    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or f == top]
+    library_root = any(m4b.parent != top for m4b in files)
+    targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items())
+               if len(a) == 1 and not (f == top and library_root)]
+    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or (f == top and library_root)]
     return targets, unmatched, mixed
 
 
@@ -248,22 +254,29 @@ def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Optional[Path]:
     return atomic_write(dest_no_ext.with_suffix(ext), bytes(art))
 
 
-def _place(src: Path, dest: Path, copy: bool) -> None:
+def _place(src: Path, dest: Path, copy: bool) -> Optional[str]:
     """Copy or move ``src`` to ``dest`` via a ``.part`` sibling and an atomic
     rename. A cross-drive move is copy-then-delete, so writing straight to
     ``dest`` would leave a truncated book there after an interruption, and
-    every later organize would skip it as already in place."""
+    every later organize would skip it as already in place.
+
+    Returns why the original couldn't be removed after a cross-drive move
+    (the book is in place all the same), else None."""
     if not copy:
         try:
             os.rename(src, dest)  # same drive: already atomic, no .part step
-            return
+            return None
         except OSError:
             pass  # cross-drive (EXDEV) or similar: copy via .part below
     # the .part is created exclusively (never through a planted symlink),
     # fsynced, then renamed over dest
     atomic_copy(src, dest, part=dest.name + ".part")
     if not copy:
-        src.unlink()
+        try:
+            src.unlink()
+        except OSError as e:
+            return _os_error(e)
+    return None
 
 
 def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
@@ -336,22 +349,44 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
+def organized_copies(out_root: Path, asins) -> dict[str, Path]:
+    """ASIN -> the .m4b already filed in a book folder under ``out_root``
+    (anywhere below the top: a narrator, year or ``[ASIN]`` folder counts),
+    for the books in ``asins``. Only the file's own ASIN (tag, else name)
+    counts, never a sidecar: this finds the copy ``replace`` may overwrite."""
+    wanted = set(asins)
+    top = Path(out_root)
+    found: dict[str, Path] = {}
+    if not wanted or not top.is_dir():
+        return found
+    for m4b in m4b_files(top, recursive=True):
+        if m4b.parent == top or m4b.is_symlink():
+            continue
+        asin = file_asin(m4b)
+        if asin in wanted and asin not in found:
+            found[asin] = m4b
+    return found
+
+
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
                force: bool = False, replace: bool = False) -> list[str]:
     """Place each planned book and write its sidecars. ``force`` replaces a
     ``metadata.json`` that stacks did not write (see
     :func:`absmeta.write_sidecars`). ``replace`` puts the source over a copy
     of the same book already in place (``download --redownload``), instead
-    of leaving the source where it was.
+    of leaving the source where it was. The copy replaced is the one filed
+    anywhere under ``out_root`` whose own ASIN tag (or name) is this book's
+    (see :func:`organized_copies`); a sidecar alone never allows it.
 
     A filesystem error for one book is logged and the run goes on, so the
     log of books already moved is never lost: a book that couldn't be placed
     is an ``UNPLACED`` failure, a PDF or cover that couldn't be written a
     ``WARNED`` line."""
     log: list[str] = []
+    copies = organized_copies(out_root, {e.asin for e in entries}) if replace else {}
     for e in entries:
         try:
-            _apply_one(e, out_root, pdf_dir, write_cover, copy, force, replace, log)
+            _apply_one(e, out_root, pdf_dir, write_cover, copy, force, replace, copies.get(e.asin), log)
         except OSError as err:
             log.append(f"{UNPLACED}{out_root / e.dir / e.m4b_name}: couldn't {'copy' if copy else 'move'} "
                        f"{e.src.name} there ({_os_error(err)})")
@@ -359,42 +394,55 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
 
 
 def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
-               force: bool, replace: bool, log: list[str]) -> None:
-    d = out_root / e.dir
-    dest = d / e.m4b_name
-    occupied, held = _held(d, dest)
-    if occupied and held != e.asin:
-        # The folder already holds a *different* edition (the plan only
-        # sees this batch), or a book that can't be identified: fall to
-        # the ASIN rung rather than put this book's sidecars beside it.
-        e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
+               force: bool, replace: bool, old_copy: Optional[Path], log: list[str]) -> None:
+    """Place one book. With ``replace``, ``old_copy`` is the copy of this
+    book already filed under ``out_root`` (see :func:`organized_copies`):
+    the fresh file goes over it, wherever it is, rather than beside it."""
+    replaced = old_copy is not None and not _same_file(e.src, old_copy)
+    if replaced:
+        d, dest = old_copy.parent, old_copy
+    else:
         d = out_root / e.dir
         dest = d / e.m4b_name
         occupied, held = _held(d, dest)
         if occupied and held != e.asin:
-            log.append(f"{SKIPPED}{dest}")
-            return
-    d.mkdir(parents=True, exist_ok=True)
-    replaced = False
-    if os.path.lexists(dest):
-        if not replace or _same_file(e.src, dest):
+            # The folder already holds a *different* edition (the plan only
+            # sees this batch), or a book that can't be identified: fall to
+            # the ASIN rung rather than put this book's sidecars beside it.
+            e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
+            d = out_root / e.dir
+            dest = d / e.m4b_name
+            occupied, held = _held(d, dest)
+            if occupied and held != e.asin:
+                log.append(f"{SKIPPED}{dest}")
+                return
+        d.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(dest):
             # The same book, already in place. Still refresh the sidecars:
             # this is what migrates a folder laid out by an older stacks,
             # whose metadata.json was a raw Audible dump that Audiobookshelf
             # read as authoritative (and empty).
             how = _sidecars(d, e.item, force, log)
             log.append(f"SKIP (exists, metadata {how}): {dest}")
+            if replace and not _same_file(e.src, dest):
+                # only a sidecar says the file there is this book: never
+                # overwrite on that alone
+                log.append(f"{WARNED}{dest}: not replaced, the file there doesn't carry this book's ASIN "
+                           f"({e.asin}); the new download stays at {e.src}")
             return
-        replaced = True  # _place renames over it: the old copy is there until the new one is
-    _place(e.src, dest, copy)
+    # _place renames over an old copy: it's there until the new one is
+    left = _place(e.src, dest, copy)
+    if left:
+        log.append(f"{WARNED}{e.src}: placed at {dest}, but the original couldn't be removed ({left})")
 
     if pdf_dir:
         pdf = pdf_dir / f"{e.asin}.pdf"
         if pdf.is_file():
+            target = dest.with_suffix(".pdf")
             try:
-                atomic_copy(pdf, d / e.pdf_name)
+                atomic_copy(pdf, target)
             except OSError as err:
-                log.append(f"{WARNED}{d / e.pdf_name}: couldn't copy the companion PDF ({_os_error(err)})")
+                log.append(f"{WARNED}{target}: couldn't copy the companion PDF ({_os_error(err)})")
 
     if write_cover:
         try:
@@ -405,7 +453,8 @@ def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cove
     # metadata.json in the Audiobookshelf schema + the raw product dump
     # alongside it as audible.json (a name ABS ignores).
     _sidecars(d, e.item, force, log)
-    log.append(f"{e.dir}/{e.m4b_name}" + (" (replaced the copy already there)" if replaced else ""))
+    where = dest.relative_to(out_root).as_posix() if replaced else f"{e.dir}/{e.m4b_name}"
+    log.append(where + (" (replaced the copy already there)" if replaced else ""))
 
 
 def write_metadata(targets: list[tuple[Path, dict]],
