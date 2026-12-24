@@ -87,7 +87,7 @@ def test_damaged_cache_is_refetched_and_written_atomically(stacks_home):
     items = api.fetch_library(_FakeClient())
     assert [i["asin"] for i in items] == ["B000000001"]
     assert json.loads(cache.read_text())["items"][0]["asin"] == "B000000001"
-    assert not cache.with_suffix(".json.tmp").exists()
+    assert [p.name for p in cache.parent.iterdir() if p.name.endswith(".tmp")] == []
 
 
 def test_probe_groups_drops_only_rejected_names(stacks_home):

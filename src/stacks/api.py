@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
+import os
 import re
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -136,11 +138,26 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    """Write via a sibling temp file + rename, so an interrupted write never
-    leaves a truncated cache behind."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    """Write via a uniquely named sibling temp file, fsync, then rename, so
+    an interrupted write never leaves a truncated cache behind, two writers
+    never share a temp file, and a symlink at ``path`` is replaced rather
+    than followed."""
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
+                                     suffix=".tmp", delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
@@ -164,12 +181,11 @@ def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = No
 
 def _load_chapters_cache() -> dict:
     p = config.chapters_cache_file()
-    if p.exists():
-        try:
-            return json.loads(p.read_text())
-        except json.JSONDecodeError:
-            return {}
-    return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}  # missing, unreadable or damaged: refetch on demand
+    return data if isinstance(data, dict) else {}
 
 
 def save_chapters_cache(cache: dict) -> None:
