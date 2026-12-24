@@ -1,0 +1,125 @@
+name: Live Audible download
+
+# One real download against a real Audible account: license request, AAXC
+# voucher decrypt, ffmpeg remux, tagging. The offline suite can't cover
+# this, because it needs a login. Run it by hand from the Actions tab
+# (Live Audible download > Run workflow, on main).
+#
+# The login stays out of reach of everything else:
+# - It runs only on workflow_dispatch. No pull_request trigger, so a fork
+#   PR can never get a run that holds the login.
+# - The login is a secret of the "live-audible" environment, not of the
+#   repository. That environment's protection rules (a required reviewer,
+#   and main as the only allowed branch) decide whether a run gets it.
+# - The token can read the repository and nothing else. Nothing is uploaded:
+#   no artifact, no cache, no release.
+# - The book is Ponzi Supernova (B06Y4G67WB), free and about 72 MB. The
+#   account must already have it in its library (a $0 order).
+#
+# Secrets, in Settings > Environments > live-audible:
+#   STACKS_AUTH_CI           the auth file's contents (JSON). Use a device
+#                            registered for CI alone, so it can be
+#                            deregistered without touching any other login.
+#   STACKS_AUTH_CI_PASSWORD  its password, if the file is encrypted. Leave
+#                            this out for an unencrypted file.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: live-audible
+  cancel-in-progress: false
+
+jobs:
+  download:
+    name: download and decode one real book
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: live-audible
+    permissions:
+      contents: read
+    env:
+      ASIN: B06Y4G67WB
+    steps:
+      - name: Work in the runner's temp folder
+        run: |
+          echo "STACKS_HOME=$RUNNER_TEMP/stacks-home" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/books" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -version | head -1
+      # The same locked, hash-checked install as CI.
+      - name: Install stacks from the lock
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pip install --no-deps --no-build-isolation .
+
+      - name: Put the CI login where stacks looks for it
+        env:
+          AUTH_JSON: ${{ secrets.STACKS_AUTH_CI }}
+          AUTH_PASSWORD: ${{ secrets.STACKS_AUTH_CI_PASSWORD }}
+        run: |
+          if [ -z "$AUTH_JSON" ]; then
+            echo "::error title=Live Audible download::No STACKS_AUTH_CI secret in the live-audible environment. See the comment at the top of this workflow."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$STACKS_HOME"
+          printf '%s' "$AUTH_JSON" > "$STACKS_HOME/auth-default.json"
+          # stacks asks for an encrypted file's password on a terminal, and a
+          # runner has none, so open it here with the audible package stacks
+          # uses, and save it unencrypted inside this job's temp folder.
+          if [ -n "$AUTH_PASSWORD" ]; then
+            python - <<'EOF'
+          import os, pathlib, audible
+          p = pathlib.Path(os.environ["STACKS_HOME"], "auth-default.json")
+          a = audible.Authenticator.from_file(p, password=os.environ["AUTH_PASSWORD"])
+          a.to_file(p, password=None, encryption=False)
+          EOF
+          fi
+          stacks doctor --online
+
+      - name: Download the book
+        run: stacks download "$ASIN" --out "$OUT" --no-organize --no-pdfs --workers 1
+
+      # stacks already decodes the first seconds of every download. This
+      # decodes all of it: a wrong key passes ffprobe but fails to decode.
+      - name: Decode the whole file
+        run: |
+          shopt -s globstar nullglob
+          files=("$OUT"/**/*.m4b)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "::error title=Live Audible download::expected one .m4b, found ${#files[@]}"
+            exit 1
+          fi
+          f="${files[0]}"
+          ffprobe -v error -show_entries stream=codec_name,channels,sample_rate:format=duration -of default=nw=1 "$f"
+          channels=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of csv=p=0 "$f")
+          if ! [ "$channels" -ge 1 ] 2>/dev/null || [ "$channels" -gt 2 ]; then
+            echo "::error title=Live Audible download::audio has '$channels' channels; a bad decrypt shows as many"
+            exit 1
+          fi
+          errs=$(ffmpeg -nostdin -v error -xerror -i "$f" -f null - 2>&1) || { echo "$errs"; exit 1; }
+          if [ -n "$errs" ]; then
+            echo "$errs"
+            echo "::error title=Live Audible download::ffmpeg reported decode errors"
+            exit 1
+          fi
+          echo "::notice title=Live Audible download::$(basename "$f") decodes cleanly"
+
+      # The runner is discarded after the job, but the login doesn't need to
+      # outlive this step either.
+      - name: Remove the login
+        if: always()
+        run: rm -rf -- "$STACKS_HOME"
