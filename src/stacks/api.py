@@ -84,6 +84,20 @@ def valid_items(items: Any) -> list[dict]:
     return [it for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
 
 
+def load_cached_library(path: Optional[Path] = None) -> Optional[list[dict]]:
+    """The cached library's valid items (see :func:`valid_items`), or None
+    when there is no usable cache: missing, unreadable, not JSON, or not an
+    object with an ``items`` list. The one reader of ``library.json``: the
+    cache is a file on disk, so its items are checked like the API's."""
+    path = config.library_cache_file() if path is None else path
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    items = data.get("items") if isinstance(data, dict) else None
+    return valid_items(items) if isinstance(items, list) else None
+
+
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
     """Drop any response group the API rejects — one bad name fails the whole
     request. Only the fallback when the fixed :data:`LIBRARY_GROUPS` request
@@ -121,13 +135,11 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
     from audible.exceptions import BadRequest
 
     cache = config.library_cache_file()
-    if cache.exists() and not refresh:
-        try:
-            cached = json.loads(cache.read_text(encoding="utf-8"))["items"]
-            if isinstance(cached, list):
-                return valid_items(cached)
-        except (json.JSONDecodeError, KeyError, TypeError, OSError, UnicodeDecodeError):
-            pass  # damaged cache (e.g. an interrupted sync): fetch afresh
+    if not refresh:
+        cached = load_cached_library(cache)
+        if cached is not None:
+            return cached
+        # missing, or damaged (e.g. an interrupted sync): fetch afresh
 
     groups = list(LIBRARY_GROUPS)
     try:

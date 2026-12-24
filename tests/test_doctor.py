@@ -2,6 +2,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from stacks import doctor
 from stacks.doctor import Check
 
@@ -123,7 +125,7 @@ def test_check_library_cache_absent_warns(tmp_path):
 
 def test_check_library_cache_counts_titles_and_dates(tmp_path):
     path = tmp_path / "library.json"
-    path.write_text(json.dumps({"items": [{"asin": "B1"}, {"asin": "B2"}]}))
+    path.write_text(json.dumps({"items": [{"asin": "B000000001"}, {"asin": "B000000002"}]}))
     mtime = path.stat().st_mtime
     c = doctor.check_library_cache(path, now=mtime + 3 * 86400)  # 3 days later
     assert c.status == "ok"
@@ -259,3 +261,16 @@ def test_doctor_detect_falls_back_to_encrypted_when_audible_moves_the_probe(tmp_
 
     c = doctor.check_auth("default", loader, path)
     assert c.status == "warn" and "encrypted" in c.detail
+
+
+@pytest.mark.parametrize("content", ["[1]", '{"items": 3}', '"x"'])
+def test_check_library_cache_of_the_wrong_shape_warns(tmp_path, content):
+    path = tmp_path / "library.json"
+    path.write_text(content)
+    assert doctor.check_library_cache(path).status == "warn"
+
+
+def test_check_library_cache_counts_only_valid_items(tmp_path):
+    path = tmp_path / "library.json"
+    path.write_text(json.dumps({"items": [1, {"asin": "../x"}, {"asin": "B000000001"}]}))
+    assert "1 titles" in doctor.check_library_cache(path).detail

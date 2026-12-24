@@ -207,22 +207,21 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
 
 
 def check_library_cache(path: Path, now: Optional[float] = None,
-                        loader: Callable[[Path], list] = None) -> Check:
+                        loader: Optional[Callable[[Path], Optional[list]]] = None) -> Check:
+    """``loader`` reads the cache the way every command does
+    (``api.load_cached_library``): None means unusable."""
     if not path.exists():
         return Check(
             "library cache", "warn", "not synced yet",
             hint="run `stacks library sync` (download will also fetch it on first use)",
         )
     now = time.time() if now is None else now
-    try:
-        if loader is None:
-            import json
-            items = json.loads(path.read_text()).get("items", [])
-        else:
-            items = loader(path)
-    except Exception as e:  # noqa: BLE001
+    if loader is None:
+        from .api import load_cached_library as loader
+    items = loader(path)
+    if items is None:
         return Check(
-            "library cache", "warn", f"present but unreadable ({str(e)[:60]})",
+            "library cache", "warn", "present but unreadable or damaged",
             hint="re-run `stacks library sync` to rebuild it",
         )
     when = _staleness(path.stat().st_mtime, now)

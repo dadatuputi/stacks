@@ -12,15 +12,15 @@ def test_profiles_have_separate_library_caches(home):
     config.set_profile("default")
     default_cache = config.library_cache_file()
     assert default_cache == home / "cache" / "library.json"  # unchanged location
-    default_cache.write_text('{"items": [{"asin": "A1"}]}')
+    default_cache.write_text('{"items": [{"asin": "B00000000A"}]}')
 
     config.set_profile("spouse")
     assert config.library_cache_file() != default_cache
     assert catalog.load_cached_items() == []
-    config.library_cache_file().write_text('{"items": [{"asin": "B1"}]}')
+    config.library_cache_file().write_text('{"items": [{"asin": "B00000000B"}]}')
 
     config.set_profile("default")
-    assert [i["asin"] for i in catalog.load_cached_items()] == ["A1"]
+    assert [i["asin"] for i in catalog.load_cached_items()] == ["B00000000A"]
 
 
 @pytest.mark.parametrize("bad", ["a/../../x", "../up", "x\\y", "", ".hidden", "a b"])

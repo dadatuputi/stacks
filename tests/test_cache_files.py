@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from stacks import utils
+from stacks import api, catalog, config, utils
 
 
 def test_write_atomic_writes_and_leaves_no_temp(tmp_path):
@@ -42,3 +42,35 @@ def test_write_atomic_fsyncs(tmp_path, monkeypatch):
     monkeypatch.setattr(utils.os, "fsync", lambda fd: (synced.append(fd), real(fd))[1])
     utils.atomic_write(tmp_path / "c.json", "{}")
     assert synced
+
+
+@pytest.mark.parametrize("content", [
+    b"[1]",                  # valid JSON, wrong top level
+    b'{"items": 3}',         # items not a list
+    b"{broken",              # damaged JSON
+    b"\xff\xfe\x00garbage",  # not UTF-8
+])
+def test_a_damaged_library_cache_is_no_cache(stacks_home, content):
+    config.library_cache_file().write_bytes(content)
+    assert api.load_cached_library() is None
+    assert catalog.load_cached_items() == []
+
+
+def test_library_cache_items_are_validated_by_every_reader(stacks_home):
+    config.library_cache_file().write_text(json.dumps({"items": [1, {"asin": "../x"}, {"asin": "B000000001"}]}))
+    assert api.load_cached_library() == [{"asin": "B000000001"}]
+    assert catalog.load_cached_items() == [{"asin": "B000000001"}]
+    config.library_cache_file().write_text('{"items": [1]}')
+    assert catalog.load_cached_items() == [] and api.load_cached_library() == []
+
+
+def test_fetch_library_refetches_over_a_damaged_cache(stacks_home):
+    config.library_cache_file().write_text("[1]")
+
+    class Client:
+        def get(self, path, **kw):
+            return {"items": [{"asin": "B000000001"}]}
+    assert api.fetch_library(Client()) == [{"asin": "B000000001"}]
+    assert api.load_cached_library() == [{"asin": "B000000001"}]
+    # and a valid cache is read without asking Audible
+    assert api.fetch_library(None) == [{"asin": "B000000001"}]
