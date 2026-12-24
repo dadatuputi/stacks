@@ -11,7 +11,7 @@ from stacks import absmeta, catalog
     (None, "Unknown"),
 ])
 def test_author_of_tolerates_entries_without_a_name(authors, expected):
-    item = {"asin": "B1", "title": "T", "authors": authors}
+    item = {"asin": "B0AUTHOR02", "title": "T", "authors": authors}
     assert catalog.author_of(item) == expected
     catalog.label_for(item)  # and the picker label no longer raises
     catalog.search_items([item], "t")

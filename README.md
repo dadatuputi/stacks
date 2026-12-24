@@ -98,7 +98,7 @@ stacks library sync                        # cache the library (also runs on fir
 stacks library list --search "sanderson"   # browse the cache
 
 stacks download --all --out ~/Audiobooks   # download everything
-stacks download B002V1O3XG B00ABCXYZ       # specific ASINs
+stacks download B002V1O3XG B00ABCXYZ0      # specific ASINs
 stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
