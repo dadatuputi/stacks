@@ -143,10 +143,6 @@ def pdf_cache_dir() -> Path:
     return d
 
 
-def log_file() -> Path:
-    return home_dir() / "stacks.log"
-
-
 def settings_file() -> Path:
     return home_dir() / "settings.json"
 

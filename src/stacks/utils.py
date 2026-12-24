@@ -20,7 +20,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-FF_MEAN = "com.apple.iTunes"  # freeform atom mean-string used throughout
+#: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
+#: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
+FF = "com.apple.iTunes"
 
 AUDIBLE_BOILERPLATE = re.compile(
     r"\s*[:\-–—]?\s*\b(an?\s+)?audible\s+originals?\b"

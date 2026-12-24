@@ -18,9 +18,8 @@ from typing import Optional
 
 from mutagen.mp4 import MP4
 
-from .utils import ASIN_IN_NAME, norm
+from .utils import ASIN_IN_NAME, FF, norm, valid_asin
 
-FF = "com.apple.iTunes"
 DUR_TOLERANCE_MIN = 3.0
 #: A unique title hit is still rejected when the runtimes disagree by more
 #: than this fraction (or DUR_TOLERANCE_MIN, whichever is larger): a 2 h
@@ -71,11 +70,18 @@ def build_index(items: list[dict]) -> tuple[dict, dict]:
 
 
 def existing_asin(tags) -> Optional[str]:
+    """The ASIN in a file's freeform ASIN tag, if it holds a valid one. The
+    one reader of that tag: ``organizer.tag_asin`` opens the file and calls
+    this."""
     v = (tags or {}).get(f"----:{FF}:ASIN")
-    if v:
-        raw = v[0]
-        return (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)).strip()
-    return None
+    if not v:
+        return None
+    raw = v[0]
+    try:
+        text = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
+    except UnicodeDecodeError:
+        return None
+    return valid_asin(text, strip=True)
 
 
 def match(path: Path, tags, minutes: Optional[float], by_asin: dict, by_title: dict) -> MatchResult:

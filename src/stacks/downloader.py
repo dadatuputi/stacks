@@ -27,7 +27,7 @@ import audible
 import httpx
 
 from . import api
-from .utils import NAME_BYTES, fit_bytes, valid_asin, sanitize
+from .utils import FF, NAME_BYTES, fit_bytes, valid_asin, sanitize
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -87,7 +87,7 @@ def _tag_asin(path: Path, asin: str) -> None:
         f = MP4(path)
         if f.tags is None:
             f.add_tags()
-        f.tags["----:com.apple.iTunes:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
+        f.tags[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
         f.save()
     except Exception:  # noqa: BLE001 — a missing tag only weakens edition detection
         pass

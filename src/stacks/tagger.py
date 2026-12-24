@@ -19,9 +19,8 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 from .absmeta import names
 from .api import BROWSER_UA
-from .utils import release_date, strip_audible, strip_html
+from .utils import FF, release_date, strip_audible, strip_html
 
-FF = "com.apple.iTunes"
 
 #: Largest cover we will download. Audible's 2400 px JPEGs are well under
 #: 2 MB; anything near this is not a cover.
