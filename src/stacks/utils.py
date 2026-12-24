@@ -18,10 +18,10 @@ import tempfile
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, cast
 
-from bs4 import BeautifulSoup
 from mutagen.mp4 import MP4, MP4Tags
 
 #: The mean string of the iTunes-style freeform atoms (``----:<mean>:<name>``)
@@ -97,12 +97,39 @@ def mp4_tags(f: MP4) -> MP4Tags:
     return cast(MP4Tags, f.tags)
 
 
+#: A numeric character reference: decimal digits or ``x`` and hex digits,
+#: and the optional ``;``.
+_CHARREF = re.compile(r"&#(?:[xX]([0-9a-fA-F]+)|([0-9]+))(;?)")
+
+
+def _defuse_charrefs(s: str) -> str:
+    """Make every numeric character reference safe to decode.
+
+    ``html.unescape`` converts the digits with ``int()``, which raises
+    ValueError past 4300 decimal digits. Any reference with more than 7
+    significant decimal or 6 hex digits is above U+10FFFF, which decodes to
+    U+FFFD anyway, so it becomes U+FFFD here; leading zeros of a long one are
+    dropped. Short references are left as they are."""
+
+    def fix(m: re.Match[str]) -> str:
+        hexdigits, decimal, semi = m.groups()
+        digits = hexdigits or decimal
+        if len(digits) <= 7:
+            return m[0]
+        significant = digits.lstrip("0")
+        if len(significant) > (6 if hexdigits else 7):
+            return "\ufffd"
+        return f"&#{'x' if hexdigits else ''}{significant or '0'}{semi}"
+
+    return _CHARREF.sub(fix, s)
+
+
 def unescape_all(s: str) -> str:
     """``html.unescape`` until the string stops changing (bounded). Audible
     sometimes double-encodes (``&amp;amp;``), which one pass leaves as
-    ``&amp;``."""
+    ``&amp;``. A numeric reference too large to decode becomes U+FFFD."""
     for _ in range(_MAX_UNESCAPE):
-        decoded = html.unescape(s)
+        decoded = html.unescape(_defuse_charrefs(s))
         if decoded == s:
             break
         s = decoded
@@ -113,7 +140,7 @@ def unescape_all(s: str) -> str:
 #: ``style``) or that some Python versions treat specially (``title``,
 #: ``textarea``, ``xmp``, ``iframe``, ``noembed``, ``noframes``,
 #: ``noscript``, ``plaintext``, ``template``). A start tag for one would
-#: swallow the rest of the summary as text that ``get_text`` drops, so these
+#: swallow the rest of the summary as raw text, so these
 #: tags are never treated as markup: their ``<`` is escaped and they come
 #: out as text.
 _RAW_TEXT = r"(?!(?i:script|style|title|textarea|xmp|iframe|noembed|noframes|noscript|plaintext|template)\b)"
@@ -147,11 +174,6 @@ _MARKUP = re.compile(
 _ENCODED_TAG = re.compile(r"&lt;/?[A-Za-z][A-Za-z0-9-]*(?:\s[^&]*)?/?&gt;", re.I)
 
 
-#: Where the text gets a line break: in place of a ``<br>``, and before the
-#: end tag of a ``<p>`` or ``<div>``.
-_BREAK = re.compile(r"<br(?=[\s/>])[^<>]*>|(?=</(?:p|div)\s*>)", re.I)
-
-
 def _escape_stray_lt(s: str) -> str:
     """Escape every ``<`` that doesn't begin markup (see :data:`_MARKUP`).
 
@@ -169,18 +191,52 @@ def _escape_stray_lt(s: str) -> str:
     return re.sub("<", keep, s)
 
 
-def _soup_text(s: str) -> str:
+#: Elements whose end tag ends a line of text, as ``<br>`` does.
+_BLOCK_ENDS = frozenset({"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
+
+
+class _TextParser(HTMLParser):
+    """Collects the text of a document: data as is (entities decoded once),
+    a line break for ``<br>`` and for the end tag of each element in
+    :data:`_BLOCK_ENDS`. A ``<br>`` right before such an end tag gives one
+    break, not two, as a browser shows it. Other tags, comments and
+    declarations are dropped. No tree is built, so time is linear in the
+    input."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._after_br = False
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+        self._after_br = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "br":
+            self.parts.append("\n")
+            self._after_br = True
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _BLOCK_ENDS:
+            if not self._after_br:
+                self.parts.append("\n")
+            self._after_br = False
+
+
+def _parse_text(s: str) -> str:
     """One parse: the text of ``s``, with one level of entities decoded."""
-    # Line breaks go in as text before parsing: a <br> becomes one, and one
-    # goes before each </p> and </div>. Doing it on the parsed tree instead
-    # (append, replace_with) is quadratic for many siblings or deeply
-    # nested blocks. Only real tags match: a stray < was escaped already.
-    soup = BeautifulSoup(_BREAK.sub("\n", _escape_stray_lt(s)), "html.parser")
-    return soup.get_text()
+    parser = _TextParser()
+    parser.feed(_escape_stray_lt(_defuse_charrefs(s)))
+    parser.close()
+    return "".join(parser.parts)
 
 
 def strip_html(s: str | None) -> str:
-    """Markup to plain text, with BeautifulSoup's ``html.parser``.
+    """Markup to plain text, with the standard library's :mod:`html.parser`.
 
     The raw string is parsed first, so the parser decodes one level of
     entities as *text*: a correctly encoded ``n&lt;m`` or
@@ -196,21 +252,23 @@ def strip_html(s: str | None) -> str:
     is never parsed again, so ``a &lt; b and c &gt; d`` comes out as
     ``a < b and c > d``.
 
-    ``<br>`` and the end of a ``<p>``/``<div>`` become line breaks; other
-    tags are dropped and their text kept, and comments are dropped. Tags of
+    ``<br>`` and the end of a ``<p>``, ``<div>``, ``<li>`` or heading
+    (``<h1>``-``<h6>``) become line breaks; other tags are dropped and their
+    text kept, and comments and declarations are dropped. Tags of
     raw-text elements (``<script>``, ``<style>``, ``<title>``, ...) are kept
     as text along with their contents, since parsing them as markup would
     drop the rest of the summary.
 
     Known limit: text that is shaped exactly like a tag (``<grades 3-7>``)
-    is read as one and dropped. Time is linear in the input's length."""
+    is read as one and dropped. A numeric character reference above
+    U+10FFFF becomes U+FFFD. Time is linear in the input's length."""
     current = s or ""
-    text = _soup_text(current)
+    text = _parse_text(current)
     for _ in range(_MAX_UNESCAPE):
         if not (_ENCODED_TAG.search(current) or _ENCODED_TAG.search(text)):
             break
         current = text
-        text = _soup_text(current)
+        text = _parse_text(current)
     return re.sub(r"\n{3,}", "\n\n", unescape_all(text)).strip()
 
 

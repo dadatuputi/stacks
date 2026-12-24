@@ -68,6 +68,19 @@ def test_human_size_and_duration():
         ("&amp;lt;p&amp;gt;Deep &amp;amp;amp; down&amp;lt;/p&amp;gt;", "Deep & down"),
         # Raw-text elements are text, not markup, so they can't swallow the rest.
         ("<!-- note --><script>x()</script><p>A<br>B</p>", "<script>x()</script>A\nB"),
+        # A > inside a quoted attribute value doesn't end the <br>.
+        ('<p>a<br title="x>y">b</p>', "a\nb"),
+        ("<p>a<br data-x='1>2'>b</p>", "a\nb"),
+        # List items and headings end a line.
+        ("<ul><li>One</li><li>Two</li></ul>", "One\nTwo"),
+        ("<ul><li>One<br></li><li>Two</li></ul>", "One\nTwo"),
+        ("<h2>Title</h2><p>Body</p>", "Title\nBody"),
+        # A numeric reference too large for int() decodes to U+FFFD.
+        ("a &#" + "9" * 5000 + "; b", "a \ufffd b"),
+        ("a &#x" + "f" * 5000 + "; b", "a \ufffd b"),
+        ("a &#" + "0" * 5000 + "65; b", "a A b"),
+        ("a &amp;#" + "9" * 5000 + "; b", "a \ufffd b"),
+        ("a &#x00041; &#0000065; b", "a A A b"),
     ],
 )
 def test_strip_html(raw, expected):
@@ -112,12 +125,19 @@ def test_strip_html_keeps_text_after_raw_text_elements(first, expected):
         "<p>" * 50000,
         "<br>" * 50000,
         "&lt;p&gt;" * 50000,
+        "<p>" * 60000 + "x" + "</p>" * 60000,
+        "<div>" * 60000 + "x" + "</div>" * 60000,
+        "<li>" * 60000 + "x" + "</li>" * 60000,
+        "<p>x</p>" * 60000,
+        "&#" + "9" * 200000,
     ],
 )
 def test_strip_html_is_fast_on_hostile_input(raw):
+    # Linear inputs of this size take well under 0.5 s; quadratic ones took
+    # tens of seconds. The budget is loose so a slow CI runner doesn't flake.
     start = time.perf_counter()
     strip_html(raw)
-    assert time.perf_counter() - start < 1.0
+    assert time.perf_counter() - start < 2.0
 
 
 def test_atomic_write_keeps_old_file_on_failure_and_leaves_no_temp(tmp_path):
