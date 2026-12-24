@@ -16,6 +16,7 @@ from typing import Optional
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
+from .absmeta import _DATE_KEYS, _names
 from .api import BROWSER_UA
 from .utils import strip_audible, strip_html
 
@@ -25,6 +26,10 @@ FF = "com.apple.iTunes"
 #: 2 MB; anything near this is not a cover.
 COVER_MAX_BYTES = 20 * 1024 * 1024
 
+#: The freeform atom stacks used to write Audible's average rating into.
+#: Players can read a tag named RATING as the user's own star rating, so the
+#: value now lives in AUDIBLE_RATING and the old atom is removed on restamp.
+_LEGACY_RATING = f"----:{FF}:RATING"
 
 
 @dataclass
@@ -36,11 +41,14 @@ class TagOptions:
     dry_run: bool = False
 
 
-def _freeform(tags, key: str, value) -> bool:
-    """Set a freeform iTunes atom; return True when the stored value changed."""
+def _freeform(tags, key: str, value, overwrite: bool = True) -> bool:
+    """Set a freeform iTunes atom; return True when the stored value changed.
+    With ``overwrite`` False an atom that already holds a value is kept."""
     if value in (None, "", []):
         return False
     atom = f"----:{FF}:{key}"
+    if atom in tags and not overwrite:
+        return False
     data = str(value).encode("utf-8")
     if [bytes(v) for v in tags.get(atom, [])] == [data]:
         return False
@@ -138,9 +146,14 @@ def _best_cover(item: dict, want: int):
     return best
 
 
+def _seq(series: dict) -> str:
+    seq = series.get("sequence")
+    return seq.strip() if isinstance(seq, str) else ""
+
+
 def _pick_series(item: dict) -> dict:
-    series = item.get("series") or []
-    seq = [s for s in series if (s.get("sequence") or "").strip()]
+    series = [s for s in item.get("series") or [] if isinstance(s, dict)]
+    seq = [s for s in series if _seq(s)]
     if seq:
         return seq[0]
     pub = item.get("publication_name")
@@ -150,50 +163,88 @@ def _pick_series(item: dict) -> dict:
     return series[0] if series else {}
 
 
+def _series_name(series: dict) -> Optional[str]:
+    name = series.get("title")
+    return name.strip() or None if isinstance(name, str) else None
+
+
 def _grouping(series: dict) -> Optional[str]:
     """``"Redwall #2"``, or just ``"Redwall"`` without a sequence."""
-    name = (series.get("title") or "").strip()
+    name = _series_name(series)
     if not name:
         return None
-    seq = (series.get("sequence") or "").strip()
+    seq = _seq(series)
     return f"{name} #{seq}" if seq else name
+
+
+def _series_number(series: dict) -> Optional[int]:
+    """The sequence as an integer that fits trkn's and ©mvi's 16 bits, or
+    None for "1.5", "inf", "-2", "70000" and the like (the grouping atom
+    still carries the textual sequence)."""
+    seq = _seq(series)
+    if not (seq.isascii() and seq.isdigit()):
+        return None
+    n = int(seq)
+    return n if 0 < n <= 0xFFFF else None
 
 
 def _genres(item: dict) -> list[str]:
     out = []
     for lad in item.get("category_ladders") or []:
-        names = [n["name"] for n in lad.get("ladder") or []]
+        if not isinstance(lad, dict):
+            continue
+        names = [n["name"] for n in lad.get("ladder") or []
+                 if isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"]]
         if names:
             out.append(" / ".join(names))
     return out
 
 
+def _is_stacks_rating(values) -> bool:
+    """True when a legacy freeform RATING looks like the Audible average
+    rating stacks wrote (one number from 0 to 5), not a user's own value."""
+    if len(values) != 1:
+        return False
+    try:
+        rating = float(bytes(values[0]).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return 0 <= rating <= 5
+
+
 def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     """Write every tag we can derive from `item` onto the .m4b at `path`.
-    Returns a list of human-readable change descriptions."""
+    Returns a list of human-readable change descriptions.
+
+    Without ``opts.force`` only missing tags are filled in, so a user's hand
+    edits survive a re-run. The exceptions are the tags stacks owns and must
+    migrate: the album, the grouping and the series atoms (trkn, ©mvn, ©mvi,
+    SERIES, SERIES-PART), plus removal of the legacy RATING atom."""
     f = MP4(path)
     if f.tags is None:
         f.add_tags()
     t = f.tags
 
-    authors = [a["name"] for a in item.get("authors") or []]
-    narrators = [n["name"] for n in item.get("narrators") or []]
+    authors = _names(item.get("authors"))
+    narrators = _names(item.get("narrators"))
     series = _pick_series(item)
     summary = strip_html(item.get("publisher_summary"))
     changed: list[str] = []
+    # Decide before stamping: only a file stacks stamped before carries both.
+    legacy_rating = (f"----:{FF}:ASIN" in t and _LEGACY_RATING in t
+                     and _is_stacks_rating(t[_LEGACY_RATING]))
 
-    def setif(key, value, label=None):
+    def setif(key, value, label=None, owned=False):
         if value in (None, "", []):
             return
-        if opts.force or key not in t or t.get(key) != value:
+        if key in t and not (opts.force or owned):
+            return
+        if t.get(key) != value:
             t[key] = value
             changed.append(label or key)
 
-    clean_title = strip_audible(item["title"]) or item["title"]
-    clean_sub = strip_audible(item.get("subtitle") or "")
-    setif("\xa9nam", [clean_title], "title")
-    def ff(key, value):
-        if _freeform(t, key, value):
+    def ff(key, value, owned=False):
+        if _freeform(t, key, value, overwrite=opts.force or owned):
             changed.append(key.lower())
 
     def drop(key, label):
@@ -201,31 +252,35 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
             del t[key]
             changed.append(f"-{label}")
 
+    clean_title = strip_audible(item["title"]) or item["title"]
+    clean_sub = strip_audible(item.get("subtitle") or "")
+    setif("\xa9nam", [clean_title], "title")
     if clean_sub:
         ff("SUBTITLE", clean_sub)
-    else:
+    elif opts.force:
         drop(f"----:{FF}:SUBTITLE", "subtitle")
-    setif("\xa9ART", ["; ".join(authors)], "author")
+    setif("\xa9ART", ["; ".join(authors)] if authors else None, "author")
     setif("aART", [authors[0]] if authors else None, "albumartist")
     # Album is the book's own title, never the series name: players (Rockbox,
     # iPods, most car stereos) group by album, so a series-name album merged
     # every book of a series into one "album". The series goes in the
     # grouping atom as "Name #N", the form Audiobookshelf writes and reads.
-    setif("\xa9alb", [clean_title], "album")
+    setif("\xa9alb", [clean_title], "album", owned=True)
     if grouping := _grouping(series):
-        setif("\xa9grp", [grouping], "grouping")
+        setif("\xa9grp", [grouping], "grouping", owned=True)
     elif "\xa9grp" in t:
         del t["\xa9grp"]  # the book is no longer in a series
         changed.append("grouping")
     setif("\xa9wrt", ["; ".join(narrators)] if narrators else None, "narrator")
     setif("\xa9gen", [_genres(item)[0]] if _genres(item) else ["Audiobook"], "genre")
     setif("stik", [2], "mediakind")
-    if t.get("pgap") is not True:
-        t["pgap"] = True
-        changed.append("gapless")
+    setif("pgap", True, "gapless")
 
-    if d := (item.get("publication_datetime") or item.get("issue_date") or item.get("release_date")):
-        setif("\xa9day", [d[:10]], "date")
+    # Same precedence as the metadata.json sidecar (absmeta._DATE_KEYS).
+    for key in _DATE_KEYS:
+        if isinstance(d := item.get(key), str) and d.strip():
+            setif("\xa9day", [d.strip()[:10]], "date")
+            break
 
     if summary:
         setif("desc", [summary[:255]], "desc")
@@ -237,22 +292,25 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
 
     # A book that left its series (or lost its number) must not keep the old
     # series atoms: players and Audiobookshelf read them too, not just grouping.
-    try:
-        val = [(int(float((series.get("sequence") or "").strip())), 0)]
-    except ValueError:
-        val = None
-    if val is None:
+    # ©mvn/©mvi are Apple's standard series (movement) name and number.
+    number, name = _series_number(series), _series_name(series)
+    if number is None:
         drop("trkn", "tracknum")
-    elif opts.force or t.get("trkn") != val:
-        t["trkn"] = val
-        changed.append("tracknum")
+    else:
+        setif("trkn", [(number, 0)], "tracknum", owned=True)
+    if number is None or name is None:
+        drop("\xa9mvn", "movement")
+        drop("\xa9mvi", "movement-number")
+    else:
+        setif("\xa9mvn", [name], "movement", owned=True)
+        setif("\xa9mvi", [number], "movement-number", owned=True)
 
     ff("ASIN", item["asin"])
     ff("NARRATOR", "; ".join(narrators))
     ff("PUBLISHER", item.get("publisher_name"))
-    for key, value in (("SERIES", series.get("title")), ("SERIES-PART", (series.get("sequence") or "").strip())):
+    for key, value in (("SERIES", name), ("SERIES-PART", _seq(series))):
         if value:
-            ff(key, value)
+            ff(key, value, owned=True)
         else:
             drop(f"----:{FF}:{key}", key.lower())
     ff("LANGUAGE", item.get("language"))
@@ -261,11 +319,12 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     ff("SKU", item.get("sku"))
     ff("GENRES", " | ".join(_genres(item)))
     ff("PURCHASE_DATE", (item.get("purchase_date") or "")[:10])
+    if legacy_rating:
+        drop(_LEGACY_RATING, "rating")
     if r := (item.get("rating") or {}).get("overall_distribution", {}):
-        ff("RATING", r.get("display_average_rating"))
+        ff("AUDIBLE_RATING", r.get("display_average_rating"))
     if reviews := item.get("editorial_reviews"):
         ff("EDITORIAL_REVIEW", strip_html(reviews[0])[:2000])
-
     want_cover = opts.covers and (opts.force or opts.force_covers or "covr" not in t)
     if want_cover:
         existing = _image_size(bytes(t["covr"][0])) if "covr" in t else None

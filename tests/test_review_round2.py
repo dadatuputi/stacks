@@ -79,8 +79,12 @@ def test_leaving_a_series_clears_its_atoms(tmp_path):
 
     changed = tagger.stamp(book, dict(item, series=[], subtitle=None), opts)
     t = MP4(book).tags
-    for key in ("trkn", "\xa9grp", f"----:{FF}:SERIES", f"----:{FF}:SERIES-PART", f"----:{FF}:SUBTITLE"):
+    for key in ("trkn", "\xa9grp", f"----:{FF}:SERIES", f"----:{FF}:SERIES-PART"):
         assert key not in t, key
+    # the subtitle is not a series atom: without --force it may be the user's
+    assert f"----:{FF}:SUBTITLE" in t
+    assert "-subtitle" in tagger.stamp(book, dict(item, series=[], subtitle=None), tagger.TagOptions(covers=False, force=True))
+    assert f"----:{FF}:SUBTITLE" not in MP4(book).tags
     assert "-tracknum" in changed and "-series" in changed
     assert tagger.stamp(book, dict(item, series=[], subtitle=None), opts) == []
 

@@ -51,7 +51,12 @@ def test_freeform_only_change_is_saved(book):
     tagger.stamp(book, ITEM, NO_COVERS)
     moved = dict(ITEM, publisher_name="Listening Library", language="English (UK)")
 
-    changed = tagger.stamp(book, moved, NO_COVERS)
+    # Without --force a re-run keeps values already there (they may be the
+    # user's own edits); --force updates them.
+    assert tagger.stamp(book, moved, NO_COVERS) == []
+    assert _ff(book, "PUBLISHER") == "Recorded Books"
+
+    changed = tagger.stamp(book, moved, tagger.TagOptions(covers=False, force=True))
 
     # Only freeform atoms differ; before, nothing was reported and the file
     # was never saved, so re-enriching could not update them.
