@@ -23,7 +23,6 @@ def test_profiles_have_separate_library_caches(home):
     config.set_profile("spouse")
     assert config.library_cache_file() != default_cache
     assert config.chapters_cache_file().parent == config.library_cache_file().parent
-    assert config.activation_bytes_file() != home / "activation_bytes"
     assert catalog.load_cached_items() == []
     config.library_cache_file().write_text('{"items": [{"asin": "B1"}]}')
 

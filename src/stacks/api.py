@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +45,9 @@ AUDIBLE_UA = "Audible/671 CFNetwork/1240.0.4 Darwin/20.6.0"
 
 class ApiError(RuntimeError):
     pass
+
+
+_HEX128 = re.compile(r"[0-9a-fA-F]{32}")
 
 
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
@@ -220,10 +224,15 @@ def resolve_download(auth: audible.Authenticator, client: audible.Client, asin: 
     # bytes.
     if content_license.get("license_response"):
         voucher = decrypt_voucher(auth, lr)
-        return DownloadTarget(asin=asin, url=str(url), codec="AAXC", key=voucher.get("key"), iv=voucher.get("iv"))
+        key, iv = voucher.get("key"), voucher.get("iv")
+        # A wrong-length or non-hex key is a bad decrypt (or a changed voucher
+        # format); never hand it to ffmpeg, which would write garbage audio.
+        if not (isinstance(key, str) and _HEX128.fullmatch(key) and isinstance(iv, str) and _HEX128.fullmatch(iv)):
+            raise ApiError(f"the license voucher for {asin} didn't hold a 128-bit hex key and iv")
+        return DownloadTarget(asin=asin, url=str(url), codec="AAXC", key=key, iv=iv)
 
     if reported_format.upper().startswith("AAX"):
-        ab = auth.get_activation_bytes(filename=config.activation_bytes_file())
+        ab = auth.get_activation_bytes()
         return DownloadTarget(asin=asin, url=str(url), codec="AAX", activation_bytes=ab)
 
     # DRM-free (rare, but some publishers opt out) — just a plain download.

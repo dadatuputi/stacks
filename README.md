@@ -181,12 +181,10 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
-| `activation_bytes` | Cached legacy-AAX activation bytes, when applicable |
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
-than `default` keeps its own library, chapter cache and activation bytes under
-`cache/profile-<name>/` (and `activation_bytes-<name>`), so two accounts never
-overwrite each other's library.
+than `default` keeps its own library and chapter cache under
+`cache/profile-<name>/`, so two accounts never overwrite each other's library.
 
 ## How decryption works
 

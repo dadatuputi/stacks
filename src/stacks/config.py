@@ -37,7 +37,7 @@ def cache_dir() -> Path:
     return d
 
 
-#: The profile whose per-account files (library, chapters, activation bytes)
+#: The profile whose per-account files (library, chapters)
 #: are in use. Set once per run by the CLI from --profile.
 _active_profile = "default"
 
@@ -85,13 +85,6 @@ def pdf_cache_dir() -> Path:
     d = cache_dir() / "pdfs"
     d.mkdir(parents=True, exist_ok=True)
     return d
-
-
-def activation_bytes_file() -> Path:
-    # activation bytes belong to an account, like the library
-    if _active_profile == "default":
-        return home_dir() / "activation_bytes"
-    return home_dir() / f"activation_bytes-{_active_profile}"
 
 
 def log_file() -> Path:

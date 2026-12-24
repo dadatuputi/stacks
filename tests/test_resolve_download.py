@@ -1,0 +1,100 @@
+"""Table tests for api.resolve_download's format decision, driven by fake
+licenserequest responses."""
+
+import types
+
+import pytest
+
+from stacks import api
+
+ASIN = "B06Y4G67WB"
+URL = "https://cds.audible.com/download?signed=1"
+KEY = "00112233445566778899aabbccddeeff"
+IV = "ffeeddccbbaa99887766554433221100"
+
+
+class FakeClient:
+    def __init__(self, response=None, exc=None):
+        self.response, self.exc, self.calls = response, exc, []
+
+    def post(self, path, body=None):
+        self.calls.append((path, body))
+        if self.exc:
+            raise self.exc
+        return self.response
+
+
+class FakeAuth:
+    def __init__(self):
+        self.ab_calls = []
+
+    def get_activation_bytes(self, *args, **kwargs):
+        self.ab_calls.append((args, kwargs))
+        return "1a2b3c4d"
+
+
+def _license(fmt="AAX_22_64", voucher=True, url=URL):
+    meta = {"content_reference": {"content_format": fmt}}
+    if url:
+        meta["content_url"] = {"offline_url": url}
+    lic = {"asin": ASIN, "content_metadata": meta, "drm_type": "Adrm"}
+    if voucher:
+        lic["license_response"] = "b64voucher"
+    return {"content_license": lic}
+
+
+@pytest.fixture
+def voucher(monkeypatch):
+    out = {"key": KEY, "iv": IV}
+    monkeypatch.setattr(api, "decrypt_voucher", lambda auth, lr: dict(out))
+    return out
+
+
+@pytest.mark.parametrize("fmt, has_voucher, codec", [
+    ("AAX_22_64", True, "AAXC"),    # modern Audible: legacy-looking format, but a voucher
+    ("AAX_22_32", False, "AAX"),    # genuine legacy AAX: activation bytes
+    ("MPEG", False, "MPEG"),        # DRM-free
+    ("", False, "UNKNOWN"),         # DRM-free, format unreported
+])
+def test_format_decision(voucher, fmt, has_voucher, codec):
+    auth = FakeAuth()
+    t = api.resolve_download(auth, FakeClient(_license(fmt, has_voucher)), ASIN)
+    assert t.codec == codec and t.url == URL and t.asin == ASIN
+    if codec == "AAXC":
+        assert (t.key, t.iv) == (KEY, IV) and t.activation_bytes is None
+        assert auth.ab_calls == []
+    elif codec == "AAX":
+        assert t.activation_bytes == "1a2b3c4d" and t.key is None
+        assert auth.ab_calls == [((), {})]  # no filename=: nothing written to disk
+    else:
+        assert t.key is None and t.activation_bytes is None
+
+
+def test_no_url_is_an_api_error(voucher):
+    with pytest.raises(api.ApiError, match="download URL"):
+        api.resolve_download(FakeAuth(), FakeClient(_license(url=None)), ASIN)
+
+
+def test_license_denied_is_an_api_error():
+    with pytest.raises(api.ApiError, match="license request failed"):
+        api.resolve_download(FakeAuth(), FakeClient(exc=RuntimeError("403 not owned")), ASIN)
+
+
+def test_denied_license_body_without_content_is_an_api_error():
+    denied = {"content_license": {"asin": ASIN, "status_code": "Denied", "message": "not owned"}}
+    with pytest.raises(api.ApiError):
+        api.resolve_download(FakeAuth(), FakeClient(denied), ASIN)
+
+
+@pytest.mark.parametrize("bad", [
+    {"key": KEY[:-2], "iv": IV},          # short
+    {"key": KEY, "iv": IV + "00"},        # long
+    {"key": "zz" * 16, "iv": IV},         # not hex
+    {"key": KEY},                         # missing iv
+    {"key": 123, "iv": IV},               # wrong type
+    {"key": KEY + "\n", "iv": IV},        # trailing newline
+])
+def test_voucher_key_and_iv_must_be_128_bit_hex(monkeypatch, bad):
+    monkeypatch.setattr(api, "decrypt_voucher", lambda auth, lr: bad)
+    with pytest.raises(api.ApiError, match="128-bit hex"):
+        api.resolve_download(FakeAuth(), FakeClient(_license()), ASIN)
