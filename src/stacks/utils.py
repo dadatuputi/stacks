@@ -115,10 +115,11 @@ def strip_html(s: str | None) -> str:
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
-#: Stripped from path components by :func:`sanitize`: the bidi embeddings,
-#: overrides and isolates, LRM/RLM/ALM, and the zero-width space, word
-#: joiner and BOM.
-_INVISIBLE = frozenset(
+#: Stripped from path components by :func:`sanitize` and from terminal output
+#: by ``ui.strip_control``: the bidi embeddings, overrides and isolates,
+#: LRM/RLM/ALM, and the zero-width space, word joiner and BOM. Any of them can
+#: make text display other than it reads (U+202E shows a name reversed).
+INVISIBLE = frozenset(
     [chr(c) for c in range(0x202A, 0x202F)] + [chr(c) for c in range(0x2066, 0x206A)]
     + ["\u200e", "\u200f", "\u061c", "\u200b", "\u2060", "\ufeff"]
 )
@@ -135,7 +136,7 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     # name display reversed (U+202E), and invisible spaces/BOM. Not every
     # format (Cf) character: ZWNJ/ZWJ are real spelling in Persian and Indic
     # scripts and in emoji sequences, and a soft hyphen is harmless.
-    s = "".join(c for c in s if c not in _INVISIBLE and unicodedata.category(c) != "Cc")
+    s = "".join(c for c in s if c not in INVISIBLE and unicodedata.category(c) != "Cc")
     s = re.sub(r"\s*:\s*", " - ", s)
     s = re.sub(r"[*<>|]", "-", s)
     s = re.sub(r"\s*-\s*-\s*", " - ", s)

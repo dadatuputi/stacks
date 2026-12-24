@@ -30,6 +30,7 @@ from rich.theme import Theme
 from rich.traceback import Traceback
 
 from .doctor import worst_status
+from .utils import INVISIBLE
 
 THEME = {
     "accent": "bold #7dd3fc",
@@ -46,13 +47,17 @@ console = Console(theme=Theme(THEME), highlight=False)
 # C0 and C1 control characters, and DEL, minus tab and newline. Rich drops only
 # a few of these itself (BEL, BS, VT, FF, CR); ESC and CSI would otherwise
 # reach the terminal and let a crafted title or file name clear the screen,
-# move the cursor or rewrite earlier output.
-_CONTROL = dict.fromkeys(c for c in [*range(0x20), *range(0x7F, 0xA0)] if c not in (0x09, 0x0A))
+# move the cursor or rewrite earlier output. Plus the same bidi and
+# zero-width characters sanitize() keeps out of file names, which would let
+# a title display other than it reads.
+_CONTROL = dict.fromkeys([*(c for c in [*range(0x20), *range(0x7F, 0xA0)] if c not in (0x09, 0x0A)),
+                          *map(ord, INVISIBLE)])
 
 
 def strip_control(s) -> str:
-    """``str(s)`` without terminal control characters, for text Rich prints
-    literally (``markup=False``, ``Text``, progress labels)."""
+    """``str(s)`` without terminal control characters or invisible bidi and
+    zero-width characters, for text Rich prints literally (``markup=False``,
+    ``Text``, progress labels)."""
     return str(s).translate(_CONTROL)
 
 
