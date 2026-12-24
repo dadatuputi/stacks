@@ -12,6 +12,7 @@ Flow per book:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -104,17 +105,52 @@ STREAM_ATTEMPTS = 4
 STREAM_BACKOFF_S = 2.0
 
 
+def _require_https(request: httpx.Request) -> None:
+    """Refuse every hop that isn't https, redirects included, before the
+    request is sent: the audio URL is a signed, bearer-style link."""
+    if request.url.scheme != "https":
+        raise DownloadError(f"refusing a non-https URL (host {request.url.host or '?'})")
+
+
 def _http_client() -> httpx.Client:
-    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120))
+    return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120),
+                        event_hooks={"request": [_require_https]})
+
+
+def _host(url) -> str:
+    try:
+        return httpx.URL(str(url)).host or "?"
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def _describe(e: BaseException, url) -> str:
+    """An error message without the URL: httpx's own text includes the full
+    signed query string, which is a credential."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code} from {_host(e.request.url)}"
+    if isinstance(e, httpx.HTTPError):
+        return f"{type(e).__name__} from {_host(url)}"
+    return str(e)
+
+
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
+
+
+class _RangeMismatch(Exception):
+    """A 206 that doesn't continue where the partial file ends."""
 
 
 def _expected_total(r: httpx.Response, offset: int) -> int:
-    """The full file size, or 0 when the server doesn't say."""
+    """The full file size, or 0 when the server doesn't say.
+
+    For a 206 the Content-Range must start exactly at ``offset`` (the bytes
+    already on disk); anything else would splice the wrong bytes in."""
     if r.status_code == 206:
-        # Content-Range: bytes 1000-4999/5000
-        _, _, size = r.headers.get("content-range", "").rpartition("/")
-        if size.isdigit():
-            return int(size)
+        m = _CONTENT_RANGE.fullmatch(r.headers.get("content-range", "").strip())
+        if not m or int(m.group(1)) != offset:
+            raise _RangeMismatch(f"server resumed at {m.group(1) if m else '?'} instead of {offset}")
+        return int(m.group(3)) if m.group(3).isdigit() else 0
     length = r.headers.get("content-length", "")
     return offset + int(length) if length.isdigit() else 0
 
@@ -128,11 +164,13 @@ def _stream_to_file(
     cancel: Optional[threading.Event] = None,
 ) -> None:
     """Stream ``url`` to ``dest``, resuming with a Range request after a
-    dropped connection or a 5xx, and refusing a short file.
+    dropped connection or a 5xx, and refusing a short or empty file.
 
     A connection that closes early ends the byte iterator without an error,
     so without the length check a truncated book would be handed to ffmpeg,
     which happily remuxes whatever audio arrived."""
+    if httpx.URL(url).scheme != "https":
+        raise DownloadError(f"refusing a non-https download URL (host {_host(url)})")
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.unlink(missing_ok=True)
     if cancel is not None and cancel.is_set():
@@ -151,6 +189,8 @@ def _stream_to_file(
         try:
             with _http_client() as c, c.stream("GET", url, headers=headers) as r:
                 r.raise_for_status()
+                if r.url.scheme != "https":  # belt and braces for a client without the hook
+                    raise DownloadError(f"refusing a non-https redirect (host {_host(r.url)})")
                 if done and r.status_code != 206:
                     done = 0  # server ignored the Range header: start over
                 total = _expected_total(r, done) or total
@@ -167,17 +207,24 @@ def _stream_to_file(
             if total and done > total:
                 tmp.unlink(missing_ok=True)
                 raise DownloadError(f"received {done:,} bytes, more than the {total:,} announced")
+            if done == 0:
+                tmp.unlink(missing_ok=True)
+                raise DownloadError(f"the server sent an empty file (host {_host(url)})")
             tmp.replace(dest)
             return
         except httpx.HTTPStatusError as e:
             if e.response.status_code < 500:
-                raise DownloadError(f"download refused: HTTP {e.response.status_code}") from e
+                raise DownloadError(f"download refused: {_describe(e, url)}") from None
+            last_err = e
+        except _RangeMismatch as e:
+            done, total = 0, 0  # next attempt starts from byte 0
+            tmp.unlink(missing_ok=True)
             last_err = e
         except (httpx.TransportError, _Truncated) as e:
             last_err = e
 
     tmp.unlink(missing_ok=True)
-    raise DownloadError(f"download failed after {attempts} attempts: {last_err}")
+    raise DownloadError(f"download failed after {attempts} attempts: {_describe(last_err, url)}")
 
 
 def _run_ffmpeg(args: list[str]) -> None:
