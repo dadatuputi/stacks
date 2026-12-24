@@ -139,3 +139,8 @@ def test_menu_run_selects_the_profile(home, monkeypatch):
     monkeypatch.setattr(auth_mod, "status", lambda profile: {"locked": True, "path": "x", "error": "e"})
     interactive.run("spouse")
     assert "profile-spouse" in str(config.library_cache_file())
+
+
+def test_invalid_profile_too_long_for_a_filename_is_still_a_valueerror(home):
+    with pytest.raises(ValueError):
+        config.set_profile("a b" * 200)

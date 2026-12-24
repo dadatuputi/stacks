@@ -51,10 +51,13 @@ def set_profile(profile: str) -> None:
         msg = f"invalid profile name {profile!r}: use letters, digits, '.', '_' or '-'"
         # Before profile names were checked, any name was accepted. Point an
         # existing account's file at its new name instead of leaving it stranded.
-        if "/" not in profile and "\\" not in profile and ".." not in profile:
+        if "/" not in profile and "\\" not in profile:
             old = home_dir() / f"auth-{profile}.json"
-            if old.is_file():
-                msg += f"; to keep using that account, rename {old} to auth-<new name>.json and pass --profile <new name>"
+            try:
+                if old.is_file():
+                    msg += f"; to keep using that account, rename {old} to auth-<new name>.json and pass --profile <new name>"
+            except (OSError, ValueError):
+                pass  # e.g. a name too long for the filesystem: the hint is best-effort
         raise ValueError(msg)
     _active_profile = profile
 
