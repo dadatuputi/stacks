@@ -74,6 +74,24 @@ def test_download_path_overwrites_tags_ffmpeg_copied(tmp_path, monkeypatch):
     assert t["\xa9gen"] == ["Children's Audiobooks / Fantasy"]
 
 
+@needs_ffmpeg
+def test_download_path_keeps_user_tags_on_a_file_already_on_disk(tmp_path, monkeypatch):
+    # "already downloaded": the user may have edited these tags since
+    path = _ffmpeg_book(tmp_path / "Brian Jacques - Mossflower.m4b", "date=1986", "genre=My Shelf")
+
+    def fake_download_many(auth, client, items, dest, *, on_task_done, **kw):
+        on_task_done(downloader.DownloadResult(asin=ITEM["asin"], title=ITEM["title"], path=path, ok=True,
+                                               error="already downloaded", existing=True))
+
+    monkeypatch.setattr(interactive.downloader, "download_many", fake_download_many)
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: None)
+    interactive.run_downloads(None, None, [ITEM], tmp_path, "high", 1, True, False, False, skip_existing=False)
+
+    t = MP4(path).tags
+    assert t["\xa9day"] == ["1986"] and t["\xa9gen"] == ["My Shelf"]  # not forced over
+    assert _ff(path, "ASIN") == ITEM["asin"]  # still stamped where empty
+
+
 # --- 2. a stale ASIN is corrected ---------------------------------------------
 
 @needs_ffmpeg
