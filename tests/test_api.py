@@ -152,6 +152,29 @@ def test_pdf_cookies_only_go_to_audible(tmp_path, monkeypatch):
     assert seen[1] == ("cdn.example.net", None)
 
 
+def test_pdf_cookies_stay_off_a_public_pdf_url_on_an_audible_host(tmp_path, monkeypatch):
+    # The public pdf_url can itself be on an Audible host; only the
+    # companion-file request may carry the website session.
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.path, request.headers.get("cookie")))
+        if request.url.path.startswith("/companion-file/"):
+            return httpx.Response(403)
+        return httpx.Response(200, content=b"%PDF-1.4 fake")
+
+    real_client = httpx.Client
+    monkeypatch.setattr(api.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="com"), website_cookies={"session-token": "abc"})
+    ok, how = api.fetch_companion_pdf(
+        auth, {"asin": "B000000001", "pdf_url": "https://www.audible.com/pd/b1.pdf"}, tmp_path / "b1.pdf"
+    )
+
+    assert ok, how
+    assert seen[0] == ("/companion-file/B000000001", "session-token=abc")
+    assert seen[1] == ("/pd/b1.pdf", None)
+
+
 def test_probe_groups_wraps_persistent_failure(monkeypatch):
     monkeypatch.setattr(api.time, "sleep", lambda s: None)
     client = types.SimpleNamespace(get=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("401")))
