@@ -1,5 +1,6 @@
 import os
 import stat
+import time
 
 import pytest
 
@@ -65,11 +66,58 @@ def test_human_size_and_duration():
         ("I <3 NY and x<y and 5 < 6 > 4", "I <3 NY and x<y and 5 < 6 > 4"),
         # Markup encoded twice is still stripped, and entities inside it decoded.
         ("&amp;lt;p&amp;gt;Deep &amp;amp;amp; down&amp;lt;/p&amp;gt;", "Deep & down"),
-        ("<!-- note --><script>x()</script><p>A<br>B</p>", "A\nB"),
+        # Raw-text elements are text, not markup, so they can't swallow the rest.
+        ("<!-- note --><script>x()</script><p>A<br>B</p>", "<script>x()</script>A\nB"),
     ],
 )
 def test_strip_html(raw, expected):
     assert strip_html(raw) == expected
+
+
+_NEXT = "<p>Chapter two covers CSS.</p>"
+
+
+@pytest.mark.parametrize(
+    "first, expected",
+    [
+        (
+            "<p>Learn how the &lt;script&gt; tag loads JavaScript. You will also learn the DOM.</p>",
+            "Learn how the <script> tag loads JavaScript. You will also learn the DOM.",
+        ),
+        ("<p>Learn how the &lt;style&gt; tag works.</p>", "Learn how the <style> tag works."),
+        ("<p>See &lt;/script&gt; end it.</p>", "See </script> end it."),
+        ("<p>Use a <style> element.</p>", "Use a <style> element."),
+        ("<p>Use a <template> element.</p>", "Use a <template> element."),
+        ("<p>Use an <xmp> element.</p>", "Use an <xmp> element."),
+        ("<p>Use an <iframe> element.</p>", "Use an <iframe> element."),
+        ("<p>Set the <title> element.</p>", "Set the <title> element."),
+        ("<p>Use <TEXTAREA rows=3> and <plaintext>.</p>", "Use <TEXTAREA rows=3> and <plaintext>."),
+        ("<p>Or <noscript>, <noembed> and <noframes>.</p>", "Or <noscript>, <noembed> and <noframes>."),
+    ],
+)
+def test_strip_html_keeps_text_after_raw_text_elements(first, expected):
+    out = strip_html(first + _NEXT)
+    assert out == expected + "\nChapter two covers CSS."
+    assert "<p>" not in out
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "<!--" * 50000,
+        "<!--a" * 50000,
+        "<![CDATA[" * 50000,
+        "<!" * 50000,
+        '<a b="' * 50000,
+        "<p>" * 50000,
+        "<br>" * 50000,
+        "&lt;p&gt;" * 50000,
+    ],
+)
+def test_strip_html_is_fast_on_hostile_input(raw):
+    start = time.perf_counter()
+    strip_html(raw)
+    assert time.perf_counter() - start < 1.0
 
 
 def test_atomic_write_keeps_old_file_on_failure_and_leaves_no_temp(tmp_path):

@@ -109,20 +109,37 @@ def unescape_all(s: str) -> str:
     return s
 
 
+#: Elements whose content html.parser reads as raw text (``script``,
+#: ``style``) or that some Python versions treat specially (``title``,
+#: ``textarea``, ``xmp``, ``iframe``, ``noembed``, ``noframes``,
+#: ``noscript``, ``plaintext``, ``template``). A start tag for one would
+#: swallow the rest of the summary as text that ``get_text`` drops, so these
+#: tags are never treated as markup: their ``<`` is escaped and they come
+#: out as text.
+_RAW_TEXT = r"(?!(?i:script|style|title|textarea|xmp|iframe|noembed|noframes|noscript|plaintext|template)\b)"
+
 #: A ``<`` that begins something html.parser will read as markup: a start
-#: or end tag whose name and attributes are well formed, a comment, or a
-#: declaration. Any other ``<`` is text (``x<y``, ``I <3 NY``, ``5 < 6``),
-#: and is escaped before parsing so the parser can't swallow what follows it.
+#: or end tag whose name and attributes are well formed, or a declaration.
+#: Any other ``<`` is text (``x<y``, ``I <3 NY``, ``5 < 6``), and is
+#: escaped before parsing so the parser can't swallow what follows it.
+#: Comments are decided in :func:`_escape_stray_lt`, not here, so that an
+#: unclosed ``<!--`` costs one search rather than a scan per ``<``. Every
+#: branch stops at the next ``<`` or ``>``, except a quoted attribute
+#: value, which stops at its closing quote; that quote closes the scan of
+#: any earlier opening quote too, so the matches stay linear in total.
 _MARKUP = re.compile(
     r"""<(?:
-        !--.*?-->
-      | ![^<>]*>
-      | /[A-Za-z][A-Za-z0-9-]*\s*>
-      | [A-Za-z][A-Za-z0-9-]*
+        ![^<>-][^<>]*>
+      | /"""
+    + _RAW_TEXT
+    + r"""[A-Za-z][A-Za-z0-9-]*\s*>
+      | """
+    + _RAW_TEXT
+    + r"""[A-Za-z][A-Za-z0-9-]*
         (?:\s+[^\s<>"'=/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s<>"'=`]+))?)*
         \s*/?>
     )""",
-    re.S | re.X,
+    re.X,
 )
 
 #: A tag encoded as text (``&lt;p&gt;``, ``&lt;/i&gt;``): what a summary that
@@ -130,17 +147,35 @@ _MARKUP = re.compile(
 _ENCODED_TAG = re.compile(r"&lt;/?[A-Za-z][A-Za-z0-9-]*(?:\s[^&]*)?/?&gt;", re.I)
 
 
+#: Where the text gets a line break: in place of a ``<br>``, and before the
+#: end tag of a ``<p>`` or ``<div>``.
+_BREAK = re.compile(r"<br(?=[\s/>])[^<>]*>|(?=</(?:p|div)\s*>)", re.I)
+
+
 def _escape_stray_lt(s: str) -> str:
-    return re.sub("<", lambda m: "<" if _MARKUP.match(s, m.start()) else "&lt;", s)
+    """Escape every ``<`` that doesn't begin markup (see :data:`_MARKUP`).
+
+    A ``<!--`` is a comment only if a ``-->`` follows it; the position of
+    the last ``-->`` answers that for every ``<!--`` at once, which keeps
+    this linear in the length of ``s``."""
+    last_close = s.rfind("-->")
+
+    def keep(m: re.Match[str]) -> str:
+        i = m.start()
+        if s.startswith("<!--", i):
+            return "<" if last_close >= i + 4 else "&lt;"
+        return "<" if _MARKUP.match(s, i) else "&lt;"
+
+    return re.sub("<", keep, s)
 
 
 def _soup_text(s: str) -> str:
     """One parse: the text of ``s``, with one level of entities decoded."""
-    soup = BeautifulSoup(_escape_stray_lt(s), "html.parser")
-    for br in soup.find_all("br"):
-        br.replace_with("\n")
-    for block in soup.find_all(["p", "div"]):
-        block.append("\n")
+    # Line breaks go in as text before parsing: a <br> becomes one, and one
+    # goes before each </p> and </div>. Doing it on the parsed tree instead
+    # (append, replace_with) is quadratic for many siblings or deeply
+    # nested blocks. Only real tags match: a stray < was escaped already.
+    soup = BeautifulSoup(_BREAK.sub("\n", _escape_stray_lt(s)), "html.parser")
     return soup.get_text()
 
 
@@ -162,8 +197,13 @@ def strip_html(s: str | None) -> str:
     ``a < b and c > d``.
 
     ``<br>`` and the end of a ``<p>``/``<div>`` become line breaks; other
-    tags are dropped and their text kept. Comments and ``<script>``/
-    ``<style>`` contents are dropped entirely."""
+    tags are dropped and their text kept, and comments are dropped. Tags of
+    raw-text elements (``<script>``, ``<style>``, ``<title>``, ...) are kept
+    as text along with their contents, since parsing them as markup would
+    drop the rest of the summary.
+
+    Known limit: text that is shaped exactly like a tag (``<grades 3-7>``)
+    is read as one and dropped. Time is linear in the input's length."""
     current = s or ""
     text = _soup_text(current)
     for _ in range(_MAX_UNESCAPE):

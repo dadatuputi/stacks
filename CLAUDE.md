@@ -97,10 +97,11 @@ finding, and an unformatted file. `requirements-dev.txt` is pip-compile
 output from pyproject.toml; after changing a dependency, regenerate it with
 the command in README.md ("Development"), from Python 3.11.
 
-Typing notes: mypy follows `audible` as untyped (its `Client.get`/`post`
-annotate `**kwargs` as `dict[str, Any]`, so every query parameter would be
-an error), and mutagen declares `FileType.tags = None`, so go through
-`utils.mp4_tags` to get a file's tags. There is no `py.typed`: stacks is a
+Typing notes: mypy type-checks calls into `audible`. Its `Client.get`/`post`
+annotate `**kwargs` as `dict[str, Any]`, so each query-parameter keyword line
+in `api.py` carries `# type: ignore[arg-type]` (`warn_unused_ignores` flags
+them once audible fixes the annotation). mutagen declares
+`FileType.tags = None`, so go through `utils.mp4_tags` to get a file's tags. There is no `py.typed`: stacks is a
 CLI, not a library.
 
 ## Audiobookshelf sidecars (2026-08-27)
@@ -150,6 +151,15 @@ when touching `absmeta.py`:
   extracted text afterwards; it reparses only when the input holds an encoded
   tag (`&lt;p&gt;`). Decoding before parsing turned a correctly encoded
   `n&lt;m` into a tag that swallowed the rest of the summary.
+  Known limits of `strip_html`: a `<` counts as markup only if it begins a
+  well-formed tag, comment or declaration, so text shaped exactly like a tag
+  (`<grades 3-7>`) is still dropped. Tags of raw-text elements (`script`,
+  `style`, `title`, `textarea`, `xmp`, `iframe`, `template`, ...) are never
+  markup: html.parser would read everything after them as raw text and the
+  rest of the summary would vanish, so they come out as text, body included.
+  Line breaks for `<br>`/`</p>`/`</div>` are inserted as text before parsing,
+  not on the tree (tree edits went quadratic on nested input); keep it linear
+  — `tests/test_utils.py` times hostile inputs.
 - `publishedYear`/`publishedDate` are the *recording's* release date, not the
   work's publication date. That's the honest value for an audiobook library;
   just don't describe it as the book's publication year. `utils.release_date`
