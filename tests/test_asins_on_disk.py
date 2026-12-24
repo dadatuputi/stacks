@@ -1,9 +1,9 @@
 import json
-
-from mutagen.mp4 import MP4, MP4FreeForm
-import pytest
 import shutil
 import subprocess
+
+import pytest
+from mutagen.mp4 import MP4, MP4FreeForm
 
 from stacks import organizer
 from stacks.tagger import FF

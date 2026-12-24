@@ -18,9 +18,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 from . import config
 
@@ -47,7 +47,7 @@ class Check:
 # --------------------------------------------------------------- pure helpers
 
 
-def parse_ffmpeg_version(version_output: str) -> Optional[str]:
+def parse_ffmpeg_version(version_output: str) -> str | None:
     """Pull the version token out of `ffmpeg -version`'s first line.
 
     'ffmpeg version 6.1.1 Copyright ...' -> '6.1.1'
@@ -97,7 +97,7 @@ def _capture(cmd: list[str]) -> str:
     """Run a command, returning combined stdout (empty string on any failure).
     ffmpeg prints `-h`/`-version` to stdout; we don't care about the rc."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT_S)
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=CAPTURE_TIMEOUT_S)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout or ""
@@ -107,7 +107,7 @@ def _capture(cmd: list[str]) -> str:
 
 
 def check_ffmpeg(
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Callable[[str], str | None] = shutil.which,
     capture: Callable[[list[str]], str] = _capture,
 ) -> Check:
     path = which("ffmpeg")
@@ -129,7 +129,7 @@ def check_ffmpeg(
     return Check("ffmpeg", "ok", f"{version} at {path}, AAXC decrypt supported")
 
 
-def check_ffprobe(which: Callable[[str], Optional[str]] = shutil.which) -> Check:
+def check_ffprobe(which: Callable[[str], str | None] = shutil.which) -> Check:
     path = which("ffprobe")
     if not path:
         return Check(
@@ -216,7 +216,7 @@ def check_auth(
     return Check(f"auth ({profile})", "ok", f"signed in as {name} ({locale})")
 
 
-def check_library_cache(path: Path, now: Optional[float] = None, loader: Callable[[Path], list] = None) -> Check:
+def check_library_cache(path: Path, now: float | None = None, loader: Callable[[Path], list] | None = None) -> Check:
     if not path.exists():
         return Check(
             "library cache",

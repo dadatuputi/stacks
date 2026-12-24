@@ -27,6 +27,7 @@ def _codec(path):
             "default=nw=1:nk=1",
             str(path),
         ],
+        check=False,
         capture_output=True,
         text=True,
     ).stdout.strip()

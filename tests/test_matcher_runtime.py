@@ -40,7 +40,7 @@ def test_runtime_rejection_reason_survives_the_fallbacks(tmp_path, monkeypatch):
     f.write_bytes(b"")
 
     class Fake:
-        tags = {"\xa9nam": ["The Count of Monte Cristo"]}
+        tags = {"\xa9nam": ["The Count of Monte Cristo"]}  # noqa: RUF012 - a read-only fake
 
         class info:
             length = 120 * 60

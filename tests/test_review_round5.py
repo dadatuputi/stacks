@@ -227,7 +227,7 @@ def test_file_without_a_readable_length_matches_by_title(tmp_path, monkeypatch, 
     f.write_bytes(b"")
 
     class Fake:
-        tags = {"\xa9nam": ["The Count of Monte Cristo"]}
+        tags = {"\xa9nam": ["The Count of Monte Cristo"]}  # noqa: RUF012 - a read-only fake
 
     Fake.info = info
     monkeypatch.setattr(matcher, "MP4", lambda p: Fake)

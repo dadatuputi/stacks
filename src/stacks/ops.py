@@ -11,14 +11,15 @@ Nothing here prompts, prints or exits.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 from . import api, audit as audit_mod, matcher, organizer, tagger
 
 #: Called once per item processed, to advance a progress bar.
-Tick = Optional[Callable[[], None]]
+Tick = Callable[[], None] | None
 
 
 def _tick(on_item: Tick) -> None:
@@ -36,9 +37,9 @@ class EnrichRow:
 
     file: Path
     how: str
-    item: Optional[dict] = None
+    item: dict | None = None
     changes: list[str] = field(default_factory=list)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -127,7 +128,7 @@ class OrganizeResult:
 def apply_organize(
     entries: list[organizer.PlanEntry],
     out_root: Path,
-    pdf_dir: Optional[Path],
+    pdf_dir: Path | None,
     *,
     write_cover: bool = True,
     copy: bool = False,

@@ -1,8 +1,8 @@
 import httpx
 import pytest
+from conftest import png_bytes
 from mutagen.mp4 import MP4Cover
 
-from conftest import png_bytes
 from stacks import tagger
 
 
@@ -71,7 +71,7 @@ def test_best_cover_skips_refused_candidates(monkeypatch):
     real = tagger._cover_client
     monkeypatch.setattr(tagger, "_cover_client", lambda: real(transport=httpx.MockTransport(handler)))
     item = {"product_images": {"2400": "http://insecure.example/a.png", "500": "https://ok.example/b.png"}}
-    data, dims = tagger._best_cover(item, 2400)
+    _data, dims = tagger._best_cover(item, 2400)
     assert dims == (500, 500, MP4Cover.FORMAT_PNG)
 
 

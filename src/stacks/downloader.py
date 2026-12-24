@@ -18,16 +18,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 import audible
 import httpx
 
 from . import api
-from .utils import FF, NAME_BYTES, fit_bytes, valid_asin, sanitize
+from .utils import FF, NAME_BYTES, fit_bytes, sanitize, valid_asin
 
 AUDIBLE_UA = api.AUDIBLE_UA
 
@@ -50,9 +50,9 @@ def require_ffmpeg() -> None:
 class DownloadResult:
     asin: str
     title: str
-    path: Optional[Path]
+    path: Path | None
     ok: bool
-    error: Optional[str] = None
+    error: str | None = None
     #: True when the file was already on disk and nothing was downloaded, so
     #: its tags may carry the user's own edits.
     existing: bool = False
@@ -89,11 +89,11 @@ def _tag_asin(path: Path, asin: str) -> None:
             f.add_tags()
         f.tags[f"----:{FF}:ASIN"] = [MP4FreeForm(asin.encode("utf-8"))]
         f.save()
-    except Exception:  # noqa: BLE001 — a missing tag only weakens edition detection
+    except Exception:  # noqa: BLE001, S110 — a missing tag only weakens edition detection
         pass
 
 
-def _existing_asin(path: Path) -> Optional[str]:
+def _existing_asin(path: Path) -> str | None:
     from .organizer import file_asin
 
     return file_asin(path)
@@ -149,10 +149,10 @@ def _expected_total(r: httpx.Response, offset: int) -> int:
 def _stream_to_file(
     url: str,
     dest: Path,
-    on_progress: Optional[Callable[[int, int], None]] = None,
+    on_progress: Callable[[int, int], None] | None = None,
     attempts: int = STREAM_ATTEMPTS,
     backoff: float = STREAM_BACKOFF_S,
-    cancel: Optional[threading.Event] = None,
+    cancel: threading.Event | None = None,
 ) -> None:
     """Stream ``url`` to ``dest``, resuming with a Range request after a
     dropped connection or a 5xx, and refusing a short or empty file.
@@ -168,7 +168,7 @@ def _stream_to_file(
         raise DownloadError("cancelled")
     done = 0
     total = 0
-    last_err: Optional[BaseException] = None
+    last_err: BaseException | None = None
 
     for attempt in range(attempts):
         if attempt:
@@ -245,7 +245,7 @@ def scaled_timeout(path: Path, min_bytes_per_s: int = COPY_MIN_BYTES_PER_S) -> f
 def _run_ffmpeg(args: list[str], timeout: float) -> None:
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True, timeout=timeout
+            ["ffmpeg", "-y", "-loglevel", "error", *args], check=False, capture_output=True, text=True, timeout=timeout
         )
     except subprocess.TimeoutExpired:
         # subprocess.run has already killed ffmpeg
@@ -254,7 +254,7 @@ def _run_ffmpeg(args: list[str], timeout: float) -> None:
         raise DownloadError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
 
 
-def _input(path: Path, fmt: Optional[str] = None) -> list[str]:
+def _input(path: Path, fmt: str | None = None) -> list[str]:
     """ffmpeg input options for a local file. ``-protocol_whitelist file``
     stops a crafted container from making ffmpeg open other protocols
     (http, a reference to another file over the network), and an absolute
@@ -298,7 +298,7 @@ def _decrypt_and_remux(target: api.DownloadTarget, raw_path: Path, out_path: Pat
         )
 
 
-def _probe_audio(path: Path, field: str) -> Optional[str]:
+def _probe_audio(path: Path, field: str) -> str | None:
     """One field of the first audio stream, or None if ffprobe can't tell."""
     try:
         proc = subprocess.run(
@@ -316,6 +316,7 @@ def _probe_audio(path: Path, field: str) -> Optional[str]:
                 "default=nw=1:nk=1",
                 _abs(path),
             ],
+            check=False,
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT_S,
@@ -325,7 +326,7 @@ def _probe_audio(path: Path, field: str) -> Optional[str]:
     return proc.stdout.strip().lower() or None
 
 
-def _audio_codec(path: Path) -> Optional[str]:
+def _audio_codec(path: Path) -> str | None:
     """The first audio stream's codec name, or None if ffprobe can't tell."""
     return _probe_audio(path, "codec_name")
 
@@ -363,6 +364,7 @@ def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
                 "null",
                 "-",
             ],
+            check=False,
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT_S,
@@ -384,6 +386,7 @@ def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = subprocess.run(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_chapters", _abs(path)],
+            check=False,
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT_S,
@@ -407,7 +410,7 @@ def _ffmeta_escape(text: str) -> str:
     return "".join(out)
 
 
-def chapters_ffmetadata(chapter_payload) -> Optional[str]:
+def chapters_ffmetadata(chapter_payload) -> str | None:
     """Render Audible's chapter payload as an FFMETADATA1 document, or None
     when it holds no usable chapters.
 
@@ -422,8 +425,8 @@ def chapters_ffmetadata(chapter_payload) -> Optional[str]:
         return None
     lines = [";FFMETADATA1"]
     for ch in chapters:
-        start_ms = int(round(ch["start"] * 1000))
-        end_ms = int(round(ch["end"] * 1000))
+        start_ms = round(ch["start"] * 1000)
+        end_ms = round(ch["end"] * 1000)
         if end_ms <= start_ms:
             continue
         lines += [
@@ -485,10 +488,10 @@ def download_one(
     dest_dir: Path,
     quality: str = "high",
     fix_chapters: bool = True,
-    on_progress: Optional[Callable[[int, int], None]] = None,
-    filename: Optional[str] = None,
+    on_progress: Callable[[int, int], None] | None = None,
+    filename: str | None = None,
     force: bool = False,
-    cancel: Optional[threading.Event] = None,
+    cancel: threading.Event | None = None,
 ) -> DownloadResult:
     """Download, decrypt and remux one book into ``dest_dir``.
 
@@ -538,8 +541,8 @@ def download_one(
                 try:
                     chapters = api.fetch_chapters(client, asin)
                     _inject_chapters(tmp_out, chapters)
-                except Exception:  # noqa: BLE001
-                    pass  # untitled/no chapters beats a failed download
+                except Exception:  # noqa: BLE001, S110 — untitled/no chapters beats a failed download
+                    pass
 
             _tag_asin(tmp_out, asin)  # last: the chapter remux drops freeform atoms
             os.replace(tmp_out, out_path)  # same filesystem: atomic
@@ -575,8 +578,8 @@ def download_many(
     quality: str = "high",
     workers: int = 4,
     fix_chapters: bool = True,
-    on_task_progress: Optional[Callable[[str, int, int], None]] = None,
-    on_task_done: Optional[Callable[[DownloadResult], None]] = None,
+    on_task_progress: Callable[[str, int, int], None] | None = None,
+    on_task_done: Callable[[DownloadResult], None] | None = None,
     force: bool = False,
 ) -> list[DownloadResult]:
     """Download several books concurrently. `on_task_progress(asin, done, total)`

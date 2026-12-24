@@ -13,7 +13,6 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional, Union
 
 import audible
 import httpx
@@ -118,7 +117,7 @@ def choose_file_password(prompt: str = "Choose a password to protect the local a
     )
 
 
-def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
+def check_file_password(pw: str | None, wanted: bool) -> str | None:
     """Validate a password collected elsewhere (e.g. a questionary prompt,
     which returns None on Ctrl-C): cancel on None, refuse an empty one."""
     if not wanted:
@@ -136,7 +135,7 @@ def check_file_password(pw: Optional[str], wanted: bool) -> Optional[str]:
 KDF_ITERATIONS = 65535
 
 
-def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> None:
+def _save(auth: audible.Authenticator, dest: Path, password: str | None) -> None:
     """Persist the auth file readable by the owner only: it holds the
     account's access/refresh tokens and the device private key.
 
@@ -164,7 +163,7 @@ def _save(auth: audible.Authenticator, dest: Path, password: Optional[str]) -> N
         pass
 
 
-def login(profile: str = "default", locale: Optional[str] = None) -> audible.Authenticator:
+def login(profile: str = "default", locale: str | None = None) -> audible.Authenticator:
     """Run the interactive login wizard and persist the resulting auth file.
 
     Refuses to replace an existing auth file: that would orphan its device
@@ -234,7 +233,7 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
         )
     except AuthError:
         raise
-    except Exception as e:  # noqa: BLE001 — present any transport/API failure as a clean message
+    except Exception as e:  # any transport/API failure, presented as a clean message
         raise AuthError(
             f"Audible sign-in didn't complete ({type(e).__name__}: {str(e)[:160]}). "
             "This is usually a mistyped/expired code or a network hiccup — try again."
@@ -249,10 +248,10 @@ def login(profile: str = "default", locale: Optional[str] = None) -> audible.Aut
 
 
 def import_file(
-    src: Union[Path, str],
+    src: Path | str,
     profile: str = "default",
-    src_password: Optional[str] = None,
-    dest_password: Optional[str] = None,
+    src_password: str | None = None,
+    dest_password: str | None = None,
 ) -> audible.Authenticator:
     """Adopt an existing audible-format auth file — e.g. one made with
     audible-cli's `audible quickstart`, or a plain auth.txt produced by any
@@ -269,7 +268,7 @@ def import_file(
         )
     try:
         authenticator = audible.Authenticator.from_file(src, password=src_password)
-    except Exception as first:
+    except Exception as first:  # noqa: BLE001 - audible raises assorted errors for a missing or wrong password
         if src_password is not None:
             raise AuthError(f"couldn't open {src.name}: {type(first).__name__}") from None
         src_password = getpass.getpass(f"Password for {src.name}: ")

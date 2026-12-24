@@ -227,7 +227,7 @@ def _dispatch(choice: str, profile: str, settings: Settings) -> None:
 
 
 def _menu_sync(profile: str) -> list[dict]:
-    with open_session(profile) as (auth, client):
+    with open_session(profile) as (_auth, client):
         with console.status("Fetching your Audible library...", spinner="dots12") as st:
 
             def cb(n):
@@ -635,7 +635,7 @@ def _menu_pdfs(profile: str) -> None:
         return
 
     dest_dir = Path(_text("Save PDFs to:", default=str(pdf_cache_dir())) or pdf_cache_dir()).expanduser()
-    with open_session(profile) as (auth, client):
+    with open_session(profile) as (auth, _client):
         with ticking("pdf", len(picked)) as tick:
             result = ops.fetch_pdfs(auth, picked, dest_dir, on_item=tick)
     render_pdfs(result)

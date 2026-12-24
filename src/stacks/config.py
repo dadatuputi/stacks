@@ -12,7 +12,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass, field, fields
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 
@@ -101,7 +101,7 @@ _active_profile = "default"
 def set_profile(profile: str) -> None:
     """Select the account. The name becomes part of file paths, so it must
     be a plain name: no path separators or ``..``."""
-    global _active_profile
+    global _active_profile  # noqa: PLW0603 - the --profile choice is process-wide by design
     profile = profile or "default"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", profile) or ".." in profile:
         msg = f"invalid profile name {profile!r}: use letters, digits, '.', '_' or '-'"
@@ -147,7 +147,7 @@ def settings_file() -> Path:
     return home_dir() / "settings.json"
 
 
-class Quality(str, Enum):
+class Quality(StrEnum):
     """Audio quality to request. ``api.get_license`` maps ``high`` to
     Audible's "High" and anything else to "Normal"."""
 
@@ -178,7 +178,7 @@ class Settings:
         return [f for f in fields(cls) if f.name != "warnings"]
 
     @classmethod
-    def load(cls) -> "Settings":
+    def load(cls) -> Settings:
         p = settings_file()
         if not p.exists():
             return cls()

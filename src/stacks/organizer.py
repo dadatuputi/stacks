@@ -12,7 +12,6 @@ import os
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from mutagen.mp4 import MP4
 
@@ -26,8 +25,8 @@ from .utils import (
     fit_bytes,
     read_json,
     release_date,
-    sanitize,
     same_person,
+    sanitize,
     valid_asin,
     write_json,
 )
@@ -82,7 +81,7 @@ def write_suggested_aliases(path: Path, suggested: dict) -> Path:
     return write_json(path, suggested)
 
 
-def tag_asin(path: Path) -> Optional[str]:
+def tag_asin(path: Path) -> str | None:
     """The ASIN in the file's own freeform ASIN tag, if it is a valid one."""
     try:
         tags = MP4(path).tags
@@ -91,13 +90,13 @@ def tag_asin(path: Path) -> Optional[str]:
     return existing_asin(tags)
 
 
-def name_asin(path: Path) -> Optional[str]:
+def name_asin(path: Path) -> str | None:
     """An ASIN embedded in a stacks download's ``..._<ASIN>.m4b`` filename."""
     m = ASIN_IN_NAME.search(path.name)
     return m.group(1) if m else None
 
 
-def file_asin(path: Path) -> Optional[str]:
+def file_asin(path: Path) -> str | None:
     """ASIN from the file's tag, else from its filename."""
     return tag_asin(path) or name_asin(path)
 
@@ -114,9 +113,8 @@ def asins_on_disk(roots) -> dict[str, Path]:
     so it never overrides the tag. Invalid values and unreadable files are
     ignored."""
     found: dict[str, Path] = {}
-    seen_dirs: dict[Path, Optional[str]] = {}
-    for root in roots:
-        root = Path(root)
+    seen_dirs: dict[Path, str | None] = {}
+    for root in map(Path, roots):
         if not root.is_dir():
             continue
         for m4b in sorted(root.rglob("*.m4b")):
@@ -131,7 +129,7 @@ def asins_on_disk(roots) -> dict[str, Path]:
     return found
 
 
-def _sidecar_asin(path: Path) -> Optional[str]:
+def _sidecar_asin(path: Path) -> str | None:
     data = read_json(path)
     return valid_asin(data.get("asin"), strip=True) if isinstance(data, dict) else None
 
@@ -229,7 +227,7 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
     for e in entries:
         groups[(e.author, e.base)].append(e)
 
-    for (author, base), grp in groups.items():
+    for (_author, base), grp in groups.items():
         if len(grp) == 1:
             grp[0].book, grp[0].why = book_name(base), ""
             continue
@@ -245,7 +243,7 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
                     suffix = f" [{e.asin}]"
                 names.append(book_name(base, suffix))
             if len(set(names)) == len(grp) and all(n != book_name(base) for n in names):
-                for e, n in zip(grp, names):
+                for e, n in zip(grp, names, strict=True):
                     e.book, e.why = n, level
                 break
         else:
@@ -255,7 +253,7 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
     return entries
 
 
-def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Optional[Path]:
+def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Path | None:
     try:
         t = MP4(m4b_path).tags or {}
     except Exception:  # noqa: BLE001
@@ -285,7 +283,7 @@ def _place(src: Path, dest: Path, copy: bool) -> None:
         src.unlink()
 
 
-def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
+def _held(d: Path, dest: Path) -> tuple[bool, str | None]:
     """``(occupied, asin)`` for a destination folder: whether it already holds
     a book (the .m4b, or a sidecar naming one), and that book's ASIN if
     known — from the file's tag or name, else the folder's ``audible.json``,
@@ -342,12 +340,7 @@ def skipped_count(log: list[str]) -> int:
 
 
 def apply_plan(
-    entries: list[PlanEntry],
-    out_root: Path,
-    pdf_dir: Optional[Path],
-    write_cover: bool,
-    copy: bool,
-    force: bool = False,
+    entries: list[PlanEntry], out_root: Path, pdf_dir: Path | None, write_cover: bool, copy: bool, force: bool = False
 ) -> list[str]:
     """Place each planned book and write its sidecars. ``force`` replaces a
     ``metadata.json`` that stacks did not write (see

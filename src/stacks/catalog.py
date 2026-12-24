@@ -3,10 +3,10 @@ labels for pickers, and row formatting for tables."""
 
 from __future__ import annotations
 
+import json
+
 from . import config
 from .utils import human_duration, norm, release_date
-
-import json
 
 
 def load_cached_items() -> list[dict]:

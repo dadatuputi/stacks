@@ -39,6 +39,7 @@ def _ffprobe(p: Path) -> dict:
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", "-show_chapters", str(p)],
+            check=False,
             capture_output=True,
             text=True,
             errors="replace",

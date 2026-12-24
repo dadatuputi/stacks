@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import random
 import sys
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Callable, Iterable, Iterator, Optional, Union
 
 import pyfiglet
 from rich.console import Console
@@ -83,7 +83,7 @@ _BANNER_GRADIENT = ["#7dd3fc", "#a5b4fc", "#c084fc", "#e879f9", "#f0abfc"]
 
 def banner(subtitle: str = "your Audible library, downloaded · decrypted · tagged · shelved") -> None:
     art = pyfiglet.figlet_format("stacks", font="slant")
-    lines = [l for l in art.splitlines() if l.strip()]
+    lines = [ln for ln in art.splitlines() if ln.strip()]
     n = max(len(lines) - 1, 1)
     for i, line in enumerate(lines):
         color = _BANNER_GRADIENT[int(i / n * (len(_BANNER_GRADIENT) - 1))]
@@ -104,7 +104,7 @@ def print_traceback() -> None:
     console.print(Traceback(trace))
 
 
-def panel(body: str, title: Optional[Union[str, Text]] = None, style: str = THEME["accent"]) -> None:
+def panel(body: str, title: str | Text | None = None, style: str = THEME["accent"]) -> None:
     console.print(Panel.fit(body, title=title, border_style=style, padding=(1, 2)))
 
 
@@ -332,4 +332,4 @@ _TAGLINES = [
 
 
 def random_tagline() -> str:
-    return random.choice(_TAGLINES)
+    return random.choice(_TAGLINES)  # noqa: S311 - a cosmetic pick, not a secret

@@ -12,7 +12,6 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import List, Optional
 
 import typer
 from rich.text import Text
@@ -87,7 +86,7 @@ def _version_callback(value: bool) -> None:
 def root(
     ctx: typer.Context,
     profile: str = _profile_option,
-    version: Optional[bool] = typer.Option(
+    version: bool | None = typer.Option(
         None, "--version", callback=_version_callback, is_eager=True, help="Show the version and exit."
     ),
 ):
@@ -110,14 +109,14 @@ def root(
 
 @auth_app.command("login")
 def auth_login(
-    ctx: typer.Context, locale: Optional[str] = typer.Option(None, help="us, uk, de, fr, ca, au, in, it, es, jp, br")
+    ctx: typer.Context, locale: str | None = typer.Option(None, help="us, uk, de, fr, ca, au, in, it, es, jp, br")
 ):
     profile = ctx.obj["profile"]
     try:
         auth_mod.login(profile, locale=locale)
     except auth_mod.AuthError as e:
         error(plain(e))
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
 
 @auth_app.command("import")
@@ -140,7 +139,7 @@ def auth_import(
         auth_mod.import_file(path, profile, dest_password=dest_password)
     except auth_mod.AuthError as e:
         error(plain(e))
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
     success(imported_message(path, profile))
 
 
@@ -179,7 +178,7 @@ def auth_deregister_all(ctx: typer.Context):
         note = auth_mod.deregister_all(ctx.obj["profile"])
     except auth_mod.AuthError as e:
         error(plain(e))
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
     success(plain(note))
 
 
@@ -188,7 +187,7 @@ def auth_deregister_all(ctx: typer.Context):
 
 @library_app.command("sync")
 def library_sync(ctx: typer.Context):
-    with open_session(ctx.obj["profile"]) as (auth, client):
+    with open_session(ctx.obj["profile"]) as (_auth, client):
         with console.status("Fetching your Audible library...", spinner="dots12"):
             items = api.fetch_library(client, refresh=True)
     success(f"cached {len(items)} titles")
@@ -220,18 +219,18 @@ def library_list(
 @app.command()
 def download(
     ctx: typer.Context,
-    query: List[str] = typer.Argument(None, help="ASINs or search terms. Omit for the interactive picker."),
+    query: list[str] = typer.Argument(None, help="ASINs or search terms. Omit for the interactive picker."),
     all_: bool = typer.Option(False, "--all", help="Download your entire library."),
-    out: Optional[Path] = typer.Option(None, "--out", "-o", show_default="settings.json, else ~/Audiobooks"),
-    quality: Optional[Quality] = typer.Option(None, case_sensitive=False, show_default="settings.json, else high"),
-    workers: Optional[int] = typer.Option(None, "--workers", "-w", show_default="settings.json, else 4"),
-    enrich: Optional[bool] = typer.Option(
+    out: Path | None = typer.Option(None, "--out", "-o", show_default="settings.json, else ~/Audiobooks"),
+    quality: Quality | None = typer.Option(None, case_sensitive=False, show_default="settings.json, else high"),
+    workers: int | None = typer.Option(None, "--workers", "-w", show_default="settings.json, else 4"),
+    enrich: bool | None = typer.Option(
         None, help="Stamp metadata + cover art after downloading.", show_default="settings.json, else on"
     ),
-    organize: Optional[bool] = typer.Option(
+    organize: bool | None = typer.Option(
         None, help="Move into Author/Title folders after downloading.", show_default="settings.json, else off"
     ),
-    pdfs: Optional[bool] = typer.Option(
+    pdfs: bool | None = typer.Option(
         None, help="Fetch companion PDFs where available.", show_default="settings.json, else on"
     ),
     redownload: bool = typer.Option(
@@ -239,7 +238,7 @@ def download(
         "--redownload",
         help="Download again even books already on disk, replacing the file in the download folder.",
     ),
-    library: List[Path] = typer.Option(
+    library: list[Path] = typer.Option(
         [],
         "--library",
         "-L",
@@ -385,10 +384,10 @@ def enrich(
 @app.command()
 def organize(
     path: Path = typer.Argument(..., **_DIR, help="Folder of already-tagged .m4b files."),
-    out: Optional[Path] = typer.Option(
+    out: Path | None = typer.Option(
         None, "--out", "-o", show_default="PATH/Library", help="Library root to build. Created if missing."
     ),
-    aliases_file: Optional[Path] = typer.Option(None, "--aliases"),
+    aliases_file: Path | None = typer.Option(None, "--aliases"),
     suggest_aliases: bool = typer.Option(False, help="Just write author_aliases.suggested.json and exit."),
     apply_: bool = typer.Option(
         False, "--apply", help="Actually move/copy files. Without this, only a plan is printed."
@@ -464,8 +463,7 @@ def metadata(
 
 @app.command()
 def pdfs(
-    ctx: typer.Context,
-    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Defaults to the stacks cache dir."),
+    ctx: typer.Context, out: Path | None = typer.Option(None, "--out", "-o", help="Defaults to the stacks cache dir.")
 ):
     """Fetch companion PDFs for every title in your library that has one."""
     items = catalog.load_cached_items()
@@ -477,7 +475,7 @@ def pdfs(
         info("no titles have a companion PDF")
         return
     out = out or pdf_cache_dir()
-    with open_session(ctx.obj["profile"]) as (auth, client):
+    with open_session(ctx.obj["profile"]) as (auth, _client):
         with ticking("pdf", len(have_pdf)) as tick:
             result = ops.fetch_pdfs(auth, have_pdf, out, on_item=tick)
     render_pdfs(result)
@@ -491,7 +489,7 @@ def pdfs(
 @app.command()
 def audit(
     path: Path = typer.Argument(..., **_DIR, help="Folder of .m4b files to check."),
-    json_out: Optional[Path] = typer.Option(None, "--json"),
+    json_out: Path | None = typer.Option(None, "--json"),
 ):
     """Report chapter/cover/tag health for a folder of .m4b files. Read-only."""
     with console.status(f"Probing .m4b files in {plain(path)}...", spinner="dots12"):
@@ -530,7 +528,7 @@ def main() -> None:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(plain(e))
-        raise SystemExit(1)
+        raise SystemExit(1) from None
     except Exception as e:  # noqa: BLE001 — a bug or an unforeseen failure
         # one line, with the message's control characters removed and its
         # newlines folded; the traceback only on request
@@ -539,7 +537,7 @@ def main() -> None:
             print_traceback()
         else:
             info("run again with STACKS_DEBUG=1 to see the traceback")
-        raise SystemExit(1)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

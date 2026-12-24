@@ -16,9 +16,10 @@ import shutil
 import stat
 import tempfile
 import unicodedata
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any
 
 from bs4 import BeautifulSoup
 
@@ -52,7 +53,7 @@ ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
 ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
 
 
-def valid_asin(value: Any, *, strip: bool = False) -> Optional[str]:
+def valid_asin(value: Any, *, strip: bool = False) -> str | None:
     """``value`` if it is exactly a well-formed ASIN, otherwise None.
 
     Exact by default: a value that goes into a URL path or a file name must
@@ -192,7 +193,7 @@ def _edit_le1(a: str, b: str) -> bool:
     for i in range(len(b)):
         if a == b[:i] + b[i + 1 :]:
             return True
-    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b, strict=True)) <= 1
 
 
 def same_person(n1: str, n2: str) -> bool:
@@ -212,7 +213,7 @@ def same_person(n1: str, n2: str) -> bool:
     pure2 = all(len(x) == 1 for x in g2)
     if pure1 or pure2:
         return True
-    return all(_edit_le1(a, b) for a, b in zip(g1, g2))
+    return all(_edit_le1(a, b) for a, b in zip(g1, g2, strict=True))
 
 
 def human_size(n: float) -> str:
@@ -248,7 +249,7 @@ _YEAR = re.compile(r"^(\d{4})(?:$|-)")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
-def release_date(item: dict) -> tuple[Optional[str], Optional[str]]:
+def release_date(item: dict) -> tuple[str | None, str | None]:
     """``(year, date)`` of an Audible item's recording release, from the first
     non-empty key in :data:`RELEASE_DATE_KEYS`.
 
@@ -284,7 +285,7 @@ _UMASK = os.umask(0)
 os.umask(_UMASK)
 
 
-def _exclusive_tmp(path: Path, part: Optional[str]) -> tuple[int, Path]:
+def _exclusive_tmp(path: Path, part: str | None) -> tuple[int, Path]:
     """Open a new temp file beside ``path``. ``O_EXCL`` means a symlink or
     file already sitting at the temp name is never followed or reused."""
     if part is None:
@@ -315,7 +316,7 @@ def _keep_owner(fd: int, st: os.stat_result) -> None:
 
 
 @contextmanager
-def atomic_open(path: Path, *, part: Optional[str] = None, mode: Optional[int] = None) -> Iterator:
+def atomic_open(path: Path, *, part: str | None = None, mode: int | None = None) -> Iterator:
     """Write ``path`` atomically: yields a binary file in the same directory;
     on a clean exit it is flushed, fsynced and ``os.replace``\\ d onto ``path``.
 
@@ -366,7 +367,7 @@ def write_json(path: Path, data: Any) -> Path:
     return atomic_write(path, json.dumps(data, indent=1, ensure_ascii=False))
 
 
-def atomic_copy(src: Path, dest: Path, *, part: Optional[str] = None) -> Path:
+def atomic_copy(src: Path, dest: Path, *, part: str | None = None) -> Path:
     """Copy ``src``'s bytes, mode and times to ``dest`` via :func:`atomic_open`.
     ``src`` is the caller's chosen input, so a symlink there is followed; it
     is ``dest`` that must never be written through one."""
@@ -383,7 +384,7 @@ def atomic_copy(src: Path, dest: Path, *, part: Optional[str] = None) -> Path:
 MAX_SIDECAR_BYTES = 8 * 1024 * 1024
 
 
-def read_small(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Optional[bytes]:
+def read_small(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> bytes | None:
     """A small file's bytes, or None. A symlink, a non-regular file (FIFO,
     device) or anything over ``max_bytes`` is refused rather than followed
     or read: sidecars are untrusted input."""

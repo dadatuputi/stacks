@@ -182,7 +182,7 @@ def test_cli_organize_shows_kept_lines_and_takes_force(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     assert "KEPT" in r.output and _meta(folder) == {"title": "hand-edited"}
 
-    r = CliRunner().invoke(cli.app, args + ["--force"])
+    r = CliRunner().invoke(cli.app, [*args, "--force"])
     assert r.exit_code == 0, r.output
     assert "KEPT" not in r.output and _meta(folder)["title"] == "Mossflower"
 
@@ -204,7 +204,7 @@ def test_menu_metadata_asks_before_forcing(tmp_path, monkeypatch):
 
 
 def test_sanitize_keeps_zwnj_zwj_and_soft_hyphen():
-    persian = "می\u200cخواهم"  # ZWNJ is part of the spelling
+    persian = "می\u200cخواهم"  # noqa: RUF001 - ZWNJ is part of the spelling
     family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # one emoji, joined by ZWJ
     assert utils.sanitize(persian) == persian
     assert utils.sanitize(family) == family

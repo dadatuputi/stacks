@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import audible
 import httpx
@@ -115,7 +115,7 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
                 break
             except BadRequest:
                 break
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 if attempt == 2:
                     raise ApiError(f"library sync failed while probing response group {g!r}: {e}") from e
                 time.sleep(2 * (attempt + 1))
@@ -179,7 +179,7 @@ def _fetch_pages(client: audible.Client, groups: list[str], progress_cb=None) ->
         page += 1
 
 
-def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
+def fetch_chapters(client: audible.Client, asin: str, cache: dict | None = None) -> dict:
     require_asin(asin)
     cache = cache if cache is not None else _load_chapters_cache()
     if asin in cache:
@@ -219,9 +219,9 @@ class DownloadTarget:
     asin: str
     url: str
     codec: str  # "AAX" | "AAXC" | other
-    key: Optional[str] = None  # hex, AAXC only
-    iv: Optional[str] = None  # hex, AAXC only
-    activation_bytes: Optional[str] = None  # AAX only
+    key: str | None = None  # hex, AAXC only
+    iv: str | None = None  # hex, AAXC only
+    activation_bytes: str | None = None  # AAX only
 
 
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
@@ -234,7 +234,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     }
     try:
         return client.post(f"content/{asin}/licenserequest", body=body)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise ApiError(f"license request failed for {asin}: {e}") from e
 
 

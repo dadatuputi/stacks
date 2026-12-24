@@ -31,7 +31,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from .utils import (
     RELEASE_DATE_KEYS,
@@ -118,7 +118,7 @@ def product_record(item: dict) -> dict:
     return {k: item[k] for k in RAW_KEYS if k in item}
 
 
-def _text(value: Any) -> Optional[str]:
+def _text(value: Any) -> str | None:
     """Unescaped, trimmed string — or None for anything that isn't one.
     Numbers are coerced (ABS coerces them too, but do it here so the file
     is honest about its own types)."""
@@ -131,7 +131,7 @@ def _text(value: Any) -> Optional[str]:
     return unescape_all(value).strip() or None
 
 
-def _bool(value: Any) -> Optional[bool]:
+def _bool(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -172,7 +172,7 @@ def _series(item: dict) -> list[str]:
     return out
 
 
-def _language(item: dict) -> Optional[str]:
+def _language(item: dict) -> str | None:
     """Audible ships ``"english"``; ABS displays what it is given."""
     lang = _text(item.get("language"))
     if not lang:
@@ -195,7 +195,7 @@ def _genres_and_tags(item: dict) -> tuple[list[str], list[str]]:
     return found[:1], found[1:]
 
 
-def _description(item: dict) -> Optional[str]:
+def _description(item: dict) -> str | None:
     for key in _SUMMARY_KEYS:
         raw = item.get(key)
         if isinstance(raw, str) and raw.strip():
@@ -205,7 +205,7 @@ def _description(item: dict) -> Optional[str]:
     return None
 
 
-def _abridged(item: dict) -> Optional[bool]:
+def _abridged(item: dict) -> bool | None:
     """Map ``format_type`` explicitly — deliberately *not*
     ``fmt != "unabridged"``. Audible files lecture series, talks and
     audio-first works (The Great Courses, author lectures) as
@@ -217,7 +217,7 @@ def _abridged(item: dict) -> Optional[bool]:
     return _ABRIDGED_BY_FORMAT.get(fmt.lower()) if fmt else None
 
 
-def _seconds(chapter: dict, *keys: str) -> Optional[float]:
+def _seconds(chapter: dict, *keys: str) -> float | None:
     for key in keys:
         v = chapter.get(key)
         if isinstance(v, bool) or v is None:
@@ -263,7 +263,7 @@ def chapters_from_audible(payload: Any) -> list[dict]:
     return flat
 
 
-def clean_chapters(chapters: Any) -> Optional[list[dict]]:
+def clean_chapters(chapters: Any) -> list[dict] | None:
     """All-or-nothing validation: ABS rejects the *entire* chapters array if
     any single entry is malformed, so return None rather than ship one."""
     if not isinstance(chapters, list) or not chapters:
@@ -348,7 +348,7 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _recorded_digest(book_dir: Path) -> Optional[str]:
+def _recorded_digest(book_dir: Path) -> str | None:
     """The digest :func:`write_sidecars` recorded, or None if there is none
     (a folder written before digests existed) or it is malformed."""
     raw = read_small(book_dir / DIGEST_FILENAME, 4096)
@@ -359,7 +359,7 @@ def _recorded_digest(book_dir: Path) -> Optional[str]:
     return token if re.fullmatch(r"[0-9a-f]{64}", token) else None
 
 
-def _stacks_shaped(meta: dict, asin: Optional[str]) -> bool:
+def _stacks_shaped(meta: dict, asin: str | None) -> bool:
     """Whether a ``metadata.json`` with no recorded digest looks like an
     older stacks' output for this book: the same ASIN, only ABS-schema keys,
     each in the type stacks writes. A file Audiobookshelf saved ("store
@@ -382,7 +382,7 @@ def _stacks_shaped(meta: dict, asin: Optional[str]) -> bool:
     return True
 
 
-def _ours(book_dir: Path, raw_bytes: Optional[bytes], old_raw: Any, asin: Optional[str]) -> bool:
+def _ours(book_dir: Path, raw_bytes: bytes | None, old_raw: Any, asin: str | None) -> bool:
     """Whether an existing ``metadata.json`` (its bytes ``raw_bytes``) is
     stacks' own, unedited output.
 
@@ -416,7 +416,7 @@ class Sidecars:
     ``metadata.json`` was kept (``kept`` says why)."""
 
     raw: Path
-    metadata: Optional[Path]
+    metadata: Path | None
     kept: str = ""
 
     def __iter__(self):  # ``raw, meta = write_sidecars(...)`` still works

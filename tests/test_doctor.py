@@ -3,7 +3,6 @@ import json
 from stacks import doctor
 from stacks.doctor import Check
 
-
 # --------------------------------------------------------------- pure helpers
 
 
@@ -171,7 +170,7 @@ def test_check_online_success():
         def get(self, *a, **k):
             return {"items": []}
 
-    c = doctor.check_online(lambda: _Client())
+    c = doctor.check_online(_Client)
     assert c.status == "ok"
 
 
@@ -183,6 +182,6 @@ def test_check_online_failure_reports_fail():
         def __exit__(self, *a):
             return False
 
-    c = doctor.check_online(lambda: _Boom())
+    c = doctor.check_online(_Boom)
     assert c.status == "fail"
     assert "token expired" in c.detail

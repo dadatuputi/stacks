@@ -3,12 +3,10 @@ import subprocess
 from pathlib import Path
 
 import httpx
-
 import pytest
 
 from stacks import absmeta, api, audit, catalog, config, doctor, organizer
 from stacks.utils import strip_html
-
 
 # --- text -----------------------------------------------------------------
 
@@ -68,7 +66,7 @@ class _FakeClient:
 
     def get(self, path, **params):
         g = params.get("response_groups", "")
-        self.calls = getattr(self, "calls", []) + [params]
+        self.calls = [*getattr(self, "calls", []), params]
         if params.get("num_results") != 1 and set(g.split(", ")) & self.bad_groups:
             from audible.exceptions import BadRequest
 
@@ -136,7 +134,7 @@ def test_sync_falls_back_to_probing_only_on_a_400(stacks_home):
 def test_sync_error_other_than_400_is_not_probed(stacks_home):
     class Down(_FakeClient):
         def get(self, path, **params):
-            self.calls = getattr(self, "calls", []) + [params]
+            self.calls = [*getattr(self, "calls", []), params]
             raise RuntimeError("503")
 
     client = Down()
@@ -223,7 +221,7 @@ def test_sidecar_targets_skip_folders_with_several_books(tmp_path, monkeypatch):
     asins[one] = "B00000000A"
     stray = _book(flat / "stray.m4b", None)
     asins[stray] = None
-    monkeypatch.setattr(organizer, "file_asin", lambda p: asins.get(p))
+    monkeypatch.setattr(organizer, "file_asin", asins.get)
 
     targets, unmatched, mixed = organizer.sidecar_targets(flat, {"B00000000A": ITEM_A, "B00000000B": ITEM_B})
     assert targets == [(one.parent, ITEM_A)]

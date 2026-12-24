@@ -38,7 +38,7 @@ def decrypt_voucher(auth: Any, license_response: dict) -> dict:
         voucher = decrypt_voucher_from_licenserequest(auth, license_response)
     except KeyError as e:
         raise VoucherDecryptError(f"license response missing {e} — Audible's API may have changed") from e
-    except Exception as e:  # noqa: BLE001 — audible raises bare Exception / ValueError / UnicodeDecodeError
+    except Exception as e:  # audible raises bare Exception / ValueError / UnicodeDecodeError
         raise VoucherDecryptError(f"could not decrypt the license voucher ({type(e).__name__})") from e
     if not isinstance(voucher, dict):
         raise VoucherDecryptError("decrypted voucher is not a JSON object")

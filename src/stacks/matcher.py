@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from mutagen.mp4 import MP4
 
@@ -39,7 +38,7 @@ def runtimes_agree(library_min, file_min: float) -> bool:
 
 @dataclass
 class MatchResult:
-    item: Optional[dict]
+    item: dict | None
     how: str  # method name, or a human-readable reason for failure
 
 
@@ -69,7 +68,7 @@ def build_index(items: list[dict]) -> tuple[dict, dict]:
     return by_asin, by_title
 
 
-def existing_asin(tags) -> Optional[str]:
+def existing_asin(tags) -> str | None:
     """The ASIN in a file's freeform ASIN tag, if it holds a valid one. The
     one reader of that tag: ``organizer.tag_asin`` opens the file and calls
     this."""
@@ -84,7 +83,7 @@ def existing_asin(tags) -> Optional[str]:
     return valid_asin(text, strip=True)
 
 
-def match(path: Path, tags, minutes: Optional[float], by_asin: dict, by_title: dict) -> MatchResult:
+def match(path: Path, tags, minutes: float | None, by_asin: dict, by_title: dict) -> MatchResult:
     if a := existing_asin(tags):
         if a in by_asin:
             return MatchResult(by_asin[a], "asin-tag")
@@ -115,7 +114,7 @@ def match(path: Path, tags, minutes: Optional[float], by_asin: dict, by_title: d
     return MatchResult(None, f"ambiguous ({len(hits)} candidates: {', '.join(h['asin'] for h in hits)})")
 
 
-def match_tokens(title: str, minutes: Optional[float], by_title: dict) -> MatchResult:
+def match_tokens(title: str, minutes: float | None, by_title: dict) -> MatchResult:
     ft = set(norm(title).split())
     if len(ft) < 4 or minutes is None:
         return MatchResult(None, "no token candidate")
@@ -135,7 +134,7 @@ def match_tokens(title: str, minutes: Optional[float], by_title: dict) -> MatchR
     return MatchResult(None, "no token candidate")
 
 
-def match_prefix(title: str, minutes: Optional[float], by_title: dict) -> MatchResult:
+def match_prefix(title: str, minutes: float | None, by_title: dict) -> MatchResult:
     nt = norm(title)
     if len(nt) < 8 or minutes is None:
         return MatchResult(None, "no prefix candidate")
@@ -154,7 +153,7 @@ def match_prefix(title: str, minutes: Optional[float], by_title: dict) -> MatchR
     return MatchResult(None, "no prefix candidate")
 
 
-def duration_minutes(f: MP4) -> Optional[float]:
+def duration_minutes(f: MP4) -> float | None:
     """The file's runtime from mutagen's parse of the mvhd/mdhd atoms, or None
     when the container doesn't state one."""
     length = getattr(f.info, "length", None)

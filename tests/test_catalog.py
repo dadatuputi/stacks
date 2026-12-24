@@ -1,6 +1,5 @@
 from stacks.catalog import author_of, label_for, search_items, series_of
 
-
 ITEMS = [
     {
         "asin": "B001",

@@ -3,8 +3,7 @@ import types
 import httpx
 import pytest
 
-from stacks import auth as auth_mod
-from stacks import config
+from stacks import auth as auth_mod, config
 
 
 @pytest.fixture

@@ -65,7 +65,7 @@ def _run(args):
 
 def test_download_all_steps_ok_exits_zero(monkeypatch, tmp_path):
     base = _cli_with_real_run_downloads(monkeypatch, tmp_path)
-    r, _ = _run(base + ["B000000001"])
+    r, _ = _run([*base, "B000000001"])
     assert r.exit_code == 0, r.output
 
 
@@ -76,7 +76,7 @@ def test_failed_tag_stamp_exits_one(monkeypatch, tmp_path):
         raise OSError("read-only file system")
 
     monkeypatch.setattr(tagger, "stamp", bad_stamp)
-    r, out = _run(base + ["B000000001"])
+    r, out = _run([*base, "B000000001"])
     assert r.exit_code == 1, r.output
     assert "1 failed" in out and "One: read-only file system" in out
 
@@ -84,7 +84,7 @@ def test_failed_tag_stamp_exits_one(monkeypatch, tmp_path):
 def test_failed_pdf_exits_one(monkeypatch, tmp_path):
     base = _cli_with_real_run_downloads(monkeypatch, tmp_path)
     monkeypatch.setattr(api, "fetch_companion_pdf", lambda auth, item, dest: (False, "HTTP 403"))
-    r, out = _run(base + ["B000000001"])
+    r, out = _run([*base, "B000000001"])
     assert r.exit_code == 1, r.output
     assert "One: HTTP 403" in out
 
@@ -199,7 +199,7 @@ def test_good_settings_load_without_warnings_and_save_round_trips():
 def test_download_prints_settings_warnings(monkeypatch, tmp_path):
     base = _cli_with_real_run_downloads(monkeypatch, tmp_path)
     config.settings_file().write_text('{"workers": "lots"}')
-    r, out = _run(base + ["B000000001"])
+    r, out = _run([*base, "B000000001"])
     assert r.exit_code == 0, r.output
     assert "workers should be int, not 'lots'; using 4" in out
 
@@ -415,6 +415,7 @@ def test_main_prints_home_dir_error_cleanly(monkeypatch, capsys):
 
 def test_auth_logout_exits_1_when_the_login_is_kept(monkeypatch, tmp_path):
     from typer.testing import CliRunner
+
     from stacks import auth as auth_mod, cli, config
 
     monkeypatch.setenv("STACKS_HOME", str(tmp_path))
@@ -431,6 +432,7 @@ def test_auth_logout_exits_1_when_the_login_is_kept(monkeypatch, tmp_path):
 
 def test_auth_logout_with_nothing_to_sign_out_of_exits_0(monkeypatch, tmp_path):
     from typer.testing import CliRunner
+
     from stacks import auth as auth_mod, cli
 
     monkeypatch.setenv("STACKS_HOME", str(tmp_path))

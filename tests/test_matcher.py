@@ -55,7 +55,7 @@ def test_match_ambiguous_title_without_duration_fails_safe():
 
 
 def test_match_prefix_requires_duration_agreement():
-    by_asin, by_title = build_index(LIBRARY)
+    _by_asin, by_title = build_index(LIBRARY)
     # "The Hobbit" is a prefix of "The Hobbit: An Unexpected Journey"
     hit = match_prefix("The Hobbit", 651, by_title)
     assert hit.item["asin"] == "B000000002"

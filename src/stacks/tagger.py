@@ -11,9 +11,8 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from io import BytesIO
-from typing import Optional
+from pathlib import Path
 
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
@@ -22,7 +21,6 @@ from PIL import Image
 from .absmeta import names
 from .api import BROWSER_UA
 from .utils import FF, release_date, strip_audible, strip_html
-
 
 #: Largest cover we will download. Audible's 2400 px JPEGs are well under
 #: 2 MB; anything near this is not a cover.
@@ -62,7 +60,7 @@ def _freeform(tags, key: str, value, overwrite: bool = True) -> bool:
 _COVER_FORMATS = {"JPEG": MP4Cover.FORMAT_JPEG, "PNG": MP4Cover.FORMAT_PNG}
 
 
-def _image_info(data: bytes) -> Optional[tuple[int, int, int]]:
+def _image_info(data: bytes) -> tuple[int, int, int] | None:
     """``(width, height, MP4Cover format)`` of a JPEG or PNG, or None.
 
     Pillow reads only the header here; no pixels are decoded. Its default
@@ -105,7 +103,7 @@ def _https_only(request: httpx.Request) -> None:
         raise httpx.UnsupportedProtocol(f"refusing non-https cover URL {request.url}", request=request)
 
 
-def _cover_client(timeout: float = 30, transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
+def _cover_client(timeout: float = 30, transport: httpx.BaseTransport | None = None) -> httpx.Client:
     return httpx.Client(
         headers={"User-Agent": BROWSER_UA, "Accept-Encoding": "identity"},
         follow_redirects=True,
@@ -130,7 +128,7 @@ def _fetch(client: httpx.Client, url: str) -> bytes:
         return bytes(buf)
 
 
-def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int, int]]]:
+def _best_cover(item: dict, want: int) -> tuple[bytes, tuple[int, int, int]] | None:
     best = None
     with _cover_client() as client:
         for url in _cover_candidates(item, want):
@@ -165,12 +163,12 @@ def _pick_series(item: dict) -> dict:
     return series[0] if series else {}
 
 
-def _series_name(series: dict) -> Optional[str]:
+def _series_name(series: dict) -> str | None:
     name = series.get("title")
     return name.strip() or None if isinstance(name, str) else None
 
 
-def _grouping(series: dict) -> Optional[str]:
+def _grouping(series: dict) -> str | None:
     """``"Redwall #2"``, or just ``"Redwall"`` without a sequence."""
     name = _series_name(series)
     if not name:
@@ -179,7 +177,7 @@ def _grouping(series: dict) -> Optional[str]:
     return f"{name} #{seq}" if seq else name
 
 
-def _series_number(series: dict) -> Optional[int]:
+def _series_number(series: dict) -> int | None:
     """The sequence as an integer that fits trkn's and ©mvi's 16 bits, or
     None for "1.5", "inf", "-2", "70000" and the like (the grouping atom
     still carries the textual sequence)."""
@@ -220,7 +218,7 @@ def _is_stacks_rating(values) -> bool:
 _STACKS_GROUPING = re.compile(r".+ #\S+$")
 
 
-def _legacy_number(part: Optional[str]) -> Optional[int]:
+def _legacy_number(part: str | None) -> int | None:
     """The trkn number stacks used to write for SERIES-PART ``part``: before
     the series atoms were validated it stored ``int(float(sequence))``, so
     "1.5" became 1 and "0.5" became 0. None when ``part`` is not a finite
