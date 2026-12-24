@@ -515,6 +515,26 @@ def test_sidecar_targets_take_a_book_folder_with_only_dot_subfolders(tmp_path, m
     assert targets == [(book, ITEM_A)] and mixed == []
 
 
+def test_sidecar_targets_skip_a_root_with_an_unmatched_loose_book(tmp_path, monkeypatch):
+    """A matched and an unmatched .m4b side by side: the folder's sidecars
+    would describe one book for both."""
+    book = tmp_path / "Frank Herbert - Dune"
+    _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
+    stray = _book_file(book / "Something Else.m4b", "")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None if p == stray else "B00000000A")
+    targets, unmatched, mixed = organizer.sidecar_targets(book, {"B00000000A": ITEM_A})
+    assert targets == [] and unmatched == [stray] and mixed == [book]
+
+
+def test_sidecar_targets_skip_a_book_folder_with_an_extras_subfolder(tmp_path, monkeypatch):
+    book = tmp_path / "Frank Herbert - Dune"
+    _book_file(book / "Frank Herbert - Dune.m4b", "B00000000A")
+    _book_file(book / "Extras" / "map.jpg", "")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
+    targets, _, mixed = organizer.sidecar_targets(book, {"B00000000A": ITEM_A})
+    assert targets == [] and mixed == [book]
+
+
 def test_sidecar_targets_take_a_single_book_folder_given_as_the_root(tmp_path, monkeypatch):
     """`stacks metadata "Lib/Author/Author - Title"` wrote nothing and exited
     1 once the root was never a target."""
@@ -750,3 +770,37 @@ def test_replace_ignores_a_download_that_sits_inside_the_out_tree(tmp_path, monk
     log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False, replace=True)
     assert old.read_bytes() == b"fresh" and not src.exists()
     assert log == [f"{entries[0].dir}/{entries[0].m4b_name} (replaced the copy already there)"]
+
+
+def test_replace_leaves_a_copy_beside_another_books_mp3_and_sidecars(tmp_path, monkeypatch):
+    """The folder's only .m4b is this book, but its sidecars are another
+    book's (an mp3 one): replacing there overwrote that book's audible.json."""
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    asin = MOSS_WITH_SUMMARY["asin"]
+    entries = organizer.plan({asin: MOSS_WITH_SUMMARY}, {src: asin}, {})
+    lib = tmp_path / "lib"
+    folder = lib / entries[0].author / "Shelf"
+    old = _book(folder / f"Mossflower_{asin}.m4b", b"old")
+    _book(folder / "Redwall 01.mp3", b"redwall audio")
+    absmeta.write_sidecars(folder, dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall"))
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: asin if p == old else None)
+    before = _snapshot(lib)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
+    assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
+    assert len(log) == 1 and log[0].startswith(organizer.WARNED) and "shares a folder with other books" in log[0]
+
+
+def test_replace_leaves_a_copy_whose_folder_has_a_subfolder(tmp_path, monkeypatch):
+    src = _book(tmp_path / "in" / "Mossflower.m4b", b"fresh")
+    asin = MOSS_WITH_SUMMARY["asin"]
+    entries = organizer.plan({asin: MOSS_WITH_SUMMARY}, {src: asin}, {})
+    lib = tmp_path / "lib"
+    old = _book(lib / entries[0].author / "Mossflower.m4b", b"old")
+    _book(lib / entries[0].author / "Redwall" / "01.mp3", b"redwall audio")
+    monkeypatch.setattr(organizer, "tag_asin", lambda p: asin if p == old else None)
+    before = _snapshot(lib)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
+    assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
+    assert len(log) == 1 and log[0].startswith(organizer.WARNED) and "shares a folder with other books" in log[0]

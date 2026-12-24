@@ -193,7 +193,8 @@ def download(
     pdfs: Optional[bool] = typer.Option(None, help="Fetch companion PDFs where available.", show_default="settings.json, else on"),
     redownload: bool = typer.Option(False, "--redownload", help="Download again even books already on disk, replacing the file in the download folder "
                                     "(and, with --organize, its organized copy there, wherever it was filed, "
-                                    "if that file's ASIN tag or name is the book's)."),
+                                    "if that file's ASIN tag or name is the book's; a copy that shares its folder "
+                                    "with another book, or a book filed more than once, is left alone with a WARN line)."),
     library: List[Path] = typer.Option(
         [], "--library", "-L",
         help="Another folder to check for books already on disk (repeatable). The download folder is always checked.",

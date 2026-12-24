@@ -138,9 +138,10 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
     folders whose .m4b files are all one known book; .m4b files with no ASIN
     match; and folders holding several different books, where one folder-wide
     ``metadata.json`` would describe only whichever book was written last.
-    ``root`` itself is a target only when it is a single book's folder (no
-    .m4b files in any subfolder, as for ``stacks metadata Author/Book``). A
-    library root, with books in subfolders, never is: a sidecar there would
+    ``root`` itself is a target only when it is a single book's folder, as
+    for ``stacks metadata Author/Book``: no subfolder at all (a book folder
+    with an ``Extras/`` folder is skipped too, as a precaution) and no loose
+    .m4b that doesn't match. A library root never is: a sidecar there would
     sit at the top of the library, where Audiobookshelf reads it for no one
     book, so loose books in it are reported with the mixed folders however
     many there are."""
@@ -154,10 +155,13 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
             by_folder[m4b.parent].add(asin)
         else:
             unmatched.append(m4b)
-    library_root = any(m4b.parent != top for m4b in files) or _has_subfolders(top)
+    # the top is one book's folder only with no subfolder (an Extras/ one
+    # too, as a precaution) and no loose .m4b that isn't that book
+    top_mixed = (any(m4b.parent != top for m4b in files) or _has_subfolders(top)
+                 or any(m4b.parent == top for m4b in unmatched))
     targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items())
-               if len(a) == 1 and not (f == top and library_root)]
-    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or (f == top and library_root)]
+               if len(a) == 1 and not (f == top and top_mixed)]
+    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or (f == top and top_mixed)]
     return targets, unmatched, mixed
 
 
@@ -385,9 +389,13 @@ def organized_copies(out_root: Path, asins, exclude=()) -> dict[str, list[Path]]
 
 
 def _only_this_book_in(folder: Path, asin: str) -> bool:
-    """Every .m4b in ``folder`` carries ``asin``: the folder's sidecars and
-    cover are this book's alone, so a replace may rewrite them."""
-    return all(file_asin(m4b) == asin for m4b in m4b_files(folder))
+    """``folder`` is ``asin``'s alone, so a replace may rewrite its sidecars
+    and cover: every .m4b in it carries ``asin``, its sidecars name no other
+    book (another book there may not be an .m4b), and it has no subfolders
+    (the rule :func:`sidecar_targets` applies to the folder it is given)."""
+    return (all(file_asin(m4b) == asin for m4b in m4b_files(folder))
+            and all(_sidecar_asin(folder / name) in (None, asin) for name in (absmeta.RAW_FILENAME, absmeta.ABS_FILENAME))
+            and not _has_subfolders(folder))
 
 
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
@@ -400,9 +408,9 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
     anywhere under ``out_root`` whose own ASIN tag (or name) is this book's
     (see :func:`organized_copies`); a sidecar alone never allows it. It is
     replaced only when it is the one such copy that sits in a folder of its
-    own (no other book's .m4b beside it, whose sidecars and cover would be
-    overwritten); otherwise the copies are left, the source stays where it
-    is, and a ``WARNED`` line says why.
+    own (no other book's .m4b or sidecars in it, and no subfolder: another
+    book's sidecars and cover would be overwritten); otherwise the copies are
+    left, the source stays where it is, and a ``WARNED`` line says why.
 
     A filesystem error for one book is logged and the run goes on, so the
     log of books already moved is never lost: a book that couldn't be placed
@@ -430,7 +438,6 @@ def _old_copy(e: PlanEntry, out_root: Path, copies: list[Path], log: list[str]) 
     """``(copy, found)``: the one organized copy of ``e``'s book that may be
     replaced, if any, and whether any copy was found at all. Each copy that
     can't be replaced is logged as a ``WARNED`` line."""
-    copies = [c for c in copies if not _same_file(e.src, c)]
     if not copies:
         return None, False
     eligible = []

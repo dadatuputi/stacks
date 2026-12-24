@@ -146,9 +146,10 @@ again. `--redownload` turns the check off and replaces the existing file, for
 example to repair a broken download. With `--organize`, the fresh file then
 replaces the organized copy in the download folder, wherever it was filed
 (a narrator, year or `[ASIN]` folder too), but only a copy whose own ASIN tag
-or filename names the book: a file that only a sidecar vouches for is left
-alone, with a `WARN` line, and the fresh download stays in the download
-folder.
+or filename names the book. A copy is left alone, with a `WARN` line, and
+the fresh download stays in the download folder, when only a sidecar vouches
+for it, when its folder also holds another book (another book's `.m4b` or
+sidecars, or a subfolder), or when the book is filed more than once.
 
 `stacks auth login` won't replace an existing login for a profile, since that
 would leave the old device registered with Amazon. Run `stacks auth logout`

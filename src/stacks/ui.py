@@ -240,9 +240,10 @@ def render_metadata(result, root, kept_hint: str, enrich_hint: str) -> None:
     for folder, reason in result.failed:
         warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
     if result.mixed:
-        warn(f"skipped {len(result.mixed)} folder(s) holding more than one book, or loose books at the top "
-             f"of the folder you gave (organize them first): "
-             f"{_names(result.mixed)}")
+        warn(f"skipped {len(result.mixed)} folder(s) that hold, or may hold, more than one book: a folder with "
+             f"several books' .m4b files, or the folder you gave when it has subfolders or an unmatched .m4b "
+             f"(a book folder with only an Extras/ subfolder is skipped too, as a precaution; organize the books, "
+             f"or give each book's own folder): {_names(result.mixed)}")
     render_unmatched_files(result.unmatched, enrich_hint)
     if not result.targets:
         error(f"no matching .m4b files under {plain(root)}")

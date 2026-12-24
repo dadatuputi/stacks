@@ -121,6 +121,13 @@ def test_metadata_renderer_names_the_files_it_kept(tmp_path, capsys):
     assert str(Path("b0") / "metadata.json") in out
 
 
+def test_metadata_renderer_says_a_book_folder_with_subfolders_is_skipped(tmp_path, capsys):
+    result = ops.MetadataResult(targets=[], unmatched=[], mixed=[tmp_path], written=0, kept=[])
+    ui.render_metadata(result, tmp_path, kept_hint="use --force to replace", enrich_hint="run enrich first")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "skipped 1 folder(s)" in out and "Extras/ subfolder" in out and "unmatched .m4b" in out
+
+
 def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monkeypatch):
     """ops.m4b_files picked up macOS's ._Book.m4b companions and ignored
     Book.M4B; every listing of books now goes through utils.m4b_files."""
