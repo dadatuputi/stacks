@@ -93,3 +93,10 @@ def test_transport_error_text_omits_the_signed_query(tmp_path, monkeypatch):
     _install(monkeypatch, handler)
     ok, why = _fetch(tmp_path)
     assert not ok and "ConnectError" in why and "SECRETSIG" not in why
+
+
+def test_malformed_pdf_url_is_a_clean_failure(tmp_path, monkeypatch):
+    seen = _install(monkeypatch, lambda r: httpx.Response(200, content=b"%PDF-1.4"))
+    ok, why = _fetch(tmp_path, "https://[::1/b.pdf?Signature=SECRETSIG")
+    assert not ok and why == "bad PDF URL" and seen == []
+    assert not (tmp_path / "b.pdf").exists()

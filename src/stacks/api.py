@@ -332,6 +332,9 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
             return True, "downloaded"
         except _PdfRefused as e:
             last_err = str(e)
+        except httpx.InvalidURL:
+            # Not an HTTPError subclass. Don't echo the URL: it may be signed.
+            last_err = "bad PDF URL"
         except httpx.HTTPError as e:
             last_err = describe_http_error(e, url)
         except OSError as e:
