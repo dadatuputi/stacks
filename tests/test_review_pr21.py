@@ -220,7 +220,7 @@ def test_pdf_part_never_follows_a_planted_symlink(tmp_path, monkeypatch):
     transport = httpx.MockTransport(lambda req: httpx.Response(200, content=b"%PDF-1.4 book"))
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real(transport=transport, **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="com"), website_cookies={})
-    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B1", "pdf_url": "https://cdn.example.net/b.pdf"}, dest)
+    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, dest)
 
     assert ok and dest.read_bytes() == b"%PDF-1.4 book"
     assert victim.read_text() == "precious"

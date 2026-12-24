@@ -20,7 +20,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `auth.py` | Interactive login wizard, auth-file import, status/logout. Wraps `audible.Authenticator`. |
 | `session.py` | One-liner context manager: load auth -> open `audible.Client`. |
 | `api.py` | Library fetch (paginated, cached), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
-| `crypto.py` | AAXC voucher decrypt (device-identity-derived AES key, reimplemented rather than importing `audible`'s private `aescipher` module). |
+| `crypto.py` | AAXC voucher decrypt: a thin wrapper over `audible.aescipher.decrypt_voucher_from_licenserequest` that types its errors (`VoucherDecryptError`). |
 | `downloader.py` | Stream-download the encrypted file, ffmpeg decrypt+remux to `.m4b`, best-effort chapter injection, concurrent batch orchestration. |
 | `tagger.py` | Stamps an Audible library `item` dict onto an `.m4b`'s MP4 atoms + cover art. Pure — no matching, no network beyond cover image fetch. |
 | `matcher.py` | Fuzzy-matches an arbitrary local `.m4b` back to a library item (ASIN tag → filename → title → title+duration → tokens/prefix+duration). Used by `enrich` for files that didn't come from `stacks download`. |
@@ -66,6 +66,9 @@ embedded cover art. Two real bugs surfaced and were fixed during that run:
 Regression-check a suspect decrypt by **decoding**, not probing: a bad decrypt
 passes `ffprobe` (container metadata is intact) but `ffmpeg -i file -t 10 -f
 null -` throws `channel element not allocated` / decodes as 27 channels.
+`downloader._verify_decodes` now does exactly this after every remux (decode
+the first 30 s, refuse errors or more than 2 channels), so a bad key fails the
+download instead of producing a garbage `.m4b`.
 
 Legacy true-AAX (voucher-less, `activation_bytes`) and DRM-free branches exist
 but haven't been exercised against a real file — no AAX-only titles were in the

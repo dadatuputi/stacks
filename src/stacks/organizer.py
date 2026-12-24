@@ -88,7 +88,7 @@ def tag_asin(path: Path) -> Optional[str]:
         text = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
     except UnicodeDecodeError:
         return None
-    return valid_asin(text)
+    return valid_asin(text, strip=True)
 
 
 def name_asin(path: Path) -> Optional[str]:
@@ -133,7 +133,7 @@ def asins_on_disk(roots) -> dict[str, Path]:
 
 def _sidecar_asin(path: Path) -> Optional[str]:
     data = read_json(path)
-    return valid_asin(data.get("asin")) if isinstance(data, dict) else None
+    return valid_asin(data.get("asin"), strip=True) if isinstance(data, dict) else None
 
 
 def _only_book_in(folder: Path) -> bool:

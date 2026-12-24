@@ -54,11 +54,14 @@ def test_apply_plan_reads_folder_sidecar_when_file_differs(tmp_path, monkeypatch
     assert (lib / "Frank Herbert" / "Frank Herbert - Dune [B00000000B]" / "Frank Herbert - Dune [B00000000B].m4b").exists()
 
 
-def test_existing_home_dir_is_tightened(tmp_path, monkeypatch):
-    home = tmp_path / "h"
+def test_existing_default_home_dir_is_tightened(tmp_path, monkeypatch):
+    # an older stacks created ~/.stacks with the umask's mode
+    home = tmp_path / ".stacks"
     home.mkdir(mode=0o755)
-    monkeypatch.setenv("STACKS_HOME", str(home))
-    config.home_dir()
+    os.chmod(home, 0o755)
+    monkeypatch.delenv("STACKS_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert config.home_dir() == home
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
 
 
@@ -96,7 +99,7 @@ def test_pdf_cookies_not_forwarded_on_cross_host_redirect(tmp_path, monkeypatch)
     real = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="co.uk"), website_cookies={"at-main": "t"})
-    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B1", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
+    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
     assert ok
     assert seen == [("www.audible.co.uk", "at-main=t"), ("files.example.net", None)]
 

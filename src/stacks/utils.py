@@ -39,18 +39,25 @@ ROLE_SUFFIX = re.compile(
     re.I,
 )
 
-ASIN_RE = re.compile(r"^[A-Z0-9]{10}$|^\d{10}$")
+#: An Audible ASIN: ten uppercase letters or digits (ISBN-10s are digits).
+#: \Z, not $, so "B000000000\n" doesn't pass. ASINs end up in file names and
+#: URL paths, so anything from the network or a cache must match this first.
+ASIN_RE = re.compile(r"\A[A-Z0-9]{10}\Z")
+
+
 ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
 
 
-def valid_asin(value: Any) -> Optional[str]:
-    """``value`` stripped, if it is a well-formed ASIN; otherwise None.
+def valid_asin(value: Any, *, strip: bool = False) -> Optional[str]:
+    """``value`` if it is exactly a well-formed ASIN, otherwise None.
 
-    ``fullmatch`` rather than ``ASIN_RE.match``: ``$`` also matches before a
-    trailing newline, so ``match`` would accept ``"B000000001\\n"``."""
+    Exact by default: a value that goes into a URL path or a file name must
+    already be clean. ``strip=True`` trims surrounding whitespace first, for
+    text read back from a tag or a sidecar, and returns the trimmed ASIN."""
     if not isinstance(value, str):
         return None
-    value = value.strip()
+    if strip:
+        value = value.strip()
     return value if ASIN_RE.fullmatch(value) else None
 
 

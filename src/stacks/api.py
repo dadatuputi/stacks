@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
-from .utils import atomic_open, atomic_write
+from .utils import atomic_open, atomic_write, valid_asin
 
 LIBRARY_GROUPS = [
     "badge_types", "category_ladders", "claim_code_url", "contributors",
@@ -45,6 +46,24 @@ AUDIBLE_UA = "Audible/671 CFNetwork/1240.0.4 Darwin/20.6.0"
 
 class ApiError(RuntimeError):
     pass
+
+
+_HEX128 = re.compile(r"[0-9a-fA-F]{32}")
+
+
+def require_asin(asin: Any) -> str:
+    """Refuse anything that isn't a plain ASIN before it goes into a URL path
+    or a file name: library items come from the network or a cache file."""
+    if not valid_asin(asin):
+        raise ApiError(f"refusing an invalid ASIN: {str(asin)[:40]!r}")
+    return asin
+
+
+def valid_items(items: Any) -> list[dict]:
+    """The library items that are dicts with a valid ASIN; the rest are dropped."""
+    if not isinstance(items, list):
+        return []
+    return [it for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
 
 
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
@@ -78,8 +97,10 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
     cache = config.library_cache_file()
     if cache.exists() and not refresh:
         try:
-            return json.loads(cache.read_text())["items"]
-        except (json.JSONDecodeError, KeyError, TypeError, OSError):
+            cached = json.loads(cache.read_text(encoding="utf-8"))["items"]
+            if isinstance(cached, list):
+                return valid_items(cached)
+        except (json.JSONDecodeError, KeyError, TypeError, OSError, UnicodeDecodeError):
             pass  # damaged cache (e.g. an interrupted sync): fetch afresh
 
     groups = probe_groups(client, LIBRARY_GROUPS)
@@ -94,7 +115,9 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
             image_sizes=IMAGE_SIZES,
             sort_by="-PurchaseDate",
         )
-        batch = r.get("items", [])
+        batch = r.get("items", []) if isinstance(r, dict) else []
+        if not isinstance(batch, list):
+            batch = []
         items += batch
         if progress_cb:
             progress_cb(len(items))
@@ -103,7 +126,7 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
         page += 1
 
     seen, out = set(), []
-    for it in items:
+    for it in valid_items(items):
         if it["asin"] not in seen:
             seen.add(it["asin"])
             out.append(it)
@@ -113,6 +136,7 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
+    require_asin(asin)
     cache = cache if cache is not None else _load_chapters_cache()
     if asin in cache:
         return cache[asin]
@@ -132,12 +156,11 @@ def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = No
 
 def _load_chapters_cache() -> dict:
     p = config.chapters_cache_file()
-    if p.exists():
-        try:
-            return json.loads(p.read_text())
-        except json.JSONDecodeError:
-            return {}
-    return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}  # missing, unreadable or damaged: refetch on demand
+    return data if isinstance(data, dict) else {}
 
 
 def save_chapters_cache(cache: dict) -> None:
@@ -158,6 +181,7 @@ class DownloadTarget:
 
 
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
+    require_asin(asin)
     body = {
         "supported_drm_types": ["Mpeg", "Adrm"],
         "quality": "High" if quality in ("high", "best") else "Normal",
@@ -213,10 +237,15 @@ def resolve_download(auth: audible.Authenticator, client: audible.Client, asin: 
     # bytes.
     if content_license.get("license_response"):
         voucher = decrypt_voucher(auth, lr)
-        return DownloadTarget(asin=asin, url=str(url), codec="AAXC", key=voucher.get("key"), iv=voucher.get("iv"))
+        key, iv = voucher.get("key"), voucher.get("iv")
+        # A wrong-length or non-hex key is a bad decrypt (or a changed voucher
+        # format); never hand it to ffmpeg, which would write garbage audio.
+        if not (isinstance(key, str) and _HEX128.fullmatch(key) and isinstance(iv, str) and _HEX128.fullmatch(iv)):
+            raise ApiError(f"the license voucher for {asin} didn't hold a 128-bit hex key and iv")
+        return DownloadTarget(asin=asin, url=str(url), codec="AAXC", key=key, iv=iv)
 
     if reported_format.upper().startswith("AAX"):
-        ab = auth.get_activation_bytes(filename=config.activation_bytes_file())
+        ab = auth.get_activation_bytes()
         return DownloadTarget(asin=asin, url=str(url), codec="AAX", activation_bytes=ab)
 
     # DRM-free (rare, but some publishers opt out) — just a plain download.
@@ -231,6 +260,8 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     (pre_purchase_docs) and others only to authenticated owners
     (post_purchase_docs, 403s without website cookies) — this tries the
     owner-gated route first since it's the superset."""
+    if not valid_asin(item.get("asin")):
+        return False, "invalid ASIN"
     if dest.exists():
         return True, "already on disk"
 
@@ -258,20 +289,85 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     candidates = []
     if auth.website_cookies:
         candidates.append((f"https://www.audible.{domain}/companion-file/{item['asin']}", cookies))
-    candidates.append((pdf_url, None))
+    candidates.append((str(pdf_url), None))
 
     last_err = "no candidates worked"
     for url, jar in candidates:
         try:
-            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60) as c:
-                r = c.get(url)
+            if httpx.URL(url).scheme != "https":
+                raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
+            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60,
+                              event_hooks={"request": [_require_https]}) as c, c.stream("GET", url) as r:
                 r.raise_for_status()
-                if not r.content.startswith(b"%PDF-"):
-                    last_err = f"response from {httpx.URL(url).host} wasn't a PDF"
-                    continue
+                if r.url.scheme != "https":
+                    raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")
+                # atomic_open creates the .part with O_EXCL|O_NOFOLLOW, so a
+                # planted symlink is never written through, and removes it
+                # if the stream is refused or fails part-way.
                 with atomic_open(dest, part=dest.with_suffix(".pdf.part").name) as f:
-                    f.write(r.content)
-                return True, "downloaded"
-        except Exception as e:  # noqa: BLE001
-            last_err = str(e)[:120]
+                    _stream_pdf(r, f)
+            return True, "downloaded"
+        except _PdfRefused as e:
+            last_err = str(e)
+        except httpx.InvalidURL:
+            # Not an HTTPError subclass. Don't echo the URL: it may be signed.
+            last_err = "bad PDF URL"
+        except httpx.HTTPError as e:
+            last_err = describe_http_error(e, url)
+        except OSError as e:
+            last_err = f"couldn't write the PDF ({e.strerror or type(e).__name__})"
     return False, last_err
+
+
+#: A companion PDF larger than this is refused (the largest seen are ~100 MB).
+PDF_MAX_BYTES = 200 * 1024 * 1024
+
+
+class _PdfRefused(Exception):
+    pass
+
+
+def _require_https(request: httpx.Request) -> None:
+    """Refuse every hop that isn't https, redirects included, before the
+    request is sent."""
+    if request.url.scheme != "https":
+        raise _PdfRefused(f"refusing a non-https redirect (host {request.url.host or '?'})")
+
+
+def _stream_pdf(r: httpx.Response, f: Any) -> None:
+    """Stream a PDF response into the binary file ``f``, refusing anything over
+    ``PDF_MAX_BYTES`` or not starting with ``%PDF-``."""
+    host = host_of(r.url)
+    length = r.headers.get("content-length", "")
+    if length.isdigit() and int(length) > PDF_MAX_BYTES:
+        raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
+    head = b""
+    written = 0
+    for chunk in r.iter_bytes(1 << 16):
+        if len(head) < 5:
+            head += chunk[: 5 - len(head)]
+            if len(head) == 5 and head != b"%PDF-":
+                raise _PdfRefused(f"response from {host} wasn't a PDF")
+        written += len(chunk)
+        if written > PDF_MAX_BYTES:
+            raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
+        f.write(chunk)
+    if head != b"%PDF-":
+        raise _PdfRefused(f"response from {host} wasn't a PDF")
+
+
+def host_of(url: Any) -> str:
+    try:
+        return httpx.URL(str(url)).host or "?"
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def describe_http_error(e: BaseException, url: Any) -> str:
+    """An error message without the URL: httpx's own text includes the full
+    query string, which for Audible's CDN is a signed, bearer-style link."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code} from {host_of(e.request.url)}"
+    if isinstance(e, httpx.HTTPError):
+        return f"{type(e).__name__} from {host_of(url)}"
+    return str(e)
