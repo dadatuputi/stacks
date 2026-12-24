@@ -237,9 +237,11 @@ when touching `absmeta.py`:
   `crypto.py` wraps; if a future audible moves it and the import fails,
   doctor gives the same warn rather than calling the file damaged.
 
-- No CI secrets/mechanism for testing the live download path automatically
-  (by nature — it needs a real Audible account). The GitHub Actions
-  workflow only runs the offline test suite + `--help` smoke checks.
+- The live download path is tested by `.github/workflows/live-audible.yml`,
+  run by hand (workflow_dispatch, main only). It downloads Ponzi Supernova
+  with a CI-only device's auth file held as a `live-audible` environment
+  secret (`STACKS_AUTH_CI`, plus `STACKS_AUTH_CI_PASSWORD` if encrypted),
+  then decodes the whole file. CI on pushes and PRs stays offline.
 - `downloader._inject_chapters` is best-effort and only fires when ffmpeg's
   native chapter parsing comes up empty/untitled. Until 2026-12 it read
   `payload["chapters"]`, but `api.fetch_chapters` returns `content_metadata`,
