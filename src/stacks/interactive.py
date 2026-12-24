@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import questionary
@@ -13,12 +14,13 @@ from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style as PTStyle
 from questionary import Choice
+from rich.text import Text
 
 from . import absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, downloader, matcher, organizer, tagger
 from .config import Quality, Settings, pdf_cache_dir
 from .session import open_session
-from .ui import (THEME, banner, console, download_progress, error, info, make_table, panel, plain, print_traceback, random_tagline,
-                 render_doctor, step_progress, strip_control, success, warn)
+from .ui import (THEME, banner, console, detail_line, download_progress, error, info, literal, make_table, panel, plain, print_traceback,
+                 random_tagline, render_doctor, step_progress, strip_control, success, warn)
 
 QMARK = "?"
 _STYLE = questionary.Style(
@@ -216,6 +218,8 @@ def run(profile: str = "default") -> None:
     console.print(f"  [dim]{random_tagline()}[/dim]\n")
 
     settings = Settings.load()
+    for w in settings.warnings:
+        warn(plain(w))
 
     while True:
         choice = _key_select("What would you like to do?", MENU_MAIN)
@@ -378,22 +382,37 @@ def skip_books_on_disk(items: list[dict], dest_path: Path, roots=()) -> list[dic
     if skipped:
         info(f"skipping {len(skipped)} book(s) already in your library:")
         for i in skipped[:10]:
-            console.print(f"    [dim]{plain(i.get('title', i['asin']))} — {plain(on_disk[i['asin']])}[/dim]")
+            console.print(Text.assemble("    ", literal(i.get("title", i["asin"])), " — ", literal(on_disk[i["asin"]]), style="dim"))
         if len(skipped) > 10:
             console.print(f"    [dim]... and {len(skipped) - 10} more[/dim]")
     return keep
 
 
+@dataclass
+class DownloadRun:
+    """What ``run_downloads`` did: one result per book handed to the
+    downloader (books skipped as already on disk aren't in it), and one line
+    per failed follow-up step (tagging, a companion PDF, organizing)."""
+
+    results: list[downloader.DownloadResult] = field(default_factory=list)
+    step_failures: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return all(r.ok for r in self.results) and not self.step_failures
+
+
 def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, do_organize, do_pdfs,
-                  skip_existing: bool = True, library_roots=()) -> list[downloader.DownloadResult]:
-    """Download, then enrich/fetch PDFs/organize as asked. Returns one
-    result per book handed to the downloader (books skipped as already on
-    disk aren't in it), so callers can tell whether anything failed."""
+                  skip_existing: bool = True, library_roots=()) -> DownloadRun:
+    """Download, then enrich/fetch PDFs/organize as asked. The returned
+    ``DownloadRun`` is ``ok`` only if every download and every follow-up
+    step succeeded, so callers can set an exit status from it."""
+    run = DownloadRun()
     if skip_existing:
         items = skip_books_on_disk(items, dest_path, library_roots)
         if not items:
             success("every selected book is already on disk")
-            return []
+            return run
     progress = download_progress()
     task_ids = {}
     with progress:
@@ -408,7 +427,7 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
                 progress.update(tid, total=total)
             progress.update(tid, completed=done)
 
-        results = []
+        results = run.results
 
         def on_done(result):
             results.append(result)
@@ -426,7 +445,7 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
     if failed:
         error(f"{len(ok)}/{len(results)} downloaded to {plain(dest_path)}; {len(failed)} failed:")
         for r in failed:
-            console.print(f"    [danger]{plain(r.title)}[/danger] — {plain(r.error)}")
+            console.print(Text.assemble("    ", literal(r.title, style="danger"), " — ", literal(r.error)))
     else:
         success(f"{len(ok)}/{len(results)} downloaded to {plain(dest_path)}")
 
@@ -434,16 +453,23 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
     downloaded = [(r, by_asin[r.asin]) for r in ok if r.path]
 
     if do_enrich and downloaded:
+        tag_failed = []
         with step_progress("Stamping metadata") as p:
             t = p.add_task("tag", total=len(downloaded))
             opts = tagger.TagOptions()
             for r, item in downloaded:
                 try:
                     tagger.stamp(r.path, item, opts)
-                except Exception as e:  # noqa: BLE001
-                    warn(f"tagging failed for {plain(r.title)}: {plain(e)}")
+                except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
+                    tag_failed.append((r.title, str(e)))
                 p.advance(t)
-        success("metadata stamped")
+        if tag_failed:
+            error(f"metadata stamped on {len(downloaded) - len(tag_failed)}/{len(downloaded)}; {len(tag_failed)} failed:")
+            for title, reason in tag_failed:
+                console.print(detail_line(title, reason, style="dim"))
+            run.step_failures += [f"tagging {strip_control(title)}: {strip_control(why)}" for title, why in tag_failed]
+        else:
+            success("metadata stamped")
 
     if do_pdfs and downloaded:
         pdf_dir = pdf_cache_dir()
@@ -462,23 +488,29 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
                 p.advance(t)
         summary = f"companion PDFs: {got} fetched to {plain(pdf_dir)}, {none} book(s) have none"
         if pdf_failed:
-            warn(f"{summary}, {len(pdf_failed)} failed:")
+            error(f"{summary}, {len(pdf_failed)} failed:")
             for title, reason in pdf_failed:
-                console.print(f"    [dim]{plain(title)}: {plain(reason)}[/dim]")
+                console.print(detail_line(title, reason, style="dim"))
+            run.step_failures += [f"PDF for {strip_control(title)}: {strip_control(why)}" for title, why in pdf_failed]
         else:
             success(summary)
 
     if do_organize and downloaded:
-        aliases = organizer.load_aliases(dest_path / "author_aliases.json")
-        files = {r.path: r.asin for r, _ in downloaded}
-        by_asin_map = {item["asin"]: item for _, item in downloaded}
-        entries = organizer.plan(by_asin_map, files, aliases)
-        log = organizer.apply_plan(entries, dest_path, pdf_cache_dir(), write_cover=True, copy=False)
-        success(f"organized {len(entries)} book(s)")
-        for line in log:
-            console.print(f"    [dim]{plain(line)}[/dim]")
+        try:
+            aliases = organizer.load_aliases(dest_path / "author_aliases.json")
+            files = {r.path: r.asin for r, _ in downloaded}
+            by_asin_map = {item["asin"]: item for _, item in downloaded}
+            entries = organizer.plan(by_asin_map, files, aliases)
+            log = organizer.apply_plan(entries, dest_path, pdf_cache_dir(), write_cover=True, copy=False)
+        except Exception as e:  # noqa: BLE001 — the downloads themselves are done; say so and fail the run
+            error(f"organizing failed: {plain(e)}")
+            run.step_failures.append(f"organizing: {strip_control(e)}")
+        else:
+            success(f"organized {len(entries)} book(s)")
+            for line in log:
+                console.print(literal(f"    {line}", style="dim"))
 
-    return results
+    return run
 
 
 # ------------------------------------------------------------------ enrich
@@ -521,17 +553,17 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
             result = matcher.match_file(f, by_asin, by_title)
             if result.item is None:
                 unmatched.append((f, result.how))
-                table.add_row(plain(f.name[:50]), "[danger]no match[/danger]", plain(result.how[:40]))
+                table.add_row(literal(f.name[:50]), "[danger]no match[/danger]", literal(result.how[:40]))
             else:
                 matched += 1
                 try:
                     changed = ", ".join(tagger.stamp(f, result.item, opts))[:60] or "-"
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     failed.append(f)
-                    changed = f"[danger]failed: {plain(str(e)[:50])}[/danger]"
+                    changed = literal(f"failed: {str(e)[:50]}", style="danger")
                 else:
-                    changed = plain(changed)
-                table.add_row(plain(f.name[:50]), f"[success]{plain(result.how)}[/success]", changed)
+                    changed = literal(changed)
+                table.add_row(literal(f.name[:50]), literal(result.how, style="success"), changed)
             p.advance(t)
     console.print(table)
     (success if matched == len(files) else warn)(f"{matched}/{len(files)} matched")
@@ -586,7 +618,7 @@ def _menu_organize(settings: Settings) -> None:
     entries = organizer.plan(by_asin, files, aliases)
     table = make_table("Organize plan", ["Destination", "Source file"])
     for e in sorted(entries, key=lambda e: str(e.dir)):
-        table.add_row(plain(f"{e.dir}/{e.m4b_name}"), plain(e.src.name[:50]))
+        table.add_row(literal(f"{e.dir}/{e.m4b_name}"), literal(e.src.name[:50]))
     console.print(table)
 
     if not _confirm(f"Move {len(entries)} book(s) into {strip_control(out_dir)}?", default=False):
@@ -662,7 +694,7 @@ def _menu_pdfs(profile: str) -> None:
     if fail:
         warn(f"{ok}/{len(picked)} PDFs in {plain(dest_dir)}; {len(fail)} failed:")
         for title, reason in fail[:10]:
-            console.print(f"    [dim]{plain(title[:50])}: {plain(reason)}[/dim]")
+            console.print(detail_line(title[:50], reason, style="dim"))
     else:
         success(f"{ok}/{len(picked)} PDFs in {plain(dest_dir)}")
 
@@ -691,20 +723,20 @@ def _menu_audit(settings: Settings) -> None:
         f"chapters present: [bold]{s['with_chapters']}/{s['total_files']}[/bold] "
         f"([bold]{s['fully_titled_chapters']}[/bold] fully titled)\n"
         f"cover art: [bold]{s['covers']}/{s['total_files']}[/bold]",
-        title=f"Audit — {plain(d)}",
+        title=Text.assemble("Audit — ", literal(d)),
         style=THEME["accent"],
     )
 
     table = make_table("Tag coverage", ["Tag", "Coverage"])
     for label, n in s["tag_coverage"].items():
         style = "success" if n == s["total_files"] else ("warn" if n else "danger")
-        table.add_row(plain(label), f"[{style}]{n}/{s['total_files']}[/{style}]")
+        table.add_row(literal(label), f"[{style}]{n}/{s['total_files']}[/{style}]")
     console.print(table)
 
     if s["no_chapters"]:
         warn(f"{len(s['no_chapters'])} file(s) with no chapters:")
         for f in s["no_chapters"][:10]:
-            console.print(f"    [dim]{plain(f)}[/dim]")
+            console.print(Text.assemble("    ", literal(f), style="dim"))
 
 
 # ------------------------------------------------------------------ doctor
@@ -741,7 +773,7 @@ def _menu_account(profile: str) -> None:
         s = auth_mod.status(profile)
         table = make_table("Account", ["Field", "Value"])
         for k, v in s.items():
-            table.add_row(plain(k), plain(v))
+            table.add_row(literal(k), literal(v))
         console.print(table)
     elif choice == "import":
         path = _text("Path to the existing auth file:")

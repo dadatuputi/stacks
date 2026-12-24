@@ -244,6 +244,14 @@ def check_online(session_factory: Callable[[], object]) -> Check:
     return Check("audible api", "ok", "library request succeeded — auth token is live")
 
 
+def check_settings(problems: list) -> Check:
+    """Report settings.json values that ``Settings.load`` replaced with defaults."""
+    if not problems:
+        return Check("settings", "ok", "settings.json absent or valid")
+    return Check("settings", "warn", "; ".join(problems),
+                 hint="fix settings.json, or delete it to go back to the defaults")
+
+
 # --------------------------------------------------------------- orchestration
 
 
@@ -266,6 +274,7 @@ def run_checks(profile: str = "default", online: bool = False) -> list[Check]:
         check_auth(profile, _load_unlocked, config.auth_file(profile)),
         check_library_cache(config.library_cache_file()),
         check_download_dir(settings.download_dir),
+        check_settings(settings.warnings),
     ]
     if online:
         checks.append(check_online(lambda: open_session(profile)))

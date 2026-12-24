@@ -9,21 +9,27 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import os
 import re
 from pathlib import Path
 from typing import List, Optional
 
 import typer
+from rich.text import Text
 
 from . import __version__, absmeta, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
 from .config import Quality, Settings, pdf_cache_dir
 from .session import open_session
-from .ui import console, error, info, make_table, panel, plain, render_doctor, step_progress, success, warn
+from .ui import (console, detail_line, error, info, literal, make_table, panel, plain, print_traceback, render_doctor, step_progress,
+                 strip_control, success, warn)
 from .utils import norm
 
-# show_locals off: a traceback must never print a password or token held in
-# a local variable (auth import/load/login all hold some).
-app = typer.Typer(add_completion=False, no_args_is_help=False, pretty_exceptions_show_locals=False,
+# Typer's own traceback printer is off: it would print the exception text as
+# is, and that text can quote a book title, a path or ffmpeg's output. main()
+# prints unexpected errors instead, sanitized. show_locals stays off as well:
+# a traceback must never print a password or token held in a local variable.
+app = typer.Typer(add_completion=False, no_args_is_help=False, pretty_exceptions_enable=False,
+                  pretty_exceptions_show_locals=False,
                   help="Download, decrypt, tag, and organize your Audible library.")
 auth_app = typer.Typer(help="Manage your saved Audible login.")
 library_app = typer.Typer(help="Browse/refresh your cached library.")
@@ -108,7 +114,7 @@ def auth_status(ctx: typer.Context):
     s = auth_mod.status(ctx.obj["profile"])
     table = make_table("Account", ["Field", "Value"])
     for k, v in s.items():
-        table.add_row(plain(k), plain(v))
+        table.add_row(literal(k), literal(v))
     console.print(table)
 
 
@@ -155,7 +161,7 @@ def library_list(ctx: typer.Context, search: str = typer.Option("", "--search", 
     matches = catalog.search_items(items, search)
     table = make_table(f"Library ({len(matches)} match{'es' if len(matches) != 1 else ''})", ["Author", "Title", "Series", "Year", "Runtime", "ASIN"])
     for item in matches[:limit]:
-        table.add_row(*map(plain, catalog.table_row(item)))
+        table.add_row(*map(literal, catalog.table_row(item)))
     console.print(table)
     if len(matches) > limit:
         info(f"... and {len(matches) - limit} more (raise --limit to see them)")
@@ -188,6 +194,8 @@ def download(
     or its filename), so books moved into Author/Title folders aren't fetched
     twice."""
     settings = Settings.load()
+    for w in settings.warnings:
+        warn(plain(w))
     # unset flags fall back to settings.json, as the README documents
     quality = quality.value if quality else settings.quality
     workers = workers or settings.workers
@@ -200,12 +208,14 @@ def download(
             with console.status("First run — fetching your library...", spinner="dots12"):
                 items = api.fetch_library(client)
 
+    unmatched: list[str] = []  # ASINs and search terms that named no single book
     if all_:
         picked = items
     elif query:
         by_asin = {i["asin"]: i for i in items}
         picked = []
         for q in query:
+            n_before = len(picked)
             asin = q.upper()  # ASINs are upper-case; b00abc... is the same book
             if asin in by_asin:
                 picked.append(by_asin[asin])
@@ -219,9 +229,11 @@ def download(
                 elif len(hits) > 1 and sum(norm(h.get("title", "")) == norm(q) for h in hits) != 1:
                     warn(f"{plain(repr(q))} matched {len(hits)} titles and no single exact one — be more specific or pass an ASIN:")
                     for h in hits[:8]:
-                        console.print(f"    {plain(h['asin'])}  {plain(catalog.label_for(h))}")
+                        console.print(Text.assemble("    ", literal(h["asin"]), "  ", literal(catalog.label_for(h))))
                 else:
                     picked.append(hits[0])
+            if len(picked) == n_before:
+                unmatched.append(q)
         # the same book named twice (ASIN + search) would race two workers on one file
         picked = list({i["asin"]: i for i in picked}.values())
     else:
@@ -240,11 +252,14 @@ def download(
     with open_session(ctx.obj["profile"]) as (auth, client):
         from . import interactive
 
-        results = interactive.run_downloads(
+        run = interactive.run_downloads(
             auth, client, picked, dest, quality, workers, enrich, organize, pdfs,
             skip_existing=not redownload, library_roots=[p.expanduser() for p in library],
         )
-    if any(not r.ok for r in results):
+    if unmatched:
+        warn(f"nothing downloaded for {len(unmatched)} of the ASINs/search terms you gave (no single match): "
+             + ", ".join(plain(repr(q)) for q in unmatched))
+    if unmatched or not run.ok:
         raise typer.Exit(1)
 
 
@@ -281,7 +296,7 @@ def enrich(
             result = matcher.match_file(f, by_asin, by_title)
             if result.item is None:
                 unmatched.append((f, result.how))
-                table.add_row(plain(f.name[:50]), "no match", plain(result.how[:40]))
+                table.add_row(literal(f.name[:50]), "no match", literal(result.how[:40]))
             else:
                 matched += 1
                 try:
@@ -289,7 +304,7 @@ def enrich(
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     failed.append(f)
                     changed = f"failed: {str(e)[:50]}"
-                table.add_row(plain(f.name[:50]), plain(result.how), plain(changed))
+                table.add_row(literal(f.name[:50]), literal(result.how), literal(changed))
             p.advance(t)
     console.print(table)
     (success if matched == len(files) else warn)(f"{matched}/{len(files)} matched")
@@ -298,7 +313,7 @@ def enrich(
     if unmatched:
         warn(f"{len(unmatched)} unmatched:")
         for f, why in unmatched:
-            console.print(f"    {plain(f.name)}: {plain(why)}")
+            console.print(detail_line(f.name, why))
     if failed:
         raise typer.Exit(1)
 
@@ -350,7 +365,7 @@ def organize(
     entries = organizer.plan(by_asin, files, aliases)
     table = make_table("Organize plan", ["Destination", "Source file"])
     for e in sorted(entries, key=lambda e: str(e.dir)):
-        table.add_row(plain(f"{e.dir}/{e.m4b_name}"), plain(e.src.name[:50]))
+        table.add_row(literal(f"{e.dir}/{e.m4b_name}"), literal(e.src.name[:50]))
     console.print(table)
 
     if not apply_:
@@ -428,7 +443,7 @@ def pdfs(ctx: typer.Context, out: Optional[Path] = typer.Option(None, "--out", "
     if fail:
         error(f"{ok}/{len(have_pdf)} PDFs in {plain(out)}; {len(fail)} failed:")
         for title, reason in fail:
-            console.print(f"    [dim]{plain(title)}: {plain(reason)}[/dim]")
+            console.print(detail_line(title, reason, style="dim"))
         raise typer.Exit(1)
     success(f"{ok}/{len(have_pdf)} PDFs in {plain(out)}")
 
@@ -454,11 +469,11 @@ def audit(
         f"chapters present: [bold]{s['with_chapters']}/{s['total_files']}[/bold] "
         f"([bold]{s['fully_titled_chapters']}[/bold] fully titled)\n"
         f"cover art: [bold]{s['covers']}/{s['total_files']}[/bold]",
-        title=f"Audit — {plain(path)}",
+        title=Text.assemble("Audit — ", literal(path)),
     )
     table = make_table("Tag coverage", ["Tag", "Coverage"])
     for label, n in s["tag_coverage"].items():
-        table.add_row(plain(label), f"{n}/{s['total_files']}")
+        table.add_row(literal(label), f"{n}/{s['total_files']}")
     console.print(table)
 
     if json_out:
@@ -488,6 +503,15 @@ def main() -> None:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(plain(e))
+        raise SystemExit(1)
+    except Exception as e:  # noqa: BLE001 — a bug or an unforeseen failure
+        # one line, with the message's control characters removed and its
+        # newlines folded; the traceback only on request
+        error(f"unexpected error: {plain(type(e).__name__)}: {plain(' '.join(strip_control(e).split()))}")
+        if os.environ.get("STACKS_DEBUG"):
+            print_traceback()
+        else:
+            info("run again with STACKS_DEBUG=1 to see the traceback")
         raise SystemExit(1)
 
 

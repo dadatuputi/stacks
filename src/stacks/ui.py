@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 import sys
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Union
 
 import pyfiglet
 from rich.console import Console
@@ -64,6 +64,19 @@ def plain(s) -> str:
     return escape(strip_control(s))
 
 
+def literal(s, style: str = "") -> Text:
+    """An untrusted value as a ``Text`` that prints exactly as it is, minus
+    control characters. Use it for table cells and other places where the
+    value stands alone: ``plain`` doubles a trailing backslash (so that a
+    closing tag after it stays a tag), which shows when nothing follows."""
+    return Text(strip_control(s), style=style)
+
+
+def detail_line(name, why, style: str = "") -> Text:
+    """An indented ``name: why`` line for lists of skipped or failed items."""
+    return Text.assemble("    ", literal(name), ": ", literal(why), style=style)
+
+
 _BANNER_GRADIENT = ["#7dd3fc", "#a5b4fc", "#c084fc", "#e879f9", "#f0abfc"]
 
 
@@ -90,7 +103,7 @@ def print_traceback() -> None:
     console.print(Traceback(trace))
 
 
-def panel(body: str, title: Optional[str] = None, style: str = THEME["accent"]) -> None:
+def panel(body: str, title: Optional[Union[str, Text]] = None, style: str = THEME["accent"]) -> None:
     console.print(Panel.fit(body, title=title, border_style=style, padding=(1, 2)))
 
 
@@ -103,11 +116,13 @@ def success(message: str) -> None:
 
 
 def info(message: str) -> None:
-    console.print(f"[accent]›[/accent] {message}")
+    # [none] closes after the message, as error/success's tags do, so a
+    # trailing backslash escaped by plain() renders as one backslash
+    console.print(f"[accent]›[/accent] [none]{message}[/none]")
 
 
 def warn(message: str) -> None:
-    console.print(f"[warn]![/warn] {message}")
+    console.print(f"[warn]![/warn] [none]{message}[/none]")
 
 
 def make_table(title: str, columns: Iterable[str]) -> Table:
@@ -161,9 +176,9 @@ def render_doctor(checks) -> str:
     for c in checks:
         style, icon = _DOCTOR_STATUS.get(c.status, ("dim", "·"))
         # details carry ffmpeg output, paths and error text
-        table.add_row(f"[{style}]{icon}[/{style}]", plain(c.name), plain(c.detail))
+        table.add_row(f"[{style}]{icon}[/{style}]", literal(c.name), literal(c.detail))
         if c.hint and c.status in ("warn", "fail"):
-            table.add_row("", "", f"[dim]↳ {plain(c.hint)}[/dim]")
+            table.add_row("", "", Text.assemble("↳ ", literal(c.hint), style="dim"))
     console.print(table)
 
     overall = worst_status(checks)

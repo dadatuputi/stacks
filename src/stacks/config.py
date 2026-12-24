@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 
@@ -114,7 +114,10 @@ class Quality(str, Enum):
 @dataclass
 class Settings:
     """User preferences, persisted as JSON. Every field has a sane default,
-    so a fresh install works with zero configuration."""
+    so a fresh install works with zero configuration.
+
+    ``load`` never prints: problems with settings.json go into ``warnings``
+    (not saved), and the caller shows them."""
 
     download_dir: str = str(Path.home() / "Audiobooks")
     quality: str = Quality.high.value  # a Quality value
@@ -124,6 +127,11 @@ class Settings:
     fetch_pdfs: bool = True
     cover_size: int = 2400
     locale: str = "us"             # audible marketplace: us, uk, de, fr, ca, au, in, it, es, jp, br
+    warnings: list = field(default_factory=list, repr=False, compare=False)
+
+    @classmethod
+    def _persisted(cls) -> list:
+        return [f for f in fields(cls) if f.name != "warnings"]
 
     @classmethod
     def load(cls) -> "Settings":
@@ -132,18 +140,33 @@ class Settings:
             return cls()
         try:
             data = json.loads(p.read_text())
-        except (json.JSONDecodeError, OSError):
-            return cls()
-        known = {f for f in cls.__dataclass_fields__}
-        settings = cls(**{k: v for k, v in data.items() if k in known})
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
+            return cls(warnings=[f"settings.json: couldn't read it ({type(e).__name__}); using the defaults"])
+        if not isinstance(data, dict):
+            return cls(warnings=[f"settings.json: expected an object of settings, found {type(data).__name__}; using the defaults"])
+
+        settings, problems = cls(), []
+        for f in cls._persisted():
+            if f.name not in data:
+                continue
+            value, default = data[f.name], getattr(settings, f.name)
+            # exact type: bool is an int subclass, and true/1 mean different things here
+            if type(value) is not type(default):
+                problems.append(f"settings.json: {f.name} should be {type(default).__name__}, "
+                                f"not {repr(value)[:60]}; using {default!r}")
+                continue
+            setattr(settings, f.name, value)
+
+        if settings.workers < 1:
+            problems.append(f"settings.json: workers must be 1 or more, not {settings.workers!r}; using {cls.workers}")
+            settings.workers = cls.workers
         valid = [q.value for q in Quality]
         if settings.quality not in valid:
-            from .ui import plain, warn
-
-            warn(f"settings.json: unknown quality {plain(repr(settings.quality))} (expected {' or '.join(valid)}); "
-                 f"using {cls.quality}")
+            problems.append(f"settings.json: unknown quality {settings.quality!r} (expected {' or '.join(valid)}); "
+                            f"using {cls.quality}")
             settings.quality = cls.quality
+        settings.warnings = problems
         return settings
 
     def save(self) -> None:
-        settings_file().write_text(json.dumps(asdict(self), indent=2))
+        settings_file().write_text(json.dumps({f.name: getattr(self, f.name) for f in self._persisted()}, indent=2))

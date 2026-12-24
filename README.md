@@ -107,14 +107,18 @@ stacks audit ~/Library
 ```
 
 Run `stacks <command> --help` for the options on any subcommand, and
-`stacks --version` for the installed version. Commands exit with status 1 when
-any part of the work failed, such as one book in a batch download.
+`stacks --version` for the installed version.
 
 `stacks organize <folder>` builds the library in `<folder>/Library` unless you
 pass `--out`; the menu's Organize entry offers the same default. Organizing as
 part of a download (`stacks download --organize`, or the menu's "Move into
 Author/Title folders" question) is different: it files books into
 `Author/Title/` folders directly inside the download folder.
+
+> **Changed after 0.1.0.** Up to 0.1.0, `stacks organize` without `--out`
+> built `Library` in the current working directory. It now builds it inside the
+> folder being organized. Scripts that relied on the old location should pass
+> `--out ./Library`.
 
 `stacks download` skips books that are already on disk: anything in a
 subfolder of the download folder, or under a folder passed with
@@ -128,6 +132,32 @@ example to repair a broken download.
 would leave the old device registered with Amazon. Run `stacks auth logout`
 first (it deregisters the device, and removes the local file even if that
 fails), or use another `--profile`. The same applies to `stacks auth import`.
+
+### Exit status
+
+Commands exit with `0` when they did all their work, and `2` for a usage error
+such as an unknown option or a folder that doesn't exist. They exit with `1`
+in these cases:
+
+| Command | Exits 1 when |
+|---|---|
+| `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book; an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
+| `enrich` | a matched file couldn't be tagged; the folder has no `.m4b` files |
+| `organize` | no file matched a book in the library |
+| `metadata` | no `.m4b` file under the folder matched a book in the library |
+| `pdfs` | a companion PDF failed to download |
+| `audit` | the folder has no `.m4b` files |
+| `doctor` | a check failed (warnings alone exit 0) |
+| `auth login`, `auth import` | the sign-in or import failed or was cancelled |
+| `auth deregister-all` | the deregistration failed |
+
+`enrich`, `organize`, `metadata`, `pdfs` and `library list` also exit 1 when
+there is no cached library yet. Any command exits 1 when its saved login can't
+be opened (for example, a mistyped auth-file password) or an unexpected error
+occurs. Some things are reported without changing the exit status: books
+skipped because they are already on disk, files that `enrich` couldn't match
+to a book, files that `organize` or `metadata` couldn't match while others did
+match, and files that `audit` couldn't read.
 
 ### Sign-in verification codes
 
@@ -194,6 +224,27 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | `cache/chapters.json` | Per-book chapter data, cached on demand |
 | `cache/pdfs/` | Downloaded companion PDFs |
 | `activation_bytes` | Cached legacy-AAX activation bytes, when applicable |
+
+Settings that are missing take their defaults. A value of the wrong type in
+`settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
+its default with a warning from `stacks download` and the menu; `stacks doctor`
+lists such values too.
+
+### Errors and debugging
+
+A subcommand that hits an unexpected error prints a one-line message and
+exits with status 1; the menu prints the message and returns to the menu. Set
+`STACKS_DEBUG=1` to print the traceback as well, in either case:
+
+```bash
+STACKS_DEBUG=1 stacks download B002V1O3XG
+```
+
+The traceback never includes local variables, since they can hold passwords
+and tokens, and terminal control characters are removed from error messages.
+Check it for file paths and book titles before you share it.
+
+### Multiple accounts
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
 than `default` keeps its own library, chapter cache and activation bytes under

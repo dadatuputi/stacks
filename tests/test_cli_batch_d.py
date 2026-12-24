@@ -53,10 +53,10 @@ def test_evil_title_neither_crashes_nor_reaches_output_raw(monkeypatch):
                                         error="ffmpeg: [/red] \x1b[31mboom"))
     monkeypatch.setattr(interactive.downloader, "download_many", fake_many)
     with ui.console.capture() as cap:
-        results = interactive.run_downloads(None, None, _items()[1:], Path("/nowhere"), "high", 1, False, False, False,
-                                            skip_existing=False)
+        run = interactive.run_downloads(None, None, _items()[1:], Path("/nowhere"), "high", 1, False, False, False,
+                                        skip_existing=False)
     out = cap.get()
-    assert len(results) == 1 and not results[0].ok
+    assert len(run.results) == 1 and not run.results[0].ok and not run.ok
     _no_raw_controls(out)
     assert "[/i]" in out and "[/red]" in out and "1 failed" in out
 
@@ -90,14 +90,14 @@ def test_menu_catch_all_escapes_and_debug_prints_traceback(monkeypatch):
 # --------------------------------------------------------------- exit codes
 
 
-def _download_cli(monkeypatch, results):
+def _download_cli(monkeypatch, results, step_failures=()):
     monkeypatch.setattr(catalog, "load_cached_items", _items)
     monkeypatch.setattr(cli, "open_session", lambda profile: _Session())
     got = {}
 
     def fake(*a, **k):
         got.update(args=a, kw=k)
-        return results
+        return interactive.DownloadRun(list(results), list(step_failures))
     monkeypatch.setattr(interactive, "run_downloads", fake)
     return got
 
@@ -133,12 +133,13 @@ def test_quality_is_an_enum_choice(monkeypatch):
     assert CliRunner().invoke(cli.app, ["download", "B000000001", "--quality", "ultra"]).exit_code == 2
 
 
-def test_unknown_quality_in_settings_falls_back(capsys):
+def test_unknown_quality_in_settings_falls_back():
     config.settings_file().write_text('{"quality": "ultra", "workers": 2}')
     with ui.console.capture() as cap:
         s = config.Settings.load()
     assert s.quality == "high" and s.workers == 2
-    assert "unknown quality" in cap.get()
+    assert cap.get() == ""  # load() reports, the caller prints
+    assert len(s.warnings) == 1 and "unknown quality 'ultra'" in s.warnings[0]
 
 
 # ---------------------------------------------------------------- passwords

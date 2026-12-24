@@ -51,11 +51,14 @@ def test_check_file_password_refuses_cancel_and_empty(pw):
         auth_mod.check_file_password(pw, True)
 
 
-def test_choose_file_password_reasks_then_gives_up(monkeypatch):
-    # each attempt is asked twice (typed, then confirmed)
-    answers = iter(["", "", "pw", "pw"])
+def test_choose_file_password_reasks_then_gives_up(monkeypatch, capsys):
+    # an empty entry is refused before any confirmation is asked for:
+    # three entries (empty, pw, confirmation), one confirmation prompt
+    answers = iter(["", "pw", "pw"])
     monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": next(answers))
     assert auth_mod.choose_file_password() == "pw"
+    out = capsys.readouterr().out
+    assert out.count("Type it again") == 1 and out.index("empty password") < out.index("Type it again")
     monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": "")
     with pytest.raises(auth_mod.AuthError):
         auth_mod.choose_file_password(attempts=2)
