@@ -73,11 +73,16 @@ def _key_select(message: str, choices, *, inp=None, out=None):
     the way questionary's Enter handler does. ``use_shortcuts`` allows at most
     36 choices, more than any menu here has.
 
+    j and k are not arrow keys here (``use_jk_keys=False``): a menu can use
+    either letter as a shortcut, and questionary refuses that while j/k
+    move the pointer. A j or k that isn't a shortcut does nothing, so no
+    letter key ever moves the pointer without answering.
+
     `inp`/`out` are for tests (a pipe input + DummyOutput); production leaves
     them None so prompt_toolkit uses the real terminal."""
     items = list(choices)
     question = questionary.select(message, choices=items, style=_STYLE, qmark=QMARK, use_shortcuts=True,
-                                  instruction="(press a key, or ↑↓ then Enter)", input=inp, output=out)
+                                  use_jk_keys=False, instruction="(press a key, or ↑↓ then Enter)", input=inp, output=out)
     app = question.application
     control = next(c for c in app.layout.find_all_controls() if isinstance(c, InquirerControl))
 
