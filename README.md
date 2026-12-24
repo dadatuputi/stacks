@@ -58,7 +58,7 @@ is a layer on top.
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11+
 - [ffmpeg](https://ffmpeg.org/) on `PATH`, version 4.4 or later. Current
   Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
   (its `-audible_key`/`-audible_iv` options); a build without them still

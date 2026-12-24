@@ -183,6 +183,16 @@ when touching `absmeta.py`:
 
 ## Things a next pass might reasonably improve
 
+- State lives under `~/.stacks` (or `$STACKS_HOME`): auth files, the
+  library cache, settings, all in one 0700 folder. The platform convention
+  would split it across `platformdirs`' `user_config_dir`/`user_cache_dir`
+  (`~/.config/stacks`, `~/.cache/stacks` on Linux, `~/Library/...` on
+  macOS). Moving there is a migration of users' files, credentials
+  included, so it was not done when the unused `platformdirs` dependency
+  was dropped (2026-12). If it is done: move on first run, keep reading
+  the old folder as a fallback, and keep the 0700/0600 modes on the new
+  config folder.
+
 - `doctor.check_auth` relies on audible's `detect_file_encryption`, which
   returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
   as "possibly encrypted" (warn), not "damaged" (fail). The probe can't do
