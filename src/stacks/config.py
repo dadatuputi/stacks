@@ -51,7 +51,35 @@ def home_dir() -> Path:
             root.chmod(0o700)
         except OSError:
             pass
+    if not created:
+        _remove_legacy_key_files(root)
     return root
+
+
+#: Home folders already swept for legacy key files in this process.
+_swept: set[Path] = set()
+
+
+def _remove_legacy_key_files(root: Path) -> None:
+    """Delete the account activation-bytes files older versions cached in the
+    home folder (``activation_bytes``, ``activation_bytes-<profile>``). They
+    are account key material and nothing reads them any more. Best-effort,
+    once per folder per run; only regular files with exactly those names."""
+    if root in _swept:
+        return
+    _swept.add(root)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for p in entries:
+        if not (p.name == "activation_bytes" or p.name.startswith("activation_bytes-")):
+            continue
+        try:
+            if stat.S_ISREG(p.lstat().st_mode):
+                p.unlink()
+        except OSError:
+            pass
 
 
 def auth_file(profile: str = "default") -> Path:

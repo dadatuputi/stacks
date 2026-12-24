@@ -186,6 +186,11 @@ Use multiple accounts with `stacks --profile <name> ...`. Each profile other
 than `default` keeps its own library and chapter cache under
 `cache/profile-<name>/`, so two accounts never overwrite each other's library.
 
+Older versions also cached the account's activation bytes in
+`activation_bytes` / `activation_bytes-<profile>`. Nothing reads those any
+more, and since they are account key material stacks deletes them the next
+time it opens an existing home folder.
+
 ## How decryption works
 
 Audible's apps decrypt audio locally using a key derived from the device

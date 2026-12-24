@@ -56,3 +56,15 @@ def test_cli_reports_home_dir_error_cleanly(tmp_path, monkeypatch, capsys):
     assert ei.value.code == 1
     out = capsys.readouterr()
     assert "isn't a folder" in " ".join((out.out + out.err).split())
+
+
+def test_legacy_activation_bytes_files_are_removed(tmp_path, monkeypatch):
+    root = tmp_path / "h"
+    root.mkdir(mode=0o700)
+    for name in ("activation_bytes", "activation_bytes-work"):
+        (root / name).write_text("deadbeef")
+    (root / "activation_bytes-dir").mkdir()          # not a file stacks wrote: left alone
+    (root / "auth-default.json").write_text("{}")    # unrelated files are untouched
+    monkeypatch.setenv("STACKS_HOME", str(root))
+    assert config.home_dir() == root
+    assert sorted(p.name for p in root.iterdir()) == ["activation_bytes-dir", "auth-default.json"]
