@@ -9,8 +9,16 @@ strings actually look like, not a general-purpose "clean any string" tool).
 from __future__ import annotations
 
 import html
+import json
+import os
 import re
+import shutil
+import stat
+import tempfile
 import unicodedata
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator, Optional
 
 FF_MEAN = "com.apple.iTunes"  # freeform atom mean-string used throughout
 
@@ -33,6 +41,17 @@ ROLE_SUFFIX = re.compile(
 
 ASIN_RE = re.compile(r"^[A-Z0-9]{10}$|^\d{10}$")
 ASIN_IN_NAME = re.compile(r"_([A-Z0-9]{10}|\d{10})\.m4b$")
+
+
+def valid_asin(value: Any) -> Optional[str]:
+    """``value`` stripped, if it is a well-formed ASIN; otherwise None.
+
+    ``fullmatch`` rather than ``ASIN_RE.match``: ``$`` also matches before a
+    trailing newline, so ``match`` would accept ``"B000000001\\n"``."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if ASIN_RE.fullmatch(value) else None
 
 
 def strip_audible(s: str | None) -> str | None:
@@ -59,6 +78,18 @@ _TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
 _MAX_UNESCAPE = 5
 
 
+def unescape_all(s: str) -> str:
+    """``html.unescape`` until the string stops changing (bounded). Audible
+    sometimes double-encodes (``&amp;amp;``), which one pass leaves as
+    ``&amp;``."""
+    for _ in range(_MAX_UNESCAPE):
+        decoded = html.unescape(s)
+        if decoded == s:
+            break
+        s = decoded
+    return s
+
+
 def strip_html(s: str | None) -> str:
     """Markup to plain text.
 
@@ -67,12 +98,7 @@ def strip_html(s: str | None) -> str:
     encoded as text), then tag-shaped markup is removed once. Decoding after
     stripping would turn a literal ``a &lt; b and c &gt; d`` into ``a < b and
     c > d`` and a second strip would then eat ``< b and c >``."""
-    s = s or ""
-    for _ in range(_MAX_UNESCAPE):
-        decoded = html.unescape(s)
-        if decoded == s:
-            break
-        s = decoded
+    s = unescape_all(s or "")
     s = re.sub(r"<(br|/p|/div)\s*/?>", "\n", s, flags=re.I)
     s = _TAG.sub("", s)
     return re.sub(r"\n{3,}", "\n\n", s).strip()
@@ -84,7 +110,11 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     s = unicodedata.normalize("NFC", html.unescape(s or ""))
     s = strip_audible(s) or s
     s = s.replace("/", " & ").replace("\\", " & ")
-    s = re.sub(r'[?"\x00-\x1f]', "", s)
+    s = re.sub(r'[?"]', "", s)
+    # Control (Cc: C0, DEL, C1) and format (Cf: bidi overrides like U+202E,
+    # zero-width spaces/joiners, BOM) characters: invisible or misleading in
+    # a file name, and never part of a real title.
+    s = "".join(c for c in s if unicodedata.category(c) not in ("Cc", "Cf"))
     s = re.sub(r"\s*:\s*", " - ", s)
     s = re.sub(r"[*<>|]", "-", s)
     s = re.sub(r"\s*-\s*-\s*", " - ", s)
@@ -175,3 +205,155 @@ def human_duration(seconds: float) -> str:
     if m:
         return f"{m}m {s}s"
     return f"{s}s"
+
+
+# ------------------------------------------------------------ release dates
+
+#: Where an Audible item keeps its date, in the order :func:`release_date`
+#: tries them. All three are the *recording's* release — when Audible
+#: published this audiobook, not when the book was first published (Redwall,
+#: the 1986 novel, carries a 2003 recording date). ``release_date`` comes
+#: first because it is the plain calendar date; ``publication_datetime`` is a
+#: UTC timestamp of the same moment and only a fallback.
+RELEASE_DATE_KEYS = ("release_date", "issue_date", "publication_datetime")
+
+_YEAR = re.compile(r"^(\d{4})(?:$|-)")
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def release_date(item: dict) -> tuple[Optional[str], Optional[str]]:
+    """``(year, date)`` of an Audible item's recording release, from the first
+    non-empty key in :data:`RELEASE_DATE_KEYS`.
+
+    ``year`` is four digits or None: it names folders and must never be
+    anything else. ``date`` is ``YYYY-MM-DD`` when the value starts with one,
+    otherwise the trimmed value as given."""
+    for key in RELEASE_DATE_KEYS:
+        value = item.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
+        if not isinstance(value, str):
+            continue
+        value = unescape_all(value).strip()
+        if not value:
+            continue
+        date = value[:10] if _ISO_DATE.match(value) else value
+        m = _YEAR.match(value)
+        return (m.group(1) if m else None), date
+    return None, None
+
+
+# ------------------------------------------------------------ safe file writes
+
+#: The process umask, read once at import (``os.umask`` can only be read by
+#: setting it, which is not safe once worker threads are creating files).
+_UMASK = os.umask(0)
+os.umask(_UMASK)
+
+
+def _exclusive_tmp(path: Path, part: Optional[str]) -> tuple[int, Path]:
+    """Open a new temp file beside ``path``. ``O_EXCL`` means a symlink or
+    file already sitting at the temp name is never followed or reused."""
+    if part is None:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name[:40]}.", suffix=".tmp")
+        return fd, Path(tmp)
+    tmp = path.with_name(part)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        return os.open(tmp, flags, 0o600), tmp
+    except FileExistsError:
+        # left by an interrupted run (or planted): unlink removes the entry
+        # itself, never a symlink's target; if it's back, give up.
+        tmp.unlink()
+        return os.open(tmp, flags, 0o600), tmp
+
+
+@contextmanager
+def atomic_open(path: Path, *, part: Optional[str] = None, mode: Optional[int] = None) -> Iterator:
+    """Write ``path`` atomically: yields a binary file in the same directory;
+    on a clean exit it is flushed, fsynced and ``os.replace``\\ d onto ``path``.
+
+    ``os.replace`` swaps the directory entry, so a symlink planted at ``path``
+    is replaced, never written through, and a crash leaves either the old
+    file or the new one, never a truncated one. ``part`` names the temp file
+    (default: a random hidden name). The file gets ``mode`` if given, else
+    the mode the old regular file had, else 0o666 less the umask — what a
+    plain ``open()`` would have produced."""
+    path = Path(path)
+    fd, tmp = _exclusive_tmp(path, part)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            yield f
+            f.flush()
+            if mode is None:
+                try:
+                    st = os.lstat(path)
+                    mode = stat.S_IMODE(st.st_mode) if stat.S_ISREG(st.st_mode) else None
+                except OSError:
+                    mode = None
+            os.fchmod(f.fileno(), 0o666 & ~_UMASK if mode is None else mode)
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write(path: Path, data: bytes | str) -> Path:
+    """Replace ``path`` with ``data`` (str is written as UTF-8) — see
+    :func:`atomic_open`."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    with atomic_open(path) as f:
+        f.write(data)
+    return Path(path)
+
+
+def write_json(path: Path, data: Any) -> Path:
+    """``data`` as indented UTF-8 JSON, written with :func:`atomic_write`."""
+    return atomic_write(path, json.dumps(data, indent=1, ensure_ascii=False))
+
+
+def atomic_copy(src: Path, dest: Path, *, part: Optional[str] = None) -> Path:
+    """Copy ``src``'s bytes, mode and times to ``dest`` via :func:`atomic_open`.
+    ``src`` is the caller's chosen input, so a symlink there is followed; it
+    is ``dest`` that must never be written through one."""
+    with open(src, "rb") as s:
+        st = os.fstat(s.fileno())
+        with atomic_open(dest, part=part, mode=stat.S_IMODE(st.st_mode)) as f:
+            shutil.copyfileobj(s, f, 1024 * 1024)
+            f.flush()  # before utime: a later flush would bump mtime again
+            os.utime(f.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
+    return Path(dest)
+
+
+#: Larger than any real sidecar (a full Audible product dump is ~50 KB).
+MAX_SIDECAR_BYTES = 8 * 1024 * 1024
+
+
+def read_json(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Any:
+    """Parse a small JSON file, or return None. A symlink, a non-regular file
+    (FIFO, device) or anything over ``max_bytes`` is refused rather than
+    followed or read: sidecars are untrusted input."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    with open(fd, "rb") as f:
+        try:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+                return None
+            raw = f.read(max_bytes + 1)
+        except OSError:
+            return None
+    if len(raw) > max_bytes:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return None
