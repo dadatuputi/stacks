@@ -63,8 +63,8 @@ def test_standalone_book_omits_empty_keys():
     # ABS applies an empty narrators/series array over what it read from the
     # audio tags (only authors/genres/tags/chapters are skipped when empty),
     # and skips a null — so neither is ever written.
-    meta = absmeta.build_metadata({"asin": "B1", "title": "Standalone"})
-    assert meta == {"title": "Standalone", "asin": "B1"}
+    meta = absmeta.build_metadata({"asin": "B000000001", "title": "Standalone"})
+    assert meta == {"title": "Standalone", "asin": "B000000001"}
 
 
 def test_non_numeric_sequences_survive():
@@ -239,7 +239,7 @@ def test_write_sidecars_overwrites_a_poisoned_legacy_metadata_json(tmp_path: Pat
 
 
 def test_absmeta_description_keeps_comparisons():
-    meta = absmeta.build_metadata({"asin": "B1", "title": "T", "publisher_summary": "a &lt; b and c &gt; d"})
+    meta = absmeta.build_metadata({"asin": "B000000001", "title": "T", "publisher_summary": "a &lt; b and c &gt; d"})
     assert meta["description"] == "a < b and c > d"
 
 

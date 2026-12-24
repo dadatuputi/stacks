@@ -19,14 +19,14 @@ def test_ctrl_c_drops_the_queue(tmp_path, monkeypatch):
 
     def fake_one(auth, client, item, dest_dir, cancel=None, **kw):
         started.append(item["asin"])
-        if item["asin"] == "B0":
+        if item["asin"] == "B000000000":
             return downloader.DownloadResult(item["asin"], "t", None, True)
         gate.wait(2)  # a book still in flight
         return downloader.DownloadResult(item["asin"], "t", None, False, "cancelled" if cancel.is_set() else None)
 
     monkeypatch.setattr(downloader, "require_ffmpeg", lambda: None)
     monkeypatch.setattr(downloader, "download_one", fake_one)
-    items = [{"asin": f"B{i}", "title": f"T{i}"} for i in range(50)]
+    items = [{"asin": f"B{i:09d}", "title": f"T{i}"} for i in range(50)]
 
     def on_done(result):
         gate.set()
@@ -66,7 +66,7 @@ def test_long_non_latin_names_fit_the_filesystem():
 
 
 def test_names_that_already_fit_are_unchanged():
-    item = {"asin": "B1", "title": "Les Misérables — Édition intégrale " * 3, "authors": [{"name": "Victor Hugo"}]}
+    item = {"asin": "B000000001", "title": "Les Misérables — Édition intégrale " * 3, "authors": [{"name": "Victor Hugo"}]}
     assert downloader._dest_filename(item) == f"Victor Hugo - {sanitize(item['title'], 90)}.m4b"
 
 

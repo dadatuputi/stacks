@@ -40,11 +40,11 @@ def _tag_asin(path, asin):
 
 
 def test_dest_filenames_disambiguate_collisions():
-    names = downloader.dest_filenames([DUNE, DUNE_DRAMA, {"asin": "B3", "title": "Other", "authors": [{"name": "X"}]}])
+    names = downloader.dest_filenames([DUNE, DUNE_DRAMA, {"asin": "B000000003", "title": "Other", "authors": [{"name": "X"}]}])
     assert names == {
         "B000000001": "Frank Herbert - Dune_B000000001.m4b",
         "B000000002": "Frank Herbert - Dune_B000000002.m4b",
-        "B3": "X - Other.m4b",
+        "B000000003": "X - Other.m4b",
     }
 
 

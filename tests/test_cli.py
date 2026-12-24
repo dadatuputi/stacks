@@ -16,7 +16,7 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
     config.settings_file().write_text('{"download_dir": "~/Books", "workers": 1, "quality": "normal", '
                                       '"auto_organize": true, "auto_enrich": false, "fetch_pdfs": false}')
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B1", "title": "One", "authors": [{"name": "A"}]}])
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]}])
 
     class _S:
         def __enter__(self):
@@ -28,7 +28,7 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
     monkeypatch.setattr(cli, "open_session", lambda profile: _S())
     got = {}
     monkeypatch.setattr(interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or interactive.DownloadRun())
-    result = CliRunner().invoke(cli.app, ["download", "B1"])
+    result = CliRunner().invoke(cli.app, ["download", "B000000001"])
     assert result.exit_code == 0, result.output
     _, _, _, dest, quality, workers, enrich, organize, pdfs = got["args"]
     assert dest == home / "Books" and dest.is_dir()
@@ -38,8 +38,8 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
 def test_enrich_continues_past_a_file_that_fails(tmp_path, monkeypatch):
     for n in ("a", "b", "c"):
         (tmp_path / f"{n}.m4b").write_bytes(b"x")
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B1", "title": "T"}])
-    monkeypatch.setattr(matcher, "match_file", lambda f, a, t: matcher.MatchResult({"asin": "B1", "title": "T"}, "asin"))
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "T"}])
+    monkeypatch.setattr(matcher, "match_file", lambda f, a, t: matcher.MatchResult({"asin": "B000000001", "title": "T"}, "asin"))
     stamped = []
 
     def stamp(f, item, opts):
@@ -90,13 +90,13 @@ def test_autherror_from_a_command_is_a_message(home, monkeypatch, capsys):
 
 def test_download_refuses_ambiguous_exact_titles(monkeypatch, tmp_path):
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    items = [{"asin": "B1", "title": "Dune", "authors": [{"name": "A"}]},
-             {"asin": "B2", "title": "Dune", "authors": [{"name": "A"}]}]
+    items = [{"asin": "B000000001", "title": "Dune", "authors": [{"name": "A"}]},
+             {"asin": "B000000002", "title": "Dune", "authors": [{"name": "A"}]}]
     monkeypatch.setattr(catalog, "load_cached_items", lambda: items)
     monkeypatch.setattr(cli, "open_session", lambda profile: pytest.fail("should not reach a download"))
     result = CliRunner().invoke(cli.app, ["download", "dune", "--out", str(tmp_path / "o")])
     assert result.exit_code == 1
-    assert "no single exact one" in result.output and "B1" in result.output and "B2" in result.output
+    assert "no single exact one" in result.output and "B000000001" in result.output and "B000000002" in result.output
 
 
 MOSS_WITH_SUMMARY = {
