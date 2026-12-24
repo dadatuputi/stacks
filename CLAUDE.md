@@ -114,16 +114,30 @@ when touching `absmeta.py`:
   `fmt != "unabridged"`: Audible uses `original_recording` for lecture series
   and audio-first works (238/18/4 unabridged/original_recording/abridged in a
   261-book sample), so the naive comparison mislabels ~7% of a library.
-  Unrecognized formats stay null.
-- Entities are decoded in a loop (`_decode_entities`, `_plain_text`) because
+  Unrecognized formats are left out.
+- A key with no value (None or `[]`) is left out, never written. ABS's
+  `AbsMetadataFileScanner` skips a null, and skips an empty array only for
+  authors/genres/tags/chapters — an empty `narrators` or `series` *is*
+  applied, blanking what ABS read from the audio tags.
+- Entities are decoded in a loop (`utils.unescape_all`, `utils.strip_html`) because
   Audible summaries are sometimes double-encoded — one `html.unescape` pass
   leaves `&amp;` behind, or reveals markup that then still needs stripping.
 - `publishedYear`/`publishedDate` are the *recording's* release date, not the
   work's publication date. That's the honest value for an audiobook library;
-  just don't describe it as the book's publication year.
+  just don't describe it as the book's publication year. `utils.release_date`
+  is the one place that picks it (release_date → issue_date →
+  publication_datetime); the organizer's year rung uses it too, and only a
+  four-digit year ever reaches a folder name.
 - Migration: renaming doesn't clean up files already on disk, so
   `stacks metadata <library>` (menu: 🧾) rewrites the sidecars for an existing
   tree, and `apply_plan` refreshes them even on its `SKIP (exists)` path.
+- `metadata.json` is shared: ABS writes it too ("store metadata with item"),
+  and people edit it. `write_sidecars` replaces an existing one only if it is
+  a legacy raw dump or exactly what stacks built from the `audible.json`
+  beside it; anything else is kept and reported (`force=True` overrides).
+  `audible.json` is stacks' own and always rewritten. Both go through
+  `utils.atomic_write` (temp file, fsync, `os.replace`), so a planted symlink
+  is replaced, never written through.
 
 ## Things a next pass might reasonably improve
 
