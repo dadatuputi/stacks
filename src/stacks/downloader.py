@@ -117,21 +117,8 @@ def _http_client() -> httpx.Client:
                         event_hooks={"request": [_require_https]})
 
 
-def _host(url) -> str:
-    try:
-        return httpx.URL(str(url)).host or "?"
-    except Exception:  # noqa: BLE001
-        return "?"
-
-
-def _describe(e: BaseException, url) -> str:
-    """An error message without the URL: httpx's own text includes the full
-    signed query string, which is a credential."""
-    if isinstance(e, httpx.HTTPStatusError):
-        return f"HTTP {e.response.status_code} from {_host(e.request.url)}"
-    if isinstance(e, httpx.HTTPError):
-        return f"{type(e).__name__} from {_host(url)}"
-    return str(e)
+_host = api.host_of
+_describe = api.describe_http_error
 
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")

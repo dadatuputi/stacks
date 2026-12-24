@@ -298,21 +298,83 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     candidates = []
     if auth.website_cookies:
         candidates.append((f"https://www.audible.{domain}/companion-file/{item['asin']}", cookies))
-    candidates.append((pdf_url, None))
+    candidates.append((str(pdf_url), None))
 
     last_err = "no candidates worked"
+    tmp = dest.with_suffix(".pdf.part")
     for url, jar in candidates:
         try:
-            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60) as c:
-                r = c.get(url)
+            if httpx.URL(url).scheme != "https":
+                raise _PdfRefused(f"refusing a non-https PDF URL (host {host_of(url)})")
+            with httpx.Client(cookies=jar, headers=headers, follow_redirects=True, timeout=60,
+                              event_hooks={"request": [_require_https]}) as c, c.stream("GET", url) as r:
                 r.raise_for_status()
-                if not r.content.startswith(b"%PDF-"):
-                    last_err = f"response from {httpx.URL(url).host} wasn't a PDF"
-                    continue
-                tmp = dest.with_suffix(".pdf.part")
-                tmp.write_bytes(r.content)
-                tmp.replace(dest)
-                return True, "downloaded"
-        except Exception as e:  # noqa: BLE001
-            last_err = str(e)[:120]
+                if r.url.scheme != "https":
+                    raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")
+                _stream_pdf(r, tmp)
+            tmp.replace(dest)
+            return True, "downloaded"
+        except _PdfRefused as e:
+            last_err = str(e)
+        except httpx.HTTPError as e:
+            last_err = describe_http_error(e, url)
+        except OSError as e:
+            last_err = f"couldn't write the PDF ({e.strerror or type(e).__name__})"
+        finally:
+            tmp.unlink(missing_ok=True)
     return False, last_err
+
+
+#: A companion PDF larger than this is refused (the largest seen are ~100 MB).
+PDF_MAX_BYTES = 200 * 1024 * 1024
+
+
+class _PdfRefused(Exception):
+    pass
+
+
+def _require_https(request: httpx.Request) -> None:
+    """Refuse every hop that isn't https, redirects included, before the
+    request is sent."""
+    if request.url.scheme != "https":
+        raise _PdfRefused(f"refusing a non-https redirect (host {request.url.host or '?'})")
+
+
+def _stream_pdf(r: httpx.Response, tmp: Path) -> None:
+    """Stream a PDF response to ``tmp``, refusing anything over
+    ``PDF_MAX_BYTES`` or not starting with ``%PDF-``."""
+    host = host_of(r.url)
+    length = r.headers.get("content-length", "")
+    if length.isdigit() and int(length) > PDF_MAX_BYTES:
+        raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
+    head = b""
+    written = 0
+    with open(tmp, "wb") as f:
+        for chunk in r.iter_bytes(1 << 16):
+            if len(head) < 5:
+                head += chunk[: 5 - len(head)]
+                if len(head) == 5 and head != b"%PDF-":
+                    raise _PdfRefused(f"response from {host} wasn't a PDF")
+            written += len(chunk)
+            if written > PDF_MAX_BYTES:
+                raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
+            f.write(chunk)
+    if head != b"%PDF-":
+        raise _PdfRefused(f"response from {host} wasn't a PDF")
+
+
+def host_of(url: Any) -> str:
+    try:
+        return httpx.URL(str(url)).host or "?"
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def describe_http_error(e: BaseException, url: Any) -> str:
+    """An error message without the URL: httpx's own text includes the full
+    query string, which for Audible's CDN is a signed, bearer-style link."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code} from {host_of(e.request.url)}"
+    if isinstance(e, httpx.HTTPError):
+        return f"{type(e).__name__} from {host_of(url)}"
+    return str(e)
