@@ -14,6 +14,9 @@ concurrency:
 permissions:
   contents: read
 
+# Actions are pinned by commit, with the tag they were resolved from beside
+# each one; Dependabot (.github/dependabot.yml) keeps both up to date.
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,21 +25,40 @@ jobs:
       # One version failing says nothing about the others; let them finish.
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python-version }}
           # The install was two thirds of the job; the wheels it fetches
           # only change when pyproject.toml does.
           cache: pip
           cache-dependency-path: pyproject.toml
+      # The decrypt/remux/tagging tests round-trip real files through
+      # ffmpeg and skip without it - which, before this, was every CI run.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -version | head -1
       - run: pip install -e ".[dev]"
-      - run: pytest -q
-      # CLAUDE.md: "should be silent". Now it is held to that.
+      # -rs lists every skip, and none is expected here: ffmpeg is present,
+      # so a skip means a test quietly stopped running. Fail on it.
+      - name: pytest (no skips allowed)
+        run: |
+          pytest -q -rs --junitxml="$RUNNER_TEMP/junit.xml"
+          python - "$RUNNER_TEMP/junit.xml" <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          skipped = sum(int(s.get("skipped", 0)) for s in root.iter("testsuite"))
+          if skipped:
+              print(f"::error title=pytest::{skipped} test(s) skipped; CI is meant to run them all")
+              sys.exit(1)
+          EOF
+      # CLAUDE.md: "should be silent". Now it is held to that, tests too.
       - name: pyflakes
-        run: python -m pyflakes src/stacks/*.py
+        run: python -m pyflakes src tests
       - name: CLI smoke test (imports + --help)
         run: |
           stacks --help
@@ -49,3 +71,50 @@ jobs:
           stacks pdfs --help
           stacks audit --help
           stacks doctor --help
+
+  package:
+    # What a user actually installs: build the sdist and wheel, check their
+    # metadata renders, then install the wheel - not the source tree - into
+    # a clean venv and run it. An editable install hides a module or data
+    # file missing from the wheel.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Install the wheel into a clean venv and run it
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel"
+          "$RUNNER_TEMP/wheel/bin/pip" install dist/*.whl
+          cd "$RUNNER_TEMP"   # off the checkout, so src/ can't be imported by accident
+          "$RUNNER_TEMP/wheel/bin/stacks" --help
+          "$RUNNER_TEMP/wheel/bin/stacks" doctor --help
+          "$RUNNER_TEMP/wheel/bin/python" -c "import stacks.cli, stacks.downloader, stacks.absmeta"
+
+  audit:
+    # Known vulnerabilities in what `pip install stacks` resolves to today.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pip-audit
+      - name: pip-audit
+        # Each ignore names an advisory checked against this code, and why it
+        # does not reach it. Drop the line once a fixed release exists.
+        #
+        # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath integer
+        # divide overflow, no fixed release as of 13.0.0. Pillow arrives
+        # through audible, whose login only opens a captcha image with
+        # Image.open; neither it nor stacks calls ImageMath.
+        run: |
+          python -m pip_audit --progress-spinner off --desc on \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            .
