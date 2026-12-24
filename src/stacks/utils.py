@@ -104,6 +104,15 @@ def strip_html(s: str | None) -> str:
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
+#: Stripped from path components by :func:`sanitize`: the bidi embeddings,
+#: overrides and isolates, LRM/RLM/ALM, and the zero-width space, word
+#: joiner and BOM.
+_INVISIBLE = frozenset(
+    [chr(c) for c in range(0x202A, 0x202F)] + [chr(c) for c in range(0x2066, 0x206A)]
+    + ["\u200e", "\u200f", "\u061c", "\u200b", "\u2060", "\ufeff"]
+)
+
+
 def sanitize(s: str | None, maxlen: int = 90) -> str:
     """Filesystem-safe path component: strips Audible boilerplate, swaps
     problem characters, collapses whitespace, truncates politely."""
@@ -111,10 +120,11 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     s = strip_audible(s) or s
     s = s.replace("/", " & ").replace("\\", " & ")
     s = re.sub(r'[?"]', "", s)
-    # Control (Cc: C0, DEL, C1) and format (Cf: bidi overrides like U+202E,
-    # zero-width spaces/joiners, BOM) characters: invisible or misleading in
-    # a file name, and never part of a real title.
-    s = "".join(c for c in s if unicodedata.category(c) not in ("Cc", "Cf"))
+    # Control characters (Cc: C0, DEL, C1), bidi controls that can make a
+    # name display reversed (U+202E), and invisible spaces/BOM. Not every
+    # format (Cf) character: ZWNJ/ZWJ are real spelling in Persian and Indic
+    # scripts and in emoji sequences, and a soft hyphen is harmless.
+    s = "".join(c for c in s if c not in _INVISIBLE and unicodedata.category(c) != "Cc")
     s = re.sub(r"\s*:\s*", " - ", s)
     s = re.sub(r"[*<>|]", "-", s)
     s = re.sub(r"\s*-\s*-\s*", " - ", s)
@@ -244,6 +254,12 @@ def release_date(item: dict) -> tuple[Optional[str], Optional[str]]:
 
 
 # ------------------------------------------------------------ safe file writes
+#
+# Custom on purpose: the stdlib has no atomic replace-a-file helper, and the
+# ``atomicwrites`` package is deprecated by its author. Neither creates the
+# temp file with O_EXCL|O_NOFOLLOW under a caller-chosen name (a ``.part``
+# that a resumable download can find again), which is what keeps a planted
+# symlink from being written through.
 
 #: The process umask, read once at import (``os.umask`` can only be read by
 #: setting it, which is not safe once worker threads are creating files).
@@ -334,10 +350,10 @@ def atomic_copy(src: Path, dest: Path, *, part: Optional[str] = None) -> Path:
 MAX_SIDECAR_BYTES = 8 * 1024 * 1024
 
 
-def read_json(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Any:
-    """Parse a small JSON file, or return None. A symlink, a non-regular file
-    (FIFO, device) or anything over ``max_bytes`` is refused rather than
-    followed or read: sidecars are untrusted input."""
+def read_small(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Optional[bytes]:
+    """A small file's bytes, or None. A symlink, a non-regular file (FIFO,
+    device) or anything over ``max_bytes`` is refused rather than followed
+    or read: sidecars are untrusted input."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
@@ -352,6 +368,14 @@ def read_json(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Any:
         except OSError:
             return None
     if len(raw) > max_bytes:
+        return None
+    return raw
+
+
+def read_json(path: Path, max_bytes: int = MAX_SIDECAR_BYTES) -> Any:
+    """Parse a small JSON file read with :func:`read_small`, or return None."""
+    raw = read_small(path, max_bytes)
+    if raw is None:
         return None
     try:
         return json.loads(raw.decode("utf-8"))

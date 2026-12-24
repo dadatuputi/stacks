@@ -277,16 +277,21 @@ def _place(src: Path, dest: Path, copy: bool) -> None:
 def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
     """``(occupied, asin)`` for a destination folder: whether it already holds
     a book (the .m4b, or a sidecar naming one), and that book's ASIN if
-    known — from the file's tag or name, else the folder's ``audible.json``."""
+    known — from the file's tag or name, else the folder's ``audible.json``,
+    else its ``metadata.json``. That last one matters for a folder laid out
+    by stacks before 2026-08-27: no ``audible.json``, a raw-dump
+    ``metadata.json``, and often an .m4b with neither tag nor ``_ASIN`` name.
+    Both that dump and the ABS schema carry ``asin``."""
     occupied = os.path.lexists(dest)
-    asin = (file_asin(dest) if occupied else None) or _sidecar_asin(d / absmeta.RAW_FILENAME)
+    asin = ((file_asin(dest) if occupied else None) or _sidecar_asin(d / absmeta.RAW_FILENAME)
+            or _sidecar_asin(d / absmeta.ABS_FILENAME))
     return occupied or asin is not None, asin
 
 
 def _sidecars(d: Path, item: dict, force: bool, log: list[str]) -> None:
     result = absmeta.write_sidecars(d, item, force=force)
     if result.metadata is None:
-        log.append(f"KEPT metadata.json ({result.kept}): {d / absmeta.ABS_FILENAME}")
+        log.append(f"KEPT {d / absmeta.ABS_FILENAME}: {result.kept}")
 
 
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,

@@ -21,6 +21,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
+from .utils import atomic_open, atomic_write
 
 LIBRARY_GROUPS = [
     "badge_types", "category_ladders", "claim_code_url", "contributors",
@@ -107,16 +108,8 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
             seen.add(it["asin"])
             out.append(it)
 
-    _write_atomic(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
+    atomic_write(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
     return out
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Write via a sibling temp file + rename, so an interrupted write never
-    leaves a truncated cache behind."""
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
@@ -148,7 +141,7 @@ def _load_chapters_cache() -> dict:
 
 
 def save_chapters_cache(cache: dict) -> None:
-    _write_atomic(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
+    atomic_write(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
 
 
 # --------------------------------------------------------------- licensing
@@ -276,9 +269,8 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
                 if not r.content.startswith(b"%PDF-"):
                     last_err = f"response from {httpx.URL(url).host} wasn't a PDF"
                     continue
-                tmp = dest.with_suffix(".pdf.part")
-                tmp.write_bytes(r.content)
-                tmp.replace(dest)
+                with atomic_open(dest, part=dest.with_suffix(".pdf.part").name) as f:
+                    f.write(r.content)
                 return True, "downloaded"
         except Exception as e:  # noqa: BLE001
             last_err = str(e)[:120]

@@ -212,7 +212,7 @@ def test_apply_plan_and_write_metadata_report_kept_files(tmp_path, monkeypatch):
     (folder / "metadata.json").write_text('{"title": "hand-edited"}')
 
     log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
-    assert any(line.startswith("KEPT metadata.json") for line in log)
+    assert any(line.startswith("KEPT ") and "metadata.json" in line for line in log)
     assert _meta(folder) == {"title": "hand-edited"}
 
     written, kept = organizer.write_metadata([(folder, MOSS)])
@@ -363,7 +363,10 @@ def test_doctor_tells_encrypted_from_damaged_auth(tmp_path):
     assert detect_file_encryption(path) == "json"
     assert doctor.check_auth("p", _fail_loader, path).status == "warn"
 
-    path.write_bytes(b"\x93\x00\xffbinary-encrypted")
+    # any non-JSON file reads as "bytes" (possibly encrypted): the probe
+    # can't tell ciphertext from garbage, so both are a warn, not a fail
+    path.write_bytes(b"\x93\x00\xffnot-json")
+    assert detect_file_encryption(path) == "bytes"
     assert doctor.check_auth("p", _fail_loader, path).status == "warn"
 
     for damaged in ("{}", "[1, 2]", "5", json.dumps({"adp_token": "x"})):

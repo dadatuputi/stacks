@@ -26,18 +26,26 @@ References: ``server/utils/generators/abmetadataGenerator.js``,
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from .utils import read_json, release_date, strip_html, unescape_all, write_json
+from .utils import atomic_write, read_json, read_small, release_date, strip_html, unescape_all, valid_asin, write_json
 
 #: Raw Audible product dump — deliberately *not* ``metadata.json``, so ABS
 #: ignores it entirely.
 RAW_FILENAME = "audible.json"
 #: The ABS-schema sidecar.
 ABS_FILENAME = "metadata.json"
+#: sha256 of the exact ``metadata.json`` bytes stacks last wrote, in
+#: ``sha256sum`` format. Hidden, so Audiobookshelf's scanner skips it.
+DIGEST_FILENAME = ".stacks-metadata.sha256"
+
+#: Why :func:`write_sidecars` kept an existing ``metadata.json``.
+KEPT_REASON = "differs from what stacks last wrote (edited in Audiobookshelf?) — kept; use --force to replace"
 
 ABS_KEYS = (
     "title", "subtitle", "authors", "narrators", "series", "genres", "tags",
@@ -281,17 +289,70 @@ def _legacy_dump(meta: dict) -> bool:
     )
 
 
-def _ours(meta: Any, old_raw: Any) -> bool:
-    """Whether an existing ``metadata.json`` is stacks' own, unedited output:
-    a legacy raw dump, or exactly what stacks builds from the ``audible.json``
-    beside it (in today's shape or the pre-2026-12 one with empty keys)."""
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _recorded_digest(book_dir: Path) -> Optional[str]:
+    """The digest :func:`write_sidecars` recorded, or None if there is none
+    (a folder written before digests existed) or it is malformed."""
+    raw = read_small(book_dir / DIGEST_FILENAME, 4096)
+    try:
+        token = raw.decode("ascii").split()[0].lower() if raw else ""
+    except (UnicodeDecodeError, IndexError):
+        return None
+    return token if re.fullmatch(r"[0-9a-f]{64}", token) else None
+
+
+def _stacks_shaped(meta: dict, asin: Optional[str]) -> bool:
+    """Whether a ``metadata.json`` with no recorded digest looks like an
+    older stacks' output for this book: the same ASIN, only ABS-schema keys,
+    each in the type stacks writes. A file Audiobookshelf saved ("store
+    metadata with item", ``LibraryItem.saveMetadataFile``) always carries a
+    ``chapters`` array, which stacks has never written, so that one is still
+    kept."""
+    if not asin or valid_asin(meta.get("asin")) != asin or "chapters" in meta:
+        return False
+    if not set(meta) <= set(ABS_KEYS):
+        return False
+    for key, value in meta.items():
+        if key in ("authors", "narrators", "series", "genres", "tags"):
+            if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                return False
+        elif key in ("explicit", "abridged"):
+            if value is not None and not isinstance(value, bool):
+                return False
+        elif value is not None and not isinstance(value, str):
+            return False
+    return True
+
+
+def _ours(book_dir: Path, raw_bytes: Optional[bytes], old_raw: Any, asin: Optional[str]) -> bool:
+    """Whether an existing ``metadata.json`` (its bytes ``raw_bytes``) is
+    stacks' own, unedited output.
+
+    The record is the digest stacks wrote beside it. Fallbacks, so a change
+    to :func:`build_metadata` never freezes an older stacks' file as
+    "edited": a legacy raw dump; exactly what stacks builds from the
+    ``audible.json`` beside it (today's shape or the pre-2026-12 one with
+    empty keys); and, only where no digest was ever recorded, a file shaped
+    like stacks' output for the same ASIN (see :func:`_stacks_shaped`)."""
+    if raw_bytes is None:
+        return False
+    recorded = _recorded_digest(book_dir)
+    if recorded is not None and recorded == _digest(raw_bytes):
+        return True
+    try:
+        meta = json.loads(raw_bytes.decode("utf-8"))
+    except ValueError:
+        return False
     if not isinstance(meta, dict):
         return False
     if _legacy_dump(meta):
         return True
-    if not isinstance(old_raw, dict):
-        return False
-    return meta in (build_metadata(old_raw), _full_metadata(old_raw))
+    if isinstance(old_raw, dict) and meta in (build_metadata(old_raw), _full_metadata(old_raw)):
+        return True
+    return recorded is None and _stacks_shaped(meta, asin)
 
 
 @dataclass
@@ -316,18 +377,22 @@ def write_sidecars(book_dir: Path, item: dict, chapters: Any = None, force: bool
     (see :func:`_ours`): that still migrates a folder from stacks <= 0.1.0,
     whose ``metadata.json`` was the raw dump that blanked authors/series in
     ABS. Anything else — edited, written by ABS, unparseable, a symlink — is
-    kept unless ``force``.
+    kept unless ``force``. A sha256 of what was written goes to
+    ``DIGEST_FILENAME``, which is how the next run knows the file is ours.
 
-    Both files are written atomically, never through a planted symlink."""
+    All three files are written atomically, never through a planted symlink."""
     book_dir = Path(book_dir)
     raw_path, meta_path = book_dir / RAW_FILENAME, book_dir / ABS_FILENAME
     kept = ""
     if not force and (meta_path.exists() or meta_path.is_symlink()):
         # read before audible.json is rewritten: "unedited" means "equal to
         # what stacks built from the audible.json that was there"
-        if not _ours(read_json(meta_path), read_json(raw_path)):
-            kept = "metadata.json was edited or not written by stacks"
+        if not _ours(book_dir, read_small(meta_path), read_json(raw_path), valid_asin(item.get("asin"))):
+            kept = KEPT_REASON
     raw = write_json(raw_path, item)
     if kept:
         return Sidecars(raw, None, kept)
-    return Sidecars(raw, write_json(meta_path, build_metadata(item, chapters)))
+    data = json.dumps(build_metadata(item, chapters), indent=1, ensure_ascii=False).encode("utf-8")
+    meta = atomic_write(meta_path, data)
+    atomic_write(book_dir / DIGEST_FILENAME, f"{_digest(data)}  {ABS_FILENAME}\n")
+    return Sidecars(raw, meta)

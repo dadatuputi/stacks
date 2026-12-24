@@ -505,6 +505,8 @@ def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
 
 # ------------------------------------------------------------------ organize
 
+_FORCE_PROMPT = "Replace any metadata.json that differs from what stacks last wrote (e.g. edited in Audiobookshelf)?"
+
 
 def _menu_organize(settings: Settings) -> None:
     src = _text("Folder of .m4b files to organize:", default=settings.download_dir)
@@ -552,7 +554,11 @@ def _menu_organize(settings: Settings) -> None:
     if not _confirm(f"Move {len(entries)} book(s) into {out_dir}?", default=False):
         return
     copy = _confirm("Copy instead of move (uses ~2x disk, leaves originals in place)?", default=False)
-    organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy)
+    force = _confirm(_FORCE_PROMPT, default=False)
+    log = organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy, force=force)
+    for line in log:
+        if line.startswith("KEPT "):
+            warn(escape(line))
     success(f"organized {len(entries)} book(s) into {out_dir}")
 
 
@@ -572,13 +578,15 @@ def _menu_metadata(profile: str) -> None:
 
     items = _ensure_library(profile)
     by_asin = {i["asin"]: i for i in items}
+    force = _confirm(_FORCE_PROMPT, default=False)
 
     with console.status(f"Writing metadata.json + audible.json under {root}...", spinner="dots12"):
         targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
-        written, kept = organizer.write_metadata(targets)
+        written, kept = organizer.write_metadata(targets, force=force)
 
     if kept:
-        warn(f"kept {len(kept)} metadata.json file(s) that stacks didn't write (edited, or written by Audiobookshelf)")
+        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
+             "re-run and answer yes to replace them")
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")

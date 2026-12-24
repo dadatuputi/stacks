@@ -287,6 +287,7 @@ def organize(
     apply_: bool = typer.Option(False, "--apply", help="Actually move/copy files. Without this, only a plan is printed."),
     copy: bool = typer.Option(False, help="Copy instead of move."),
     cover_file: bool = typer.Option(True, help="Extract a cover.jpg/png alongside each book."),
+    force: bool = typer.Option(False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."),
 ):
     """Lay out .m4b files as Author/Author - Title/, resolving collisions."""
     items = catalog.load_cached_items()
@@ -326,7 +327,10 @@ def organize(
     if not apply_:
         info("dry run — pass --apply to actually move files")
         return
-    organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy)
+    log = organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
+    for line in log:
+        if line.startswith("KEPT "):
+            warn(escape(line))
     success(f"organized {len(entries)} book(s) into {out}")
 
 
@@ -336,6 +340,7 @@ def organize(
 @app.command()
 def metadata(
     path: Path = typer.Argument(..., help="An organized library, or any folder tree containing .m4b files."),
+    force: bool = typer.Option(False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."),
 ):
     """Write Audiobookshelf sidecars next to every .m4b in a folder tree.
 
@@ -353,10 +358,10 @@ def metadata(
     by_asin = {i["asin"]: i for i in items}
 
     targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
-    written, kept = organizer.write_metadata(targets)
+    written, kept = organizer.write_metadata(targets, force=force)
     if kept:
-        warn(f"kept {len(kept)} metadata.json file(s) that stacks didn't write (edited, or written by Audiobookshelf): "
-             + ", ".join(str(f) for f in kept[:5]))
+        warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
+             "use --force to replace: " + escape(", ".join(str(f) for f in kept[:5])))
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
