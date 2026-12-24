@@ -201,7 +201,7 @@ def _menu_sync(profile: str) -> list[dict]:
         with console.status("Fetching your Audible library...", spinner="dots12") as st:
             def cb(n):
                 st.update(f"Fetching your Audible library... {n} so far")
-            items = api.fetch_library(client, refresh=True, progress_cb=cb)
+            items = api.fetch_library(client, refresh=True, progress_cb=cb, warn_cb=lambda m: warn(plain(m)))
     success(f"Cached {len(items)} titles.")
     return items
 

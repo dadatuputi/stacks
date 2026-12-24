@@ -202,3 +202,17 @@ def test_sidecar_targets_skip_folders_with_several_books(tmp_path, monkeypatch):
     assert targets == [(one.parent, ITEM_A)]
     assert unmatched == [stray]
     assert mixed == [flat]
+
+
+def test_sync_fallback_warns_once_naming_the_dropped_groups(stacks_home):
+    warnings = []
+    api.fetch_library(_FakeClient(bad_groups={"badge_types", "reviews"}), refresh=True, warn_cb=warnings.append)
+    (message,) = warnings
+    assert "badge_types, reviews" in message
+    assert all(g not in message for g in api.LIBRARY_GROUPS if g not in ("badge_types", "reviews"))
+
+
+def test_sync_without_a_refused_group_does_not_warn(stacks_home):
+    warnings = []
+    api.fetch_library(_FakeClient(), refresh=True, warn_cb=warnings.append)
+    assert warnings == []
