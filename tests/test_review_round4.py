@@ -101,17 +101,34 @@ def test_cli_rejects_a_path_like_profile(home):
     assert result.exit_code == 2 and "invalid profile name" in result.output
 
 
-def test_autherror_from_a_command_is_a_message(monkeypatch, capsys):
+def test_autherror_from_a_command_is_a_message(home, monkeypatch, capsys):
     import sys
 
     def boom(*a, **k):
         raise auth_mod.AuthError("couldn't open auth-default.json (wrong password?)")
 
-    monkeypatch.setattr(cli, "app", boom)
-    monkeypatch.setattr(sys, "argv", ["stacks"])
+    # Raise from inside a real command so the real Typer app's handling is used.
+    monkeypatch.setattr(cli, "open_session", boom)
+    monkeypatch.setattr(sys, "argv", ["stacks", "library", "sync"])
     with pytest.raises(SystemExit) as ei:
         cli.main()
     assert ei.value.code == 1
+    out = capsys.readouterr()
+    assert "wrong password" in out.out + out.err
+    assert "Traceback" not in out.out + out.err
+
+
+def test_invalid_profile_with_an_old_auth_file_says_what_to_rename(home):
+    (config.home_dir() / "auth-my account.json").write_text("{}")
+    with pytest.raises(ValueError) as ei:
+        config.set_profile("my account")
+    assert "rename" in str(ei.value) and "auth-my account.json" in str(ei.value)
+
+
+def test_invalid_profile_without_a_file_has_no_rename_hint(home):
+    with pytest.raises(ValueError) as ei:
+        config.set_profile("my account")
+    assert "rename" not in str(ei.value)
 
 
 def test_menu_run_selects_the_profile(home, monkeypatch):

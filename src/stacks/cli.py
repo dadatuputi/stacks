@@ -40,7 +40,7 @@ def root(ctx: typer.Context, profile: str = _profile_option):
     try:
         _config.set_profile(profile)
     except ValueError as e:
-        raise typer.BadParameter(str(e), param_hint="--profile")
+        raise typer.BadParameter(str(e), param_hint="--profile") from e
     if ctx.invoked_subcommand is None:
         from . import interactive
 
