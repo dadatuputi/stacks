@@ -441,21 +441,24 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
             files = {r.path: r.asin for r, _ in downloaded}
             by_asin_map = {item["asin"]: item for _, item in downloaded}
             entries = organizer.plan(by_asin_map, files, aliases)
-            organized = ops.apply_organize(entries, dest_path, pdf_cache_dir())
+            # --redownload: the fresh file replaces the organized copy, or
+            # it would stay loose beside it
+            organized = ops.apply_organize(entries, dest_path, pdf_cache_dir(), replace=not skip_existing)
         except Exception as e:  # noqa: BLE001 — the downloads themselves are done; say so and fail the run
             error(f"organizing failed: {plain(e)}")
             run.step_failures.append(f"organizing: {strip_control(e)}")
         else:
             done = f"organized {organized.organized} book(s)"
             if organized.failures:
-                error(f"{done}; couldn't write sidecars for {len(organized.failures)}")
+                error(f"{done}; {len(organized.failures)} failed")
             else:
                 success(done)
             for line in organized.log:
                 if line not in organized.problems:
                     console.print(literal(f"    {line}", style="dim"))
-            # a skipped book or a kept metadata.json is a warning; a sidecar
-            # that couldn't be written is a failure of the run
+            # a skipped book, a kept metadata.json or a missing cover/PDF is
+            # a warning; a book not placed or a sidecar that couldn't be
+            # written is a failure of the run
             for line in organized.problems:
                 warn(plain(line))
             run.step_failures += [f"organizing: {strip_control(line)}" for line in organized.failures]

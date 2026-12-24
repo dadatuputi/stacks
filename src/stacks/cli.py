@@ -187,7 +187,8 @@ def download(
     enrich: Optional[bool] = typer.Option(None, help="Stamp metadata + cover art after downloading.", show_default="settings.json, else on"),
     organize: Optional[bool] = typer.Option(None, help="Move into Author/Title folders after downloading.", show_default="settings.json, else off"),
     pdfs: Optional[bool] = typer.Option(None, help="Fetch companion PDFs where available.", show_default="settings.json, else on"),
-    redownload: bool = typer.Option(False, "--redownload", help="Download again even books already on disk, replacing the file in the download folder."),
+    redownload: bool = typer.Option(False, "--redownload", help="Download again even books already on disk, replacing the file in the download folder "
+                                    "(and, with --organize, its organized copy there)."),
     library: List[Path] = typer.Option(
         [], "--library", "-L",
         help="Another folder to check for books already on disk (repeatable). The download folder is always checked.",

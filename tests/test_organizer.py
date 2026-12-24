@@ -481,3 +481,86 @@ def test_skipped_count_and_problems():
            f"{organizer.FAILED}/z: couldn't write"]
     assert organizer.skipped_count(log) == 1
     assert organizer.problems(log) == [log[0], log[1], log[3]]
+
+
+def test_sidecar_targets_never_target_the_root_even_for_one_loose_book(tmp_path, monkeypatch):
+    root = tmp_path / "Audiobooks"
+    loose = _book_file(root / "a.m4b", "B00000000A")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B00000000A")
+    targets, unmatched, mixed = organizer.sidecar_targets(root, {"B00000000A": ITEM_A})
+    assert targets == [] and unmatched == [] and mixed == [root]
+    assert loose.exists() and not (root / "metadata.json").exists()
+
+
+def _two_books(tmp_path):
+    other = dict(MOSS_WITH_SUMMARY, asin="B000000002", title="Redwall")
+    srcs = {}
+    for item in (MOSS_WITH_SUMMARY, other):
+        p = _book(tmp_path / "in" / f"{item['title']}_{item['asin']}.m4b")
+        srcs[p] = item["asin"]
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY, other["asin"]: other}, srcs, {})
+    moss = next(e for e in entries if e.asin == MOSS_WITH_SUMMARY["asin"])
+    redwall = next(e for e in entries if e.asin == other["asin"])
+    return entries, moss, redwall
+
+
+def test_a_book_that_cant_be_placed_fails_and_the_run_goes_on(tmp_path):
+    """A plain file where a folder should be: mkdir raises. That used to
+    abort the run and lose the log of books already moved."""
+    entries, moss, redwall = _two_books(tmp_path)
+    lib = tmp_path / "lib"
+    _book(lib / moss.dir, b"a file, not a folder")
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+    failed = organizer.failures(log)
+    assert len(failed) == 1 and failed[0].startswith(organizer.UNPLACED) and moss.src.name in failed[0]
+    assert failed[0] in organizer.problems(log)
+    assert moss.src.exists()  # left where it was
+    assert (lib / redwall.dir / redwall.m4b_name).exists() and f"{redwall.dir}/{redwall.m4b_name}" in log
+    assert organizer.skipped_count(log) == 1
+
+
+def test_a_cover_or_pdf_that_cant_be_written_is_only_a_warning(tmp_path, monkeypatch):
+    entries, moss, redwall = _two_books(tmp_path)
+    pdfs = tmp_path / "pdfs"
+    _book(pdfs / f"{moss.asin}.pdf", b"%PDF-1")
+    lib = tmp_path / "lib"
+    _book(lib / moss.dir / moss.pdf_name / "in the way")  # a folder where the PDF goes
+
+    def no_cover(m4b, dest):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(organizer, "extract_cover", no_cover)
+    log = organizer.apply_plan(entries, lib, pdfs, write_cover=True, copy=False)
+    warned = [line for line in log if line.startswith(organizer.WARNED)]
+    assert len(warned) == 3  # moss's PDF, and both covers
+    assert organizer.failures(log) == [] and organizer.skipped_count(log) == 0
+    assert all(line in organizer.problems(log) for line in warned)
+    assert (lib / moss.dir / moss.m4b_name).exists() and _meta(lib / moss.dir)["title"] == "Mossflower"
+
+
+def test_replace_puts_a_fresh_download_over_the_organized_copy(tmp_path):
+    """download --redownload --organize left the fresh file loose at the
+    download root, beside the organized copy it was meant to replace."""
+    src = _book(tmp_path / "Mossflower.m4b", b"fresh")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = tmp_path / entries[0].dir
+    _book(folder / entries[0].m4b_name, b"old")
+    absmeta.write_sidecars(folder, MOSS_WITH_SUMMARY)
+
+    log = organizer.apply_plan(entries, tmp_path, None, write_cover=False, copy=False, replace=True)
+    assert (folder / entries[0].m4b_name).read_bytes() == b"fresh" and not src.exists()
+    assert log == [f"{entries[0].dir}/{entries[0].m4b_name} (replaced the copy already there)"]
+    assert [p.name for p in folder.iterdir() if p.name.endswith(".part")] == []
+
+
+def test_skip_line_says_what_happened_to_the_sidecars(tmp_path, monkeypatch):
+    src = _book(tmp_path / "in" / "Mossflower.m4b")
+    entries = organizer.plan({MOSS_WITH_SUMMARY["asin"]: MOSS_WITH_SUMMARY}, {src: MOSS_WITH_SUMMARY["asin"]}, {})
+    folder = tmp_path / "lib" / entries[0].dir
+    dest = _book(folder / entries[0].m4b_name)
+    (folder / "audible.json").write_text(json.dumps({"asin": MOSS_WITH_SUMMARY["asin"]}))
+    (folder / "metadata.json").write_text('{"title": "hand-edited"}')
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=True)
+    assert f"SKIP (exists, metadata kept): {dest}" in log
+    _failing_sidecars(monkeypatch, folder.name)
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=True)
+    assert f"SKIP (exists, metadata failed): {dest}" in log and organizer.failures(log)

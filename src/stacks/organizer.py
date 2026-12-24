@@ -139,7 +139,10 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
     Returns ``(targets, unmatched, mixed)``: ``(folder, item)`` pairs for
     folders whose .m4b files are all one known book; .m4b files with no ASIN
     match; and folders holding several different books, where one folder-wide
-    ``metadata.json`` would describe only whichever book was written last."""
+    ``metadata.json`` would describe only whichever book was written last.
+    ``root`` itself is never a target: a sidecar there would sit at the top
+    of the library, where Audiobookshelf reads it for no one book, so loose
+    books in it are reported with the mixed folders however many there are."""
     by_folder: dict[Path, set] = defaultdict(set)
     unmatched: list[Path] = []
     for m4b in sorted(Path(root).rglob("*.m4b")):
@@ -150,8 +153,9 @@ def sidecar_targets(root: Path, by_asin: dict) -> tuple[list[tuple[Path, dict]],
             by_folder[m4b.parent].add(asin)
         else:
             unmatched.append(m4b)
-    targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items()) if len(a) == 1]
-    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1]
+    top = Path(root)
+    targets = [(f, by_asin[next(iter(a))]) for f, a in sorted(by_folder.items()) if len(a) == 1 and f != top]
+    mixed = [f for f, a in sorted(by_folder.items()) if len(a) > 1 or f == top]
     return targets, unmatched, mixed
 
 
@@ -283,87 +287,129 @@ def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
 #: :func:`apply_plan` log prefixes the CLI and the menu show as warnings.
 SKIPPED = "SKIP (destination holds another book): "
 KEPT = "KEPT "
+#: An extra the book was placed without (its companion PDF, cover.jpg).
+WARNED = "WARN "
+#: Failures of the run. A book that couldn't be placed at all gets
+#: ``UNPLACED``, which starts with ``FAILED`` so it counts as one.
 FAILED = "ERROR "
+UNPLACED = FAILED + "(not organized) "
 
 
 def _os_error(e: OSError) -> str:
     return e.strerror or type(e).__name__
 
 
-def _sidecars(d: Path, item: dict, force: bool, log: list[str]) -> None:
-    """Write one folder's sidecars. A filesystem error (read-only share, full
-    disk, permissions) is logged and the run goes on to the next book."""
+def _sidecars(d: Path, item: dict, force: bool, log: list[str]) -> str:
+    """Write one folder's sidecars, and say how it went: ``"refreshed"``,
+    ``"kept"`` (an existing metadata.json stacks didn't write was left
+    alone) or ``"failed"``. A filesystem error (read-only share, full disk,
+    permissions) is logged and the run goes on to the next book."""
     try:
         result = absmeta.write_sidecars(d, item, force=force)
     except OSError as e:
         log.append(f"{FAILED}{d}: couldn't write metadata.json/audible.json ({_os_error(e)})")
-        return
+        return "failed"
     if result.metadata is None:
         log.append(f"{KEPT}{d / absmeta.ABS_FILENAME}: {result.kept}")
+        return "kept"
+    return "refreshed"
 
 
 def problems(log: list[str]) -> list[str]:
-    """The :func:`apply_plan` log lines worth a warning: books skipped, sidecars
-    kept, and sidecars that couldn't be written."""
-    return [line for line in log if line.startswith((SKIPPED, KEPT, FAILED))]
+    """The :func:`apply_plan` log lines worth a warning: books skipped or not
+    placed, sidecars kept or not written, extras that couldn't be written."""
+    return [line for line in log if line.startswith((SKIPPED, KEPT, WARNED, FAILED))]
 
 
 def failures(log: list[str]) -> list[str]:
-    """The :func:`apply_plan` log lines that are real failures (sidecars that
-    couldn't be written), as opposed to books skipped or sidecars kept."""
+    """The :func:`apply_plan` log lines that are real failures (a book that
+    couldn't be placed, sidecars that couldn't be written), as opposed to
+    books skipped, sidecars kept or a missing cover/PDF."""
     return [line for line in log if line.startswith(FAILED)]
 
 
 def skipped_count(log: list[str]) -> int:
     """Books :func:`apply_plan` left where they were (not organized)."""
-    return sum(line.startswith(SKIPPED) for line in log)
+    return sum(line.startswith((SKIPPED, UNPLACED)) for line in log)
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
-               force: bool = False) -> list[str]:
+               force: bool = False, replace: bool = False) -> list[str]:
     """Place each planned book and write its sidecars. ``force`` replaces a
     ``metadata.json`` that stacks did not write (see
-    :func:`absmeta.write_sidecars`)."""
+    :func:`absmeta.write_sidecars`). ``replace`` puts the source over a copy
+    of the same book already in place (``download --redownload``), instead
+    of leaving the source where it was.
+
+    A filesystem error for one book is logged and the run goes on, so the
+    log of books already moved is never lost: a book that couldn't be placed
+    is an ``UNPLACED`` failure, a PDF or cover that couldn't be written a
+    ``WARNED`` line."""
     log: list[str] = []
     for e in entries:
+        try:
+            _apply_one(e, out_root, pdf_dir, write_cover, copy, force, replace, log)
+        except OSError as err:
+            log.append(f"{UNPLACED}{out_root / e.dir / e.m4b_name}: couldn't {'copy' if copy else 'move'} "
+                       f"{e.src.name} there ({_os_error(err)})")
+    return log
+
+
+def _apply_one(e: PlanEntry, out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
+               force: bool, replace: bool, log: list[str]) -> None:
+    d = out_root / e.dir
+    dest = d / e.m4b_name
+    occupied, held = _held(d, dest)
+    if occupied and held != e.asin:
+        # The folder already holds a *different* edition (the plan only
+        # sees this batch), or a book that can't be identified: fall to
+        # the ASIN rung rather than put this book's sidecars beside it.
+        e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
         d = out_root / e.dir
         dest = d / e.m4b_name
         occupied, held = _held(d, dest)
         if occupied and held != e.asin:
-            # The folder already holds a *different* edition (the plan only
-            # sees this batch), or a book that can't be identified: fall to
-            # the ASIN rung rather than put this book's sidecars beside it.
-            e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
-            d = out_root / e.dir
-            dest = d / e.m4b_name
-            occupied, held = _held(d, dest)
-            if occupied and held != e.asin:
-                log.append(f"{SKIPPED}{dest}")
-                continue
-        d.mkdir(parents=True, exist_ok=True)
-        if os.path.lexists(dest):
+            log.append(f"{SKIPPED}{dest}")
+            return
+    d.mkdir(parents=True, exist_ok=True)
+    replaced = False
+    if os.path.lexists(dest):
+        if not replace or _same_file(e.src, dest):
             # The same book, already in place. Still refresh the sidecars:
             # this is what migrates a folder laid out by an older stacks,
             # whose metadata.json was a raw Audible dump that Audiobookshelf
             # read as authoritative (and empty).
-            _sidecars(d, e.item, force, log)
-            log.append(f"SKIP (exists, metadata refreshed): {dest}")
-            continue
-        _place(e.src, dest, copy)
+            how = _sidecars(d, e.item, force, log)
+            log.append(f"SKIP (exists, metadata {how}): {dest}")
+            return
+        replaced = True  # _place renames over it: the old copy is there until the new one is
+    _place(e.src, dest, copy)
 
-        if pdf_dir:
-            pdf = pdf_dir / f"{e.asin}.pdf"
-            if pdf.is_file():
+    if pdf_dir:
+        pdf = pdf_dir / f"{e.asin}.pdf"
+        if pdf.is_file():
+            try:
                 atomic_copy(pdf, d / e.pdf_name)
+            except OSError as err:
+                log.append(f"{WARNED}{d / e.pdf_name}: couldn't copy the companion PDF ({_os_error(err)})")
 
-        if write_cover:
+    if write_cover:
+        try:
             extract_cover(dest, d / "cover")
+        except OSError as err:
+            log.append(f"{WARNED}{d}: couldn't write the cover image ({_os_error(err)})")
 
-        # metadata.json in the Audiobookshelf schema + the raw product dump
-        # alongside it as audible.json (a name ABS ignores).
-        _sidecars(d, e.item, force, log)
-        log.append(f"{e.dir}/{e.m4b_name}")
-    return log
+    # metadata.json in the Audiobookshelf schema + the raw product dump
+    # alongside it as audible.json (a name ABS ignores).
+    _sidecars(d, e.item, force, log)
+    log.append(f"{e.dir}/{e.m4b_name}" + (" (replaced the copy already there)" if replaced else ""))
 
 
 def write_metadata(targets: list[tuple[Path, dict]],

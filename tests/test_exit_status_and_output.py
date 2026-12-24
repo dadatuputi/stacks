@@ -271,7 +271,7 @@ def test_login_success_line_shows_path_literally(monkeypatch, tmp_path):
 
 
 def _fake_apply_log(lines):
-    def apply_plan(entries, out, pdf_dir, write_cover, copy, force=False):
+    def apply_plan(entries, out, pdf_dir, write_cover, copy, force=False, replace=False):
         return list(lines)
     return apply_plan
 

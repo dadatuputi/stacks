@@ -220,8 +220,9 @@ def render_organize_plan(entries) -> None:
 
 
 def render_organize(result, out_root) -> None:
-    """Skipped books and kept sidecars are warnings; a sidecar that couldn't
-    be written is a failure, so the summary line is an error then."""
+    """Skipped books, kept sidecars and a missing cover/PDF are warnings; a
+    book that couldn't be placed or a sidecar that couldn't be written is a
+    failure, so the summary line is an error then."""
     for line in result.problems:
         warn(plain(line))
     (error if result.failures else success)(f"organized {result.organized} book(s) into {plain(out_root)}")
@@ -234,7 +235,8 @@ def render_metadata(result, root, kept_hint: str, enrich_hint: str) -> None:
     for folder, reason in result.failed:
         warn(f"couldn't write sidecars in {plain(folder)}: {plain(reason)}")
     if result.mixed:
-        warn(f"skipped {len(result.mixed)} folder(s) holding more than one book (organize them first): "
+        warn(f"skipped {len(result.mixed)} folder(s) holding more than one book, or loose books at the top "
+             f"of the folder you gave (organize them first): "
              f"{_names(result.mixed)}")
     render_unmatched_files(result.unmatched, enrich_hint)
     if not result.targets:

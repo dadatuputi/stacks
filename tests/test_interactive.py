@@ -338,3 +338,27 @@ def test_pdf_step_reports_fetched_missing_and_failed(monkeypatch, tmp_path):
         interactive.run_downloads(None, None, items, tmp_path, "high", 1, False, False, True, skip_existing=False)
     out = " ".join(cap.get().split())
     assert "1 fetched" in out and "1 book(s) have none" in out and "1 failed" in out and "Bad: HTTP 500" in out
+
+
+def test_redownload_with_organize_replaces_the_organized_copy(tmp_path, monkeypatch):
+    """The fresh file used to stay loose at the download root while organize
+    logged "SKIP (exists, metadata refreshed)" for the old organized copy."""
+    from stacks import organizer
+    entry = organizer.plan({GENRE_ITEM["asin"]: GENRE_ITEM}, {tmp_path / "x.m4b": GENRE_ITEM["asin"]}, {})[0]
+    organized = tmp_path / entry.dir / entry.m4b_name
+    organized.parent.mkdir(parents=True)
+    organized.write_bytes(b"old")
+    (organized.parent / "audible.json").write_text(json.dumps({"asin": GENRE_ITEM["asin"]}))
+    fresh = tmp_path / "Brian Jacques - Mossflower.m4b"
+
+    def fake_download_many(auth, client, items, dest, *, on_task_done, force, **kw):
+        assert force
+        fresh.write_bytes(b"fresh")
+        on_task_done(DownloadResult(asin=GENRE_ITEM["asin"], title=GENRE_ITEM["title"], path=fresh, ok=True))
+
+    monkeypatch.setattr(interactive.downloader, "download_many", fake_download_many)
+    monkeypatch.setattr(interactive, "pdf_cache_dir", lambda: tmp_path / "pdfs")
+    run = interactive.run_downloads(None, None, [GENRE_ITEM], tmp_path, "high", 1, False, True, False,
+                                    skip_existing=False)
+    assert run.ok, run.step_failures
+    assert organized.read_bytes() == b"fresh" and not fresh.exists()

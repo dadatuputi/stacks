@@ -123,8 +123,10 @@ class OrganizeResult:
 
 
 def apply_organize(entries: list[organizer.PlanEntry], out_root: Path, pdf_dir: Optional[Path], *,
-                   write_cover: bool = True, copy: bool = False, force: bool = False) -> OrganizeResult:
-    log = organizer.apply_plan(entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force)
+                   write_cover: bool = True, copy: bool = False, force: bool = False,
+                   replace: bool = False) -> OrganizeResult:
+    log = organizer.apply_plan(entries, out_root, pdf_dir, write_cover=write_cover, copy=copy, force=force,
+                               replace=replace)
     return OrganizeResult(entries, log)
 
 

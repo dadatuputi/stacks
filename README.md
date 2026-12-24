@@ -137,7 +137,9 @@ subfolder of the download folder, or under a folder passed with
 (read from the book folder's `audible.json`, the file's ASIN tag, or its
 filename). Books moved into `Author/Title/` folders are therefore not fetched
 again. `--redownload` turns the check off and replaces the existing file, for
-example to repair a broken download.
+example to repair a broken download. With `--organize`, the fresh file then
+replaces the organized copy in its `Author/Title/` folder of the download
+folder.
 
 `stacks auth login` won't replace an existing login for a profile, since that
 would leave the old device registered with Amazon. Run `stacks auth logout`
