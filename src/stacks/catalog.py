@@ -3,20 +3,13 @@ labels for pickers, and row formatting for tables."""
 
 from __future__ import annotations
 
-import json
-
-from . import config
+from . import api
 from .utils import human_duration, norm, release_date
 
 
 def load_cached_items() -> list[dict]:
-    p = config.library_cache_file()
-    if not p.exists():
-        return []
-    try:
-        return json.loads(p.read_text())["items"]
-    except (json.JSONDecodeError, KeyError, OSError):
-        return []
+    """The cached library's valid items; empty when there is no usable cache."""
+    return api.load_cached_library() or []
 
 
 def author_of(item: dict) -> str:

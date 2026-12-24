@@ -19,14 +19,14 @@ def test_ctrl_c_drops_the_queue(tmp_path, monkeypatch):
 
     def fake_one(auth, client, item, dest_dir, cancel=None, **kw):
         started.append(item["asin"])
-        if item["asin"] == "B0":
+        if item["asin"] == "B000000000":
             return downloader.DownloadResult(item["asin"], "t", None, True)
         gate.wait(2)  # a book still in flight
         return downloader.DownloadResult(item["asin"], "t", None, False, "cancelled" if cancel.is_set() else None)
 
     monkeypatch.setattr(downloader, "require_ffmpeg", lambda: None)
     monkeypatch.setattr(downloader, "download_one", fake_one)
-    items = [{"asin": f"B{i}", "title": f"T{i}"} for i in range(50)]
+    items = [{"asin": f"B{i:09d}", "title": f"T{i}"} for i in range(50)]
 
     def on_done(result):
         gate.set()
@@ -89,7 +89,11 @@ def test_long_non_latin_names_fit_the_filesystem():
 
 
 def test_names_that_already_fit_are_unchanged():
-    item = {"asin": "B1", "title": "Les Misérables — Édition intégrale " * 3, "authors": [{"name": "Victor Hugo"}]}
+    item = {
+        "asin": "B000000001",
+        "title": "Les Misérables — Édition intégrale " * 3,
+        "authors": [{"name": "Victor Hugo"}],
+    }
     assert downloader._dest_filename(item) == f"Victor Hugo - {sanitize(item['title'], 90)}.m4b"
 
 
@@ -144,3 +148,13 @@ def test_stale_scratch_is_removed_fresh_is_kept(tmp_path):
     os.utime(old, (past, past))
     downloader._clean_stale_scratch(tmp_path)
     assert not old.exists() and new.exists()
+
+
+@pytest.mark.parametrize("missing", ["ffmpeg", "ffprobe"])
+def test_a_batch_without_ffmpeg_or_ffprobe_fails_before_downloading(monkeypatch, tmp_path, missing):
+    """Every download is checked with ffprobe after the remux: without it,
+    each book used to fail only after its whole file had been fetched."""
+    monkeypatch.setattr(downloader.shutil, "which", lambda tool: None if tool == missing else f"/usr/bin/{tool}")
+    monkeypatch.setattr(downloader, "download_one", lambda *a, **k: pytest.fail("downloaded without " + missing))
+    with pytest.raises(downloader.DownloadError, match=f"{missing} is not on your PATH"):
+        downloader.download_many(None, None, [{"asin": "B000000001", "title": "T"}], tmp_path)

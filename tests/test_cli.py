@@ -19,7 +19,7 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
         '"auto_organize": true, "auto_enrich": false, "fetch_pdfs": false}'
     )
     monkeypatch.setattr(
-        catalog, "load_cached_items", lambda: [{"asin": "B1", "title": "One", "authors": [{"name": "A"}]}]
+        catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "One", "authors": [{"name": "A"}]}]
     )
 
     class _S:
@@ -34,7 +34,7 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
     monkeypatch.setattr(
         interactive, "run_downloads", lambda *a, **k: got.update(args=a, kw=k) or interactive.DownloadRun()
     )
-    result = CliRunner().invoke(cli.app, ["download", "B1"])
+    result = CliRunner().invoke(cli.app, ["download", "B000000001"])
     assert result.exit_code == 0, result.output
     _, _, _, dest, quality, workers, enrich, organize, pdfs = got["args"]
     assert dest == home / "Books" and dest.is_dir()
@@ -44,9 +44,9 @@ def test_download_uses_settings_defaults_and_expands_home(tmp_path, monkeypatch)
 def test_enrich_continues_past_a_file_that_fails(tmp_path, monkeypatch):
     for n in ("a", "b", "c"):
         (tmp_path / f"{n}.m4b").write_bytes(b"x")
-    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B1", "title": "T"}])
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [{"asin": "B000000001", "title": "T"}])
     monkeypatch.setattr(
-        matcher, "match_file", lambda f, a, t: matcher.MatchResult({"asin": "B1", "title": "T"}, "asin")
+        matcher, "match_file", lambda f, a, t: matcher.MatchResult({"asin": "B000000001", "title": "T"}, "asin")
     )
     stamped = []
 
@@ -101,14 +101,14 @@ def test_autherror_from_a_command_is_a_message(home, monkeypatch, capsys):
 def test_download_refuses_ambiguous_exact_titles(monkeypatch, tmp_path):
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
     items = [
-        {"asin": "B1", "title": "Dune", "authors": [{"name": "A"}]},
-        {"asin": "B2", "title": "Dune", "authors": [{"name": "A"}]},
+        {"asin": "B000000001", "title": "Dune", "authors": [{"name": "A"}]},
+        {"asin": "B000000002", "title": "Dune", "authors": [{"name": "A"}]},
     ]
     monkeypatch.setattr(catalog, "load_cached_items", lambda: items)
     monkeypatch.setattr(cli, "open_session", lambda profile: pytest.fail("should not reach a download"))
     result = CliRunner().invoke(cli.app, ["download", "dune", "--out", str(tmp_path / "o")])
     assert result.exit_code == 1
-    assert "no single exact one" in result.output and "B1" in result.output and "B2" in result.output
+    assert "no single exact one" in result.output and "B000000001" in result.output and "B000000002" in result.output
 
 
 MOSS_WITH_SUMMARY = {
@@ -327,3 +327,85 @@ def test_organize_defaults_to_src_library(monkeypatch, tmp_path):
     assert r.exit_code == 0, r.output
     assert got["out"] == src / "Library"
     assert "PATH/Library" in CliRunner().invoke(cli.app, ["organize", "--help"]).output
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        ({"profile": "default", "signed_in": False, "locked": True, "path": "/x", "error": "bad password"}, 1),
+        ({"profile": "default", "signed_in": True, "path": "/x", "name": "n", "locale": "us"}, 0),
+        ({"profile": "default", "signed_in": False, "path": "/x"}, 0),
+    ],
+)
+def test_auth_status_exits_one_when_the_login_cant_be_opened(monkeypatch, status, code):
+    monkeypatch.setattr(cli.auth_mod, "status", lambda profile: status)
+    assert CliRunner().invoke(cli.app, ["auth", "status"]).exit_code == code
+
+
+def test_enrich_help_says_files_are_edited_in_place():
+    out = " ".join(CliRunner().invoke(cli.app, ["enrich", "--help"]).output.split())
+    assert "edited in place" in out and "back up" in out
+
+
+def test_missing_ffprobe_is_a_clean_error_not_a_crash(monkeypatch, capsys):
+    import sys
+
+    from stacks import cli, downloader
+
+    def boom(*a, **k):
+        raise downloader.DownloadError("ffprobe not found on PATH")
+
+    monkeypatch.setattr(cli, "app", boom)
+    monkeypatch.setattr(sys, "argv", ["stacks"])
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    assert ei.value.code == 1
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert "ffprobe not found" in text and "unexpected error" not in text
+
+
+def test_cli_metadata_on_a_single_book_folder(tmp_path, monkeypatch):
+    """`stacks metadata Lib/Author/Author - Title` wrote nothing and exited 1."""
+    folder = _library(tmp_path, monkeypatch)
+    (folder / "metadata.json").unlink()
+    r = CliRunner().invoke(cli.app, ["metadata", str(folder)])
+    assert r.exit_code == 0, r.output
+    assert _meta(folder)["title"] == "Mossflower"
+
+
+def test_download_exits_one_cleanly_when_ffprobe_is_missing(tmp_path, monkeypatch, capsys):
+    """A real `stacks download`, only the network stubbed: download_many's
+    ffmpeg/ffprobe check refuses the batch, and main() turns that into a
+    message and exit 1, not a traceback."""
+    import shutil
+    import sys
+
+    from stacks import downloader
+
+    monkeypatch.setattr(catalog, "load_cached_items", _items)
+    monkeypatch.setattr(cli, "open_session", lambda profile: _Session())
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "ffprobe" else real_which(name, *a, **k))
+    monkeypatch.setattr(downloader, "download_one", lambda *a, **k: pytest.fail("a download was attempted"))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "stacks",
+            "download",
+            "B000000001",
+            "--out",
+            str(tmp_path / "out"),
+            "--no-enrich",
+            "--no-organize",
+            "--no-pdfs",
+        ],
+    )
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    assert ei.value.code == 1
+    out = capsys.readouterr()
+    text = " ".join((out.out + out.err).split())
+    assert "ffprobe" in text and "not on your PATH" in text
+    assert "unexpected error" not in text and "Traceback" not in text

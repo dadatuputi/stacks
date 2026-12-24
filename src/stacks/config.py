@@ -93,7 +93,7 @@ def cache_dir() -> Path:
     return d
 
 
-#: The profile whose per-account files (library, chapters)
+#: The profile whose per-account files (the library cache)
 #: are in use. Set once per run by the CLI from --profile.
 _active_profile = "default"
 
@@ -133,10 +133,6 @@ def library_cache_file() -> Path:
     return account_cache_dir() / "library.json"
 
 
-def chapters_cache_file() -> Path:
-    return account_cache_dir() / "chapters.json"
-
-
 def pdf_cache_dir() -> Path:
     d = cache_dir() / "pdfs"
     d.mkdir(parents=True, exist_ok=True)
@@ -157,8 +153,9 @@ class Quality(StrEnum):
 
 @dataclass
 class Settings:
-    """User preferences, persisted as JSON. Every field has a sane default,
-    so a fresh install works with zero configuration.
+    """User preferences, read from settings.json (stacks never writes it).
+    Every field has a sane default, so a fresh install works with zero
+    configuration.
 
     ``load`` never prints: problems with settings.json go into ``warnings``
     (not saved), and the caller shows them."""
@@ -171,8 +168,6 @@ class Settings:
     auto_enrich: bool = True  # stamp metadata right after download
     auto_organize: bool = False  # move into Author/Book folders right after
     fetch_pdfs: bool = True
-    cover_size: int = 2400
-    locale: str = "us"  # audible marketplace: us, uk, de, fr, ca, au, in, it, es, jp, br
     warnings: list = field(default_factory=list, repr=False, compare=False)
 
     @classmethod
@@ -221,6 +216,3 @@ class Settings:
             settings.quality = cls.quality
         settings.warnings = problems
         return settings
-
-    def save(self) -> None:
-        settings_file().write_text(json.dumps({f.name: getattr(self, f.name) for f in self._persisted()}, indent=2))

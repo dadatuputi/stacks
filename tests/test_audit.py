@@ -52,3 +52,27 @@ def test_audit_survives_odd_ffprobe_output(tmp_path, monkeypatch):
         assert "error" not in audit.inspect(f)
     monkeypatch.setattr(audit, "_ffprobe", lambda p: (_ for _ in ()).throw(RuntimeError("boom")))
     assert "boom" in audit.inspect(f)["error"]
+
+
+def test_a_file_named_like_an_option_is_probed_as_a_file(tmp_path, monkeypatch):
+    """Under a relative folder, ``-version.m4b`` reached ffprobe as
+    ``-version.m4b``, an option; and the audit's probe had no protocol
+    whitelist. All three probes now share one call that has both."""
+    calls = []
+
+    def run(cmd, *a, timeout=None, **k):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+    monkeypatch.chdir(tmp_path)
+    _book(tmp_path / "lib" / "-version.m4b")
+    monkeypatch.setattr(subprocess, "run", run)
+    audit.audit_dir(audit.Path("lib"))
+    from stacks import downloader
+
+    downloader._probe_audio(audit.Path("lib/-version.m4b"), "channels")
+    downloader._has_titled_chapters(audit.Path("lib/-version.m4b"))
+    assert len(calls) == 3
+    for cmd in calls:
+        assert cmd[0] == "ffprobe" and cmd[-1] == str(tmp_path / "lib" / "-version.m4b")
+        assert cmd[cmd.index("-protocol_whitelist") + 1] == "file"

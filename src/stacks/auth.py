@@ -84,7 +84,12 @@ def _approval_callback() -> None:
         title="Approval needed",
         style=THEME["warn"],
     )
-    questionary.press_any_key_to_continue("Press Enter once you've approved it...").ask()
+    # unsafe_ask: plain ask() returns None for a key press and for Ctrl-C
+    # alike, so a cancel would carry on with the login
+    try:
+        questionary.press_any_key_to_continue("Press Enter once you've approved it...").unsafe_ask()
+    except KeyboardInterrupt:
+        raise AuthError("login cancelled") from None
 
 
 def choose_file_password(prompt: str = "Choose a password to protect the local auth file: ", attempts: int = 3) -> str:

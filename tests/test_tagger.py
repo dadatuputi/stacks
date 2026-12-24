@@ -156,7 +156,7 @@ def test_leaving_a_series_clears_its_atoms(tmp_path):
         check=True,
     )
     item = {
-        "asin": "B1",
+        "asin": "B000000001",
         "title": "T",
         "subtitle": "Sub",
         "authors": [{"name": "A"}],
@@ -215,7 +215,7 @@ def test_force_covers_replaces_a_same_size_cover(tmp_path, monkeypatch, png):
     f.tags["covr"] = [MP4Cover(old, imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
     monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (new, (100, 100, MP4Cover.FORMAT_PNG)))
-    item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
+    item = {"asin": "B000000001", "title": "T", "authors": [{"name": "A"}]}
 
     tagger.stamp(book, item, tagger.TagOptions())
     assert bytes(MP4(book).tags["covr"][0]) == old
@@ -253,7 +253,7 @@ def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch, png):
     f.tags["covr"] = [MP4Cover(custom, imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
     monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (audible, (2400, 2400, MP4Cover.FORMAT_PNG)))
-    item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
+    item = {"asin": "B000000001", "title": "T", "authors": [{"name": "A"}]}
 
     changed = tagger.stamp(book, item, tagger.TagOptions(force=True))
     assert bytes(MP4(book).tags["covr"][0]) == custom

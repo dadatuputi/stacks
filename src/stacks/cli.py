@@ -17,7 +17,7 @@ from typing import Any
 import typer
 from rich.text import Text
 
-from . import __version__, api, auth as auth_mod, catalog, doctor as doctor_mod, ops, organizer, tagger
+from . import __version__, api, auth as auth_mod, catalog, doctor as doctor_mod, downloader, ops, organizer, tagger
 from .config import HomeDirError, Quality, Settings, auth_file, pdf_cache_dir
 from .session import open_session
 from .ui import (
@@ -146,7 +146,11 @@ def auth_import(
 
 @auth_app.command("status")
 def auth_status(ctx: typer.Context):
-    render_auth_status(auth_mod.status(ctx.obj["profile"]))
+    """Show the saved login. Exits 1 when it exists but can't be opened."""
+    status = auth_mod.status(ctx.obj["profile"])
+    render_auth_status(status)
+    if status.get("locked"):
+        raise typer.Exit(1)
 
 
 @auth_app.command("logout")
@@ -237,7 +241,10 @@ def download(
     redownload: bool = typer.Option(
         False,
         "--redownload",
-        help="Download again even books already on disk, replacing the file in the download folder.",
+        help="Download again even books already on disk, replacing the file in the download folder "
+        "(and, with --organize, its organized copy there, wherever it was filed, "
+        "if that file's ASIN tag or name is the book's; a copy that shares its folder "
+        "with another book, or a book filed more than once, is left alone with a WARN line).",
     ),
     library: list[Path] = typer.Option(
         [],
@@ -359,7 +366,10 @@ def enrich(
     force_covers: bool = typer.Option(False, help="Replace existing covers even if not smaller."),
     cover_size: int = typer.Option(2400, min=100, max=4000, help="Cover width to ask Audible for, in pixels."),
 ):
-    """Match local .m4b files to your Audible library and stamp full metadata."""
+    """Match local .m4b files to your Audible library and stamp full metadata.
+
+    Files are edited in place, and growing the tags can move the audio within
+    the file: back up books you have no other copy of first."""
     items = catalog.load_cached_items()
     if not items:
         error("no cached library — run `stacks library sync` first")
@@ -525,7 +535,7 @@ def doctor(
 def main() -> None:
     try:
         app(standalone_mode=True)
-    except (auth_mod.AuthError, HomeDirError) as e:
+    except (auth_mod.AuthError, HomeDirError, downloader.DownloadError) as e:
         # e.g. a mistyped auth-file password inside open_session: a message,
         # not a traceback
         error(plain(e))

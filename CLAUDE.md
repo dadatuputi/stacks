@@ -19,9 +19,9 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `config.py` | Paths under `~/.stacks` (or `$STACKS_HOME`), `Settings` dataclass. No network. |
 | `auth.py` | Interactive login wizard, auth-file import, status/logout. Wraps `audible.Authenticator`. |
 | `session.py` | One-liner context manager: load auth -> open `audible.Client`. |
-| `api.py` | Library fetch (paginated, cached), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
+| `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
 | `crypto.py` | AAXC voucher decrypt: a thin wrapper over `audible.aescipher.decrypt_voucher_from_licenserequest` that types its errors (`VoucherDecryptError`). |
-| `downloader.py` | Stream-download the encrypted file, ffmpeg decrypt+remux to `.m4b`, best-effort chapter injection, concurrent batch orchestration. |
+| `downloader.py` | Stream-download the encrypted file, ffmpeg decrypt+remux to `.m4b`, best-effort chapter injection, concurrent batch orchestration. `ffprobe()` is the one ffprobe call (audit uses it too). |
 | `tagger.py` | Stamps an Audible library `item` dict onto an `.m4b`'s MP4 atoms + cover art. Pure — no matching, no network beyond cover image fetch. |
 | `matcher.py` | Fuzzy-matches an arbitrary local `.m4b` back to a library item (ASIN tag → filename → title → title+duration → tokens/prefix+duration). Used by `enrich` for files that didn't come from `stacks download`. |
 | `organizer.py` | Folder-layout planning with narrator→year→ASIN disambiguation, author-alias clustering/suggestion. Writes the per-book sidecars via `absmeta`. |
@@ -33,6 +33,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `ui.py` | Rich theme, banner, table/progress-bar factories — all the "snazzy" visuals live here — plus the shared renderers for `ops.py` results and doctor checks. |
 | `interactive.py` | The menu-driven flow. Two functions (`pick_books`, `run_downloads`) are deliberately public because `cli.py`'s `download` command reuses them when invoked without explicit ASINs. |
 | `cli.py` | Typer app; every subcommand is a thin wrapper calling into the modules above. |
+| `utils.py` | Shared helpers: name normalization and `sanitize`, atomic file writes, `m4b_files` (the one way books are listed), `https_client` (the one https-only HTTP client), `INVISIBLE` (bidi/zero-width characters kept out of names and output). |
 
 `matcher.py`/`tagger.py`/`organizer.py`/`audit.py` are near-verbatim ports of
 four standalone scripts that were run against a real 262-book Audible
@@ -254,7 +255,9 @@ when touching `absmeta.py`:
 - ~~No `stacks doctor`/preflight command~~ — done. `stacks doctor` (and the
   🩺 menu entry) checks ffmpeg presence + **AAXC decrypt support** (probes
   `ffmpeg -h demuxer=mov` for `-audible_key`, the accurate signal — note the
-  standalone `aax` demuxer ffmpeg lists is CRI's unrelated format), ffprobe,
+  standalone `aax` demuxer ffmpeg lists is CRI's unrelated format; a build
+  without it is a `fail`), ffprobe (a `fail` too: `_verify_decodes` needs it,
+  and `require_ffmpeg` refuses a batch without it),
   auth file + the three device-identity fields the voucher key derives from,
   library-cache freshness, and download-dir writability/free space. `--online`
   adds a live single-item library call to confirm the token isn't expired.

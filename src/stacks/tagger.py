@@ -20,7 +20,7 @@ from PIL import Image
 
 from .absmeta import names
 from .api import BROWSER_UA
-from .utils import FF, mp4_tags, release_date, strip_audible, strip_html
+from .utils import FF, https_client, mp4_tags, release_date, strip_audible, strip_html
 
 #: Largest cover we will download. Audible's 2400 px JPEGs are well under
 #: 2 MB; anything near this is not a cover.
@@ -104,18 +104,12 @@ def _cover_candidates(item: dict, want: int) -> list[str]:
     return out
 
 
-def _https_only(request: httpx.Request) -> None:
-    # httpx runs request hooks for every hop, so this covers redirects too.
-    if request.url.scheme != "https":
-        raise httpx.UnsupportedProtocol(f"refusing non-https cover URL {request.url}", request=request)
-
-
 def _cover_client(timeout: float = 30, transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    return httpx.Client(
+    # a refused URL is an httpx error, which _best_cover skips like any other
+    return https_client(
+        httpx.UnsupportedProtocol,
         headers={"User-Agent": BROWSER_UA, "Accept-Encoding": "identity"},
-        follow_redirects=True,
         timeout=timeout,
-        event_hooks={"request": [_https_only]},
         transport=transport,
     )
 
