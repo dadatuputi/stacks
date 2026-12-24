@@ -644,7 +644,8 @@ def _menu_organize(settings: Settings) -> None:
     log = organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy, force=force)
     for line in organizer.problems(log):
         warn(plain(line))
-    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {plain(out_dir)}")
+    done = error if organizer.failures(log) else success
+    done(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {plain(out_dir)}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -682,7 +683,7 @@ def _menu_metadata(profile: str) -> None:
     if not targets:
         error(f"no matching .m4b files under {plain(root)}")
         return
-    success(f"wrote metadata.json + audible.json for {written} book(s)")
+    (error if failed else success)(f"wrote metadata.json + audible.json for {written} book(s)")
 
 
 # ------------------------------------------------------------------ pdfs

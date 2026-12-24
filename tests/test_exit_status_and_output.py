@@ -373,3 +373,25 @@ def test_main_prints_home_dir_error_cleanly(monkeypatch, capsys):
     assert e.value.code == 1
     out = " ".join(capsys.readouterr().out.split())
     assert "/x [b] belongs to another user" in out and "Traceback" not in out and "unexpected error" not in out
+
+
+def test_auth_logout_exits_1_when_the_login_is_kept(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from stacks import auth as auth_mod, cli, config
+
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path))
+    config.auth_file("default").write_text("{}")
+    monkeypatch.setattr(auth_mod, "logout", lambda profile, deregister=True: (False, "couldn't deregister [HTTP 503] — kept the auth file"))
+    result = CliRunner().invoke(cli.app, ["auth", "logout"])
+    assert result.exit_code == 1
+    assert "[HTTP 503]" in result.output
+
+
+def test_auth_logout_with_nothing_to_sign_out_of_exits_0(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from stacks import auth as auth_mod, cli
+
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path))
+    monkeypatch.setattr(auth_mod, "logout", lambda profile, deregister=True: (False, "not signed in"))
+    result = CliRunner().invoke(cli.app, ["auth", "logout"])
+    assert result.exit_code == 0

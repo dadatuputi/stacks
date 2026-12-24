@@ -137,8 +137,9 @@ example to repair a broken download.
 
 `stacks auth login` won't replace an existing login for a profile, since that
 would leave the old device registered with Amazon. Run `stacks auth logout`
-first (it deregisters the device, and removes the local file even if that
-fails), or use another `--profile`. The same applies to `stacks auth import`.
+first (it deregisters the device; if that fails for any reason other than an
+expired login it keeps the file and exits 1, and `--keep-device` just deletes
+it), or use another `--profile`. The same applies to `stacks auth import`.
 
 ### Exit status
 
@@ -151,6 +152,7 @@ in these cases:
 | `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
 | `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
 | `organize` | no file matched a book in the library; with `--apply`, a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `auth logout` | the device couldn't be deregistered (or the auth file couldn't be opened), so the auth file was kept; `--keep-device` just deletes it |
 | `metadata` | no `.m4b` file under the folder matched a book in the library; a book folder's sidecars couldn't be written |
 | `pdfs` | a companion PDF failed to download |
 | `audit` | the folder has no `.m4b` files |

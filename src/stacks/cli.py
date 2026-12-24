@@ -18,7 +18,7 @@ import typer
 from rich.text import Text
 
 from . import __version__, api, audit as audit_mod, auth as auth_mod, catalog, doctor as doctor_mod, matcher, organizer, tagger
-from .config import HomeDirError, Quality, Settings, pdf_cache_dir
+from .config import HomeDirError, Quality, Settings, auth_file, pdf_cache_dir
 from .session import open_session
 from .ui import (console, detail_line, error, info, literal, make_table, panel, plain, print_traceback, render_doctor, step_progress,
                  strip_control, success, warn)
@@ -123,8 +123,17 @@ def auth_logout(
     ctx: typer.Context,
     keep_device: bool = typer.Option(False, "--keep-device", help="Only delete the local file; leave the device registered with Amazon."),
 ):
-    removed, note = auth_mod.logout(ctx.obj["profile"], deregister=not keep_device)
-    (success if removed else info)(plain(note))
+    profile = ctx.obj["profile"]
+    removed, note = auth_mod.logout(profile, deregister=not keep_device)
+    if removed:
+        success(plain(note))
+    elif auth_file(profile).exists():
+        # The login was kept (deregistration failed, or the file couldn't be
+        # opened): the sign-out did not happen, so scripts must see a failure.
+        warn(plain(note))
+        raise typer.Exit(1)
+    else:
+        info(plain(note))
 
 
 @auth_app.command("deregister-all")
