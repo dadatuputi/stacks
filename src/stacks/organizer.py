@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +17,10 @@ from typing import Optional
 from mutagen.mp4 import MP4
 
 from . import absmeta
-from .utils import ASIN_IN_NAME, NAME_BYTES, fit_bytes, sanitize, same_person
+from .utils import (
+    ASIN_IN_NAME, NAME_BYTES, atomic_copy, atomic_write, fit_bytes, read_json,
+    release_date, sanitize, same_person, valid_asin, write_json,
+)
 
 FF = "com.apple.iTunes"
 
@@ -67,18 +69,37 @@ def load_aliases(path: Path) -> dict:
     return {}
 
 
-def file_asin(path: Path) -> Optional[str]:
+def write_suggested_aliases(path: Path, suggested: dict) -> Path:
+    """Write :func:`suggest_aliases`' output for review, atomically."""
+    return write_json(path, suggested)
+
+
+def tag_asin(path: Path) -> Optional[str]:
+    """The ASIN in the file's own freeform ASIN tag, if it is a valid one."""
     try:
         t = MP4(path).tags or {}
     except Exception:  # noqa: BLE001
-        t = {}
+        return None
     v = t.get(f"----:{FF}:ASIN")
-    if v:
-        raw = v[0]
-        return (raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)).strip()
-    if m := ASIN_IN_NAME.search(path.name):
-        return m.group(1)
-    return None
+    if not v:
+        return None
+    raw = v[0]
+    try:
+        text = raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
+    except UnicodeDecodeError:
+        return None
+    return valid_asin(text)
+
+
+def name_asin(path: Path) -> Optional[str]:
+    """An ASIN embedded in a stacks download's ``..._<ASIN>.m4b`` filename."""
+    m = ASIN_IN_NAME.search(path.name)
+    return m.group(1) if m else None
+
+
+def file_asin(path: Path) -> Optional[str]:
+    """ASIN from the file's tag, else from its filename."""
+    return tag_asin(path) or name_asin(path)
 
 
 def asins_on_disk(roots) -> dict[str, Path]:
@@ -86,9 +107,12 @@ def asins_on_disk(roots) -> dict[str, Path]:
     recursively), so a download can skip books that were since organized
     into ``Author/Title/`` folders under another name.
 
-    A book folder's ``audible.json`` sidecar is read first (cheap, and present
-    for anything ``stacks organize`` laid out); otherwise the file's ASIN tag,
-    then an ASIN in its filename. Unreadable files are ignored."""
+    The file's own ASIN tag wins; then its book folder's ``audible.json``
+    sidecar (present for anything ``stacks organize`` laid out, trusted only
+    in a one-book folder); then an ASIN in its filename. A sidecar describes
+    the folder, not the file — a file swapped in by hand keeps its own tag —
+    so it never overrides the tag. Invalid values and unreadable files are
+    ignored."""
     found: dict[str, Path] = {}
     seen_dirs: dict[Path, Optional[str]] = {}
     for root in roots:
@@ -101,19 +125,15 @@ def asins_on_disk(roots) -> dict[str, Path]:
             folder = m4b.parent
             if folder not in seen_dirs:
                 seen_dirs[folder] = _sidecar_asin(folder / "audible.json") if _only_book_in(folder) else None
-            asin = seen_dirs[folder] or file_asin(m4b)
+            asin = tag_asin(m4b) or seen_dirs[folder] or name_asin(m4b)
             if asin and asin not in found:
                 found[asin] = m4b
     return found
 
 
 def _sidecar_asin(path: Path) -> Optional[str]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    asin = data.get("asin") if isinstance(data, dict) else None
-    return asin.strip() if isinstance(asin, str) and asin.strip() else None
+    data = read_json(path)
+    return valid_asin(data.get("asin")) if isinstance(data, dict) else None
 
 
 def _only_book_in(folder: Path) -> bool:
@@ -183,13 +203,15 @@ def book_name(base: str, suffix: str = "") -> str:
 def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry]:
     entries: list[PlanEntry] = []
     for p, asin in files.items():
+        if not valid_asin(asin) or asin not in by_asin:
+            continue  # an ASIN names the [ASIN] folder rung: never let junk in
         it = by_asin[asin]
         raw_authors = [a["name"] for a in it.get("authors") or []]
         authors = [aliases.get(a, a) for a in raw_authors]
         author = sanitize(authors[0] if authors else "Unknown Author", 60)
         title = sanitize(it.get("title") or asin, 90)
         narrators = [n["name"] for n in it.get("narrators") or []]
-        year = ((it.get("publication_datetime") or it.get("issue_date") or it.get("release_date") or "")[:4])
+        year = release_date(it)[0] or ""
         entries.append(PlanEntry(src=p, asin=asin, item=it, author=author, title=title, narrators=narrators, year=year, base=f"{author} - {title}"))
 
     groups: dict[tuple, list[PlanEntry]] = defaultdict(list)
@@ -231,9 +253,7 @@ def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Optional[Path]:
         return None
     art = t["covr"][0]
     ext = ".png" if getattr(art, "imageformat", None) == 14 else ".jpg"
-    out = dest_no_ext.with_suffix(ext)
-    out.write_bytes(bytes(art))
-    return out
+    return atomic_write(dest_no_ext.with_suffix(ext), bytes(art))
 
 
 def _place(src: Path, dest: Path, copy: bool) -> None:
@@ -247,46 +267,82 @@ def _place(src: Path, dest: Path, copy: bool) -> None:
             return
         except OSError:
             pass  # cross-drive (EXDEV) or similar: copy via .part below
-    part = dest.with_name(dest.name + ".part")
-    shutil.copy2(str(src), str(part))
-    os.replace(part, dest)
+    # the .part is created exclusively (never through a planted symlink),
+    # fsynced, then renamed over dest
+    atomic_copy(src, dest, part=dest.name + ".part")
     if not copy:
         src.unlink()
 
 
-def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool) -> list[str]:
+def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
+    """``(occupied, asin)`` for a destination folder: whether it already holds
+    a book (the .m4b, or a sidecar naming one), and that book's ASIN if
+    known — from the file's tag or name, else the folder's ``audible.json``."""
+    occupied = os.path.lexists(dest)
+    asin = (file_asin(dest) if occupied else None) or _sidecar_asin(d / absmeta.RAW_FILENAME)
+    return occupied or asin is not None, asin
+
+
+def _sidecars(d: Path, item: dict, force: bool, log: list[str]) -> None:
+    result = absmeta.write_sidecars(d, item, force=force)
+    if result.metadata is None:
+        log.append(f"KEPT metadata.json ({result.kept}): {d / absmeta.ABS_FILENAME}")
+
+
+def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
+               force: bool = False) -> list[str]:
+    """Place each planned book and write its sidecars. ``force`` replaces a
+    ``metadata.json`` that stacks did not write (see
+    :func:`absmeta.write_sidecars`)."""
     log: list[str] = []
     for e in entries:
         d = out_root / e.dir
         dest = d / e.m4b_name
-        held = (file_asin(dest) if dest.exists() else None) or _sidecar_asin(d / "audible.json")
-        if held not in (None, e.asin):
+        occupied, held = _held(d, dest)
+        if occupied and held != e.asin:
             # The folder already holds a *different* edition (the plan only
-            # sees this batch): fall to the ASIN rung rather than overwrite
-            # that book's sidecars with this one's metadata.
+            # sees this batch), or a book that can't be identified: fall to
+            # the ASIN rung rather than put this book's sidecars beside it.
             e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
             d = out_root / e.dir
             dest = d / e.m4b_name
+            occupied, held = _held(d, dest)
+            if occupied and held != e.asin:
+                log.append(f"SKIP (destination holds another book): {dest}")
+                continue
         d.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            # Still refresh the sidecars: this is what migrates a folder laid
-            # out by an older stacks, whose metadata.json was a raw Audible
-            # dump that Audiobookshelf read as authoritative (and empty).
-            absmeta.write_sidecars(d, e.item)
+        if os.path.lexists(dest):
+            # The same book, already in place. Still refresh the sidecars:
+            # this is what migrates a folder laid out by an older stacks,
+            # whose metadata.json was a raw Audible dump that Audiobookshelf
+            # read as authoritative (and empty).
+            _sidecars(d, e.item, force, log)
             log.append(f"SKIP (exists, metadata refreshed): {dest}")
             continue
         _place(e.src, dest, copy)
 
         if pdf_dir:
             pdf = pdf_dir / f"{e.asin}.pdf"
-            if pdf.exists():
-                shutil.copy2(str(pdf), str(d / e.pdf_name))
+            if pdf.is_file():
+                atomic_copy(pdf, d / e.pdf_name)
 
         if write_cover:
             extract_cover(dest, d / "cover")
 
         # metadata.json in the Audiobookshelf schema + the raw product dump
         # alongside it as audible.json (a name ABS ignores).
-        absmeta.write_sidecars(d, e.item)
+        _sidecars(d, e.item, force, log)
         log.append(f"{e.dir}/{e.m4b_name}")
     return log
+
+
+def write_metadata(targets: list[tuple[Path, dict]], force: bool = False) -> tuple[int, list[Path]]:
+    """Write sidecars for :func:`sidecar_targets`' ``(folder, item)`` pairs.
+    Returns ``(written, kept)``: how many folders got sidecars, and the
+    ``metadata.json`` files left alone because stacks didn't write them
+    (``force`` replaces those too)."""
+    kept: list[Path] = []
+    for folder, item in targets:
+        if absmeta.write_sidecars(folder, item, force=force).metadata is None:
+            kept.append(folder / absmeta.ABS_FILENAME)
+    return len(targets), kept

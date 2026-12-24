@@ -94,18 +94,21 @@ def test_place_is_atomic_and_leaves_no_part(tmp_path, monkeypatch):
     # cross-drive: rename fails, the copy is interrupted part way
     monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
 
-    real_copy = shutil.copy2
+    from stacks import utils
 
-    def broken_copy(a, b):
-        open(b, "wb").write(b"bo")
+    real_copy = utils.shutil.copyfileobj
+
+    def broken_copy(a, b, *args):
+        b.write(b"bo")
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(organizer.shutil, "copy2", broken_copy)
+    monkeypatch.setattr(utils.shutil, "copyfileobj", broken_copy)
     with pytest.raises(KeyboardInterrupt):
         organizer._place(src, dest, copy=False)
     assert not dest.exists() and src.exists()  # a rerun will place it properly
+    assert not dest.with_name("Book.m4b.part").exists()  # the partial copy is cleaned up
 
-    monkeypatch.setattr(organizer.shutil, "copy2", real_copy)
+    monkeypatch.setattr(utils.shutil, "copyfileobj", real_copy)
     organizer._place(src, dest, copy=False)  # cross-drive path completes
     assert dest.read_bytes() == b"book" and not src.exists()
     assert not dest.with_name("Book.m4b.part").exists()
