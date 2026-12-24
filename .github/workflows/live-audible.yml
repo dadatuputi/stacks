@@ -13,7 +13,8 @@ name: Live Audible download
 #   and main as the only allowed branch) decide whether a run gets it.
 # - The token can read the repository and nothing else. Nothing is uploaded:
 #   no artifact, no cache, no release.
-# - The book is Ponzi Supernova (B06Y4G67WB), free and about 72 MB.
+# - The book is Ponzi Supernova (B06Y4G67WB), free and about 72 MB. The
+#   account must already have it in its library (a $0 order).
 #
 # Secrets, in Settings > Environments > live-audible:
 #   STACKS_AUTH_CI           the auth file's contents (JSON). Use a device
@@ -87,7 +88,7 @@ jobs:
           a.to_file(p, password=None, encryption=False)
           EOF
           fi
-          stacks doctor
+          stacks doctor --online
 
       - name: Download the book
         run: stacks download "$ASIN" --out "$OUT" --no-organize --no-pdfs --workers 1
@@ -104,6 +105,11 @@ jobs:
           fi
           f="${files[0]}"
           ffprobe -v error -show_entries stream=codec_name,channels,sample_rate:format=duration -of default=nw=1 "$f"
+          channels=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of csv=p=0 "$f")
+          if ! [ "$channels" -ge 1 ] 2>/dev/null || [ "$channels" -gt 2 ]; then
+            echo "::error title=Live Audible download::audio has '$channels' channels; a bad decrypt shows as many"
+            exit 1
+          fi
           errs=$(ffmpeg -nostdin -v error -xerror -i "$f" -f null - 2>&1) || { echo "$errs"; exit 1; }
           if [ -n "$errs" ]; then
             echo "$errs"
