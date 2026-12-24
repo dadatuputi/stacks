@@ -58,8 +58,9 @@ def test_rerun_without_force_keeps_hand_edits_but_migrates_owned_tags(book):
     t = MP4(book).tags
     assert t["\xa9nam"] == ["My Title"] and t["\xa9ART"] == ["Me"] and t["\xa9day"] == ["1999"]
     assert _ff(book, "PUBLISHER") == "Mine"
-    # stacks-owned: album, grouping and every series atom follow the library
-    assert t["\xa9alb"] == ["Mossflower"] and t["\xa9grp"] == ["Redwall Saga #3"]
+    # stacks-owned: grouping and every series atom follow the library; the
+    # album follows the kept title, so the two never disagree
+    assert t["\xa9alb"] == ["My Title"] and t["\xa9grp"] == ["Redwall Saga #3"]
     assert t["trkn"] == [(3, 0)] and t["\xa9mvn"] == ["Redwall Saga"] and t["\xa9mvi"] == [3]
     assert _ff(book, "SERIES") == "Redwall Saga" and _ff(book, "SERIES-PART") == "3"
     assert "title" not in changed and "publisher" not in changed
@@ -67,6 +68,7 @@ def test_rerun_without_force_keeps_hand_edits_but_migrates_owned_tags(book):
     tagger.stamp(book, moved, FORCE)
     t = MP4(book).tags
     assert t["\xa9nam"] == ["Mossflower"] and t["\xa9ART"] == ["Brian Jacques"]
+    assert t["\xa9alb"] == ["Mossflower"]
     assert _ff(book, "PUBLISHER") == "Recorded Books"
 
 

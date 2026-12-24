@@ -57,7 +57,7 @@ _SAFE_SEQUENCE = re.compile(r"^[^#\s]+$")
 #: Redwall (the 1986 novel) carries a 2003 recording date, and that is what ABS
 #: gets: it is the honest value for an audiobook library, but it is not the
 #: work's publication year and must not be presented as one.
-_DATE_KEYS = ("release_date", "issue_date", "publication_datetime")
+DATE_KEYS = ("release_date", "issue_date", "publication_datetime")
 
 #: Explicit, because "not unabridged" is not the same as "abridged".
 _ABRIDGED_BY_FORMAT = {"abridged": True, "unabridged": False, "original_recording": False}
@@ -103,7 +103,7 @@ def _bool(value: Any) -> Optional[bool]:
     return None
 
 
-def _names(entries: Any) -> list[str]:
+def names(entries: Any) -> list[str]:
     """``[{'name': 'Brian Jacques', 'asin': ...}, ...]`` -> ``['Brian Jacques']``.
     Flat strings are accepted too. Order-preserving dedupe."""
     out: list[str] = []
@@ -134,7 +134,7 @@ def _series(item: dict) -> list[str]:
 
 def _published(item: dict) -> tuple[Optional[str], Optional[str]]:
     """(publishedYear, publishedDate) — year is always a 4-char *string*."""
-    for key in _DATE_KEYS:
+    for key in DATE_KEYS:
         value = _text(item.get(key))
         if not value:
             continue
@@ -155,16 +155,16 @@ def _language(item: dict) -> Optional[str]:
 def _genres_and_tags(item: dict) -> tuple[list[str], list[str]]:
     """Flatten ``category_ladders[].ladder[].name`` in order, deduped: the
     first (broadest) category is the genre, the rest become tags."""
-    names: list[str] = []
+    found: list[str] = []
     for ladder in item.get("category_ladders") or []:
         rungs = ladder.get("ladder") if isinstance(ladder, dict) else None
         for rung in rungs or []:
             name = _text(rung.get("name") if isinstance(rung, dict) else rung)
-            if name and name not in names:
-                names.append(name)
-    if not names:
+            if name and name not in found:
+                found.append(name)
+    if not found:
         return [], []
-    return names[:1], names[1:]
+    return found[:1], found[1:]
 
 
 def _plain_text(raw: str) -> str:
@@ -276,8 +276,8 @@ def build_metadata(item: dict, chapters: Any = None) -> dict:
     meta = {
         "title": _text(item.get("title")),
         "subtitle": _text(item.get("subtitle")),
-        "authors": _names(item.get("authors")),
-        "narrators": _names(item.get("narrators")),
+        "authors": names(item.get("authors")),
+        "narrators": names(item.get("narrators")),
         "series": _series(item),
         "genres": genres,
         "tags": tags,

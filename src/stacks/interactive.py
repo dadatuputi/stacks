@@ -415,7 +415,7 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
     if do_enrich and downloaded:
         with step_progress("Stamping metadata") as p:
             t = p.add_task("tag", total=len(downloaded))
-            opts = tagger.TagOptions()
+            opts = tagger.TagOptions(force=True)
             for r, item in downloaded:
                 try:
                     tagger.stamp(r.path, item, opts)

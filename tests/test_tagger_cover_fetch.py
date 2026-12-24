@@ -40,8 +40,8 @@ def test_cover_fetch_follows_https_redirects_and_sends_the_browser_ua():
         return httpx.Response(200, content=_png(), headers={"Content-Type": "image/png; charset=binary"})
 
     with _client(handler) as c:
-        data, ctype = tagger._fetch(c, "https://m.media-amazon.com/old.png")
-    assert data == _png() and ctype == "image/png"
+        data = tagger._fetch(c, "https://m.media-amazon.com/old.png")
+    assert data == _png()
 
 
 def test_cover_fetch_caps_the_body(monkeypatch):
@@ -65,5 +65,20 @@ def test_best_cover_skips_refused_candidates(monkeypatch):
     real = tagger._cover_client
     monkeypatch.setattr(tagger, "_cover_client", lambda: real(transport=httpx.MockTransport(handler)))
     item = {"product_images": {"2400": "http://insecure.example/a.png", "500": "https://ok.example/b.png"}}
-    data, _, dims = tagger._best_cover(item, 2400)
+    data, dims = tagger._best_cover(item, 2400)
     assert dims == (500, 500)
+
+
+def test_best_cover_keeps_the_largest_candidate(monkeypatch):
+    # the keys Audible advertises need not match what is served
+    sizes = {"/small.png": 500, "/big.png": 300, "/mid.png": 1000}
+
+    def handler(request):
+        return httpx.Response(200, content=_png(sizes[request.url.path]))
+
+    real = tagger._cover_client
+    monkeypatch.setattr(tagger, "_cover_client", lambda: real(transport=httpx.MockTransport(handler)))
+    item = {"product_images": {"500": "https://ok.example/small.png", "1000": "https://ok.example/big.png",
+                               "700": "https://ok.example/mid.png"}}
+    data, dims = tagger._best_cover(item, 2400)
+    assert dims == (1000, 1000) and data == _png(1000)

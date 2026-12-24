@@ -28,6 +28,16 @@ DUR_TOLERANCE_MIN = 3.0
 DUR_TOLERANCE_FRAC = 0.05
 
 
+def runtimes_agree(library_min, file_min: float) -> bool:
+    """True when a library runtime is within max(DUR_TOLERANCE_MIN,
+    DUR_TOLERANCE_FRAC of the longer runtime) of the file's. A library
+    runtime that is missing, zero or not a number never agrees."""
+    if isinstance(library_min, bool) or not isinstance(library_min, (int, float)) or library_min <= 0:
+        return False
+    tolerance = max(DUR_TOLERANCE_MIN, DUR_TOLERANCE_FRAC * max(library_min, file_min))
+    return abs(library_min - file_min) <= tolerance
+
+
 @dataclass
 class MatchResult:
     item: Optional[dict]
@@ -85,14 +95,14 @@ def match(path: Path, tags, minutes: Optional[float], by_asin: dict, by_title: d
     if len(hits) == 1:
         rt = hits[0].get("runtime_length_min")
         if minutes is not None and isinstance(rt, (int, float)) and rt > 0:
-            if abs(rt - minutes) > max(DUR_TOLERANCE_MIN, DUR_TOLERANCE_FRAC * max(rt, minutes)):
+            if not runtimes_agree(rt, minutes):
                 # runtimes first: the enrich tables cut this reason at 40 chars
                 return MatchResult(None, f"runtime {minutes:.0f} min vs library {rt:.0f} min "
                                          f"(title matches {hits[0]['asin']})")
         return MatchResult(hits[0], "title")
 
     if minutes is not None:
-        close = [h for h in hits if h.get("runtime_length_min") and abs(h["runtime_length_min"] - minutes) <= DUR_TOLERANCE_MIN]
+        close = [h for h in hits if runtimes_agree(h.get("runtime_length_min"), minutes)]
         if len(close) == 1:
             return MatchResult(close[0], "title+duration")
     return MatchResult(None, f"ambiguous ({len(hits)} candidates: {', '.join(h['asin'] for h in hits)})")

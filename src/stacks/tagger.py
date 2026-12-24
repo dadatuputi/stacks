@@ -16,7 +16,7 @@ from typing import Optional
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
-from .absmeta import _DATE_KEYS, _names
+from .absmeta import DATE_KEYS, names
 from .api import BROWSER_UA
 from .utils import strip_audible, strip_html
 
@@ -113,7 +113,7 @@ def _cover_client(timeout: float = 30, transport: Optional[httpx.BaseTransport] 
     )
 
 
-def _fetch(client: httpx.Client, url: str) -> tuple[bytes, str]:
+def _fetch(client: httpx.Client, url: str) -> bytes:
     """GET an https cover URL, refusing anything over COVER_MAX_BYTES."""
     with client.stream("GET", url) as r:
         r.raise_for_status()
@@ -125,22 +125,22 @@ def _fetch(client: httpx.Client, url: str) -> tuple[bytes, str]:
             buf += chunk
             if len(buf) > COVER_MAX_BYTES:
                 raise ValueError("cover too large")
-        return bytes(buf), r.headers.get("content-type", "").split(";")[0].strip().lower()
+        return bytes(buf)
 
 
-def _best_cover(item: dict, want: int):
+def _best_cover(item: dict, want: int) -> Optional[tuple[bytes, tuple[int, int]]]:
     best = None
     with _cover_client() as client:
         for url in _cover_candidates(item, want):
             try:
-                data, ctype = _fetch(client, url)
+                data = _fetch(client, url)
             except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
                 continue
             dims = _image_size(data)
             if dims is None:
                 continue
-            if best is None or dims[0] > best[2][0]:
-                best = (data, ctype, dims)
+            if best is None or dims[0] > best[1][0]:
+                best = (data, dims)
             if dims[0] >= want:
                 break
     return best
@@ -193,10 +193,10 @@ def _genres(item: dict) -> list[str]:
     for lad in item.get("category_ladders") or []:
         if not isinstance(lad, dict):
             continue
-        names = [n["name"] for n in lad.get("ladder") or []
+        steps = [n["name"] for n in lad.get("ladder") or []
                  if isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"]]
-        if names:
-            out.append(" / ".join(names))
+        if steps:
+            out.append(" / ".join(steps))
     return out
 
 
@@ -212,27 +212,81 @@ def _is_stacks_rating(values) -> bool:
     return 0 <= rating <= 5
 
 
+_STACKS_GROUPING = re.compile(r".+ #\S+$")
+
+
+def _stacks_series(t, force: bool):
+    """Return ``ours(key)``: may a series atom (or anything else ``stamp``
+    drops) be removed from these tags?
+
+    With ``force`` everything may go. Without it a series atom goes only when
+    it holds what stacks would have written, judged from the tags as they
+    were before this stamp: a grouping in the ``Name #N`` form or equal to
+    the SERIES atom, a ©mvn equal to SERIES, and a trkn (n, 0) or ©mvi n
+    whose n is SERIES-PART. A SERIES/SERIES-PART pair counts as stacks' own
+    when the grouping or ©mvn repeats it. Keys that are not series atoms are
+    always removable (their callers decide)."""
+    def text(key):
+        v = t.get(key)
+        if not v:
+            return None
+        raw = v[0]
+        return (bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray, MP4FreeForm))
+                else str(raw)).strip()
+
+    name, part, grp = text(f"----:{FF}:SERIES"), text(f"----:{FF}:SERIES-PART"), text("\xa9grp")
+    number = int(part) if part and part.isascii() and part.isdigit() else None
+    pair = name is not None and (grp in (name, f"{name} #{part}" if part else name)
+                                 or text("\xa9mvn") == name)
+
+    def ours(key: str) -> bool:
+        if force:
+            return True
+        if key == "\xa9grp":
+            return bool(grp and (_STACKS_GROUPING.fullmatch(grp) or grp == name))
+        if key == "\xa9mvn":
+            return name is not None and text(key) == name
+        if key == "\xa9mvi":
+            return number is not None and t.get(key) == [number]
+        if key == "trkn":
+            return number is not None and t.get(key) == [(number, 0)]
+        if key in (f"----:{FF}:SERIES", f"----:{FF}:SERIES-PART"):
+            return pair
+        return True
+    return ours
+
+
 def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     """Write every tag we can derive from `item` onto the .m4b at `path`.
     Returns a list of human-readable change descriptions.
 
     Without ``opts.force`` only missing tags are filled in, so a user's hand
     edits survive a re-run. The exceptions are the tags stacks owns and must
-    migrate: the album, the grouping and the series atoms (trkn, ©mvn, ©mvi,
-    SERIES, SERIES-PART), plus removal of the legacy RATING atom."""
+    migrate: the ASIN (organize keys on it, so a stale one must be
+    corrected), the album, the grouping and the series atoms (trkn, ©mvn,
+    ©mvi, SERIES, SERIES-PART), plus removal of the legacy RATING atom.
+
+    The album is the title that ends up in the file: the kept ©nam when a
+    hand-edited title survives, the library title otherwise. So a library
+    retitle without ``--force`` changes neither, and the two never disagree.
+
+    When the book is no longer in a series, the series atoms are removed
+    only if stacks wrote them (see :func:`_stacks_series`); a grouping or
+    movement the user set by hand is kept unless ``opts.force``."""
     f = MP4(path)
     if f.tags is None:
         f.add_tags()
     t = f.tags
 
-    authors = _names(item.get("authors"))
-    narrators = _names(item.get("narrators"))
+    authors = names(item.get("authors"))
+    narrators = names(item.get("narrators"))
     series = _pick_series(item)
     summary = strip_html(item.get("publisher_summary"))
     changed: list[str] = []
     # Decide before stamping: only a file stacks stamped before carries both.
     legacy_rating = (f"----:{FF}:ASIN" in t and _LEGACY_RATING in t
                      and _is_stacks_rating(t[_LEGACY_RATING]))
+    ours = _stacks_series(t, opts.force)
 
     def setif(key, value, label=None, owned=False):
         if value in (None, "", []):
@@ -248,7 +302,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
             changed.append(key.lower())
 
     def drop(key, label):
-        if key in t:
+        if key in t and ours(key):
             del t[key]
             changed.append(f"-{label}")
 
@@ -265,19 +319,18 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     # iPods, most car stereos) group by album, so a series-name album merged
     # every book of a series into one "album". The series goes in the
     # grouping atom as "Name #N", the form Audiobookshelf writes and reads.
-    setif("\xa9alb", [clean_title], "album", owned=True)
+    setif("\xa9alb", [t["\xa9nam"][0] if t.get("\xa9nam") else clean_title], "album", owned=True)
     if grouping := _grouping(series):
         setif("\xa9grp", [grouping], "grouping", owned=True)
-    elif "\xa9grp" in t:
-        del t["\xa9grp"]  # the book is no longer in a series
-        changed.append("grouping")
+    else:
+        drop("\xa9grp", "grouping")  # the book is no longer in a series
     setif("\xa9wrt", ["; ".join(narrators)] if narrators else None, "narrator")
     setif("\xa9gen", [_genres(item)[0]] if _genres(item) else ["Audiobook"], "genre")
     setif("stik", [2], "mediakind")
     setif("pgap", True, "gapless")
 
-    # Same precedence as the metadata.json sidecar (absmeta._DATE_KEYS).
-    for key in _DATE_KEYS:
+    # Same precedence as the metadata.json sidecar (absmeta.DATE_KEYS).
+    for key in DATE_KEYS:
         if isinstance(d := item.get(key), str) and d.strip():
             setif("\xa9day", [d.strip()[:10]], "date")
             break
@@ -305,7 +358,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         setif("\xa9mvn", [name], "movement", owned=True)
         setif("\xa9mvi", [number], "movement-number", owned=True)
 
-    ff("ASIN", item["asin"])
+    ff("ASIN", item["asin"], owned=True)
     ff("NARRATOR", "; ".join(narrators))
     ff("PUBLISHER", item.get("publisher_name"))
     for key, value in (("SERIES", name), ("SERIES-PART", _seq(series))):
@@ -332,7 +385,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
         if got is None:
             changed.append("cover-UNAVAILABLE")
         else:
-            data, ctype, (w, h) = got
+            data, (w, h) = got
             # only --force-covers may swap in a cover that isn't larger;
             # --force is for text tags and must not downgrade custom art
             if existing and w <= existing[0] and not opts.force_covers:

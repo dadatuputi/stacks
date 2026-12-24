@@ -74,7 +74,7 @@ def test_force_keeps_a_larger_custom_cover(tmp_path, monkeypatch):
         f.add_tags()
     f.tags["covr"] = [MP4Cover(png(3000, b"custom"), imageformat=MP4Cover.FORMAT_PNG)]
     f.save()
-    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), "image/png", (2400, 2400)))
+    monkeypatch.setattr(tagger, "_best_cover", lambda item, want: (png(2400, b"audible"), (2400, 2400)))
     item = {"asin": "B1", "title": "T", "authors": [{"name": "A"}]}
 
     changed = tagger.stamp(book, item, tagger.TagOptions(force=True))
