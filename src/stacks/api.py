@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
-import os
 import re
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +22,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
-from .utils import is_asin
+from .utils import atomic_open, atomic_write, valid_asin
 
 LIBRARY_GROUPS = [
     "badge_types", "category_ladders", "claim_code_url", "contributors",
@@ -56,7 +54,7 @@ _HEX128 = re.compile(r"[0-9a-fA-F]{32}")
 def require_asin(asin: Any) -> str:
     """Refuse anything that isn't a plain ASIN before it goes into a URL path
     or a file name: library items come from the network or a cache file."""
-    if not is_asin(asin):
+    if not valid_asin(asin):
         raise ApiError(f"refusing an invalid ASIN: {str(asin)[:40]!r}")
     return asin
 
@@ -65,7 +63,7 @@ def valid_items(items: Any) -> list[dict]:
     """The library items that are dicts with a valid ASIN; the rest are dropped."""
     if not isinstance(items, list):
         return []
-    return [it for it in items if isinstance(it, dict) and is_asin(it.get("asin"))]
+    return [it for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
 
 
 def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
@@ -133,31 +131,8 @@ def fetch_library(client: audible.Client, refresh: bool = False, progress_cb=Non
             seen.add(it["asin"])
             out.append(it)
 
-    _write_atomic(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
+    atomic_write(cache, json.dumps({"items": out, "response_groups": groups}, indent=1, ensure_ascii=False))
     return out
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Write via a uniquely named sibling temp file, fsync, then rename, so
-    an interrupted write never leaves a truncated cache behind, two writers
-    never share a temp file, and a symlink at ``path`` is replaced rather
-    than followed."""
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
-                                     suffix=".tmp", delete=False) as f:
-        tmp = Path(f.name)
-        try:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        except BaseException:
-            f.close()
-            tmp.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 def fetch_chapters(client: audible.Client, asin: str, cache: Optional[dict] = None) -> dict:
@@ -189,7 +164,7 @@ def _load_chapters_cache() -> dict:
 
 
 def save_chapters_cache(cache: dict) -> None:
-    _write_atomic(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
+    atomic_write(config.chapters_cache_file(), json.dumps(cache, indent=1, ensure_ascii=False))
 
 
 # --------------------------------------------------------------- licensing
@@ -285,7 +260,7 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     (pre_purchase_docs) and others only to authenticated owners
     (post_purchase_docs, 403s without website cookies) — this tries the
     owner-gated route first since it's the superset."""
-    if not is_asin(item.get("asin")):
+    if not valid_asin(item.get("asin")):
         return False, "invalid ASIN"
     if dest.exists():
         return True, "already on disk"
@@ -317,7 +292,6 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
     candidates.append((str(pdf_url), None))
 
     last_err = "no candidates worked"
-    tmp = dest.with_suffix(".pdf.part")
     for url, jar in candidates:
         try:
             if httpx.URL(url).scheme != "https":
@@ -327,8 +301,11 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
                 r.raise_for_status()
                 if r.url.scheme != "https":
                     raise _PdfRefused(f"refusing a non-https redirect (host {host_of(r.url)})")
-                _stream_pdf(r, tmp)
-            tmp.replace(dest)
+                # atomic_open creates the .part with O_EXCL|O_NOFOLLOW, so a
+                # planted symlink is never written through, and removes it
+                # if the stream is refused or fails part-way.
+                with atomic_open(dest, part=dest.with_suffix(".pdf.part").name) as f:
+                    _stream_pdf(r, f)
             return True, "downloaded"
         except _PdfRefused as e:
             last_err = str(e)
@@ -339,8 +316,6 @@ def fetch_companion_pdf(auth: audible.Authenticator, item: dict, dest: Path) -> 
             last_err = describe_http_error(e, url)
         except OSError as e:
             last_err = f"couldn't write the PDF ({e.strerror or type(e).__name__})"
-        finally:
-            tmp.unlink(missing_ok=True)
     return False, last_err
 
 
@@ -359,8 +334,8 @@ def _require_https(request: httpx.Request) -> None:
         raise _PdfRefused(f"refusing a non-https redirect (host {request.url.host or '?'})")
 
 
-def _stream_pdf(r: httpx.Response, tmp: Path) -> None:
-    """Stream a PDF response to ``tmp``, refusing anything over
+def _stream_pdf(r: httpx.Response, f: Any) -> None:
+    """Stream a PDF response into the binary file ``f``, refusing anything over
     ``PDF_MAX_BYTES`` or not starting with ``%PDF-``."""
     host = host_of(r.url)
     length = r.headers.get("content-length", "")
@@ -368,16 +343,15 @@ def _stream_pdf(r: httpx.Response, tmp: Path) -> None:
         raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
     head = b""
     written = 0
-    with open(tmp, "wb") as f:
-        for chunk in r.iter_bytes(1 << 16):
-            if len(head) < 5:
-                head += chunk[: 5 - len(head)]
-                if len(head) == 5 and head != b"%PDF-":
-                    raise _PdfRefused(f"response from {host} wasn't a PDF")
-            written += len(chunk)
-            if written > PDF_MAX_BYTES:
-                raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
-            f.write(chunk)
+    for chunk in r.iter_bytes(1 << 16):
+        if len(head) < 5:
+            head += chunk[: 5 - len(head)]
+            if len(head) == 5 and head != b"%PDF-":
+                raise _PdfRefused(f"response from {host} wasn't a PDF")
+        written += len(chunk)
+        if written > PDF_MAX_BYTES:
+            raise _PdfRefused(f"PDF from {host} is larger than {PDF_MAX_BYTES >> 20} MB")
+        f.write(chunk)
     if head != b"%PDF-":
         raise _PdfRefused(f"response from {host} wasn't a PDF")
 

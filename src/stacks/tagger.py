@@ -17,9 +17,9 @@ from typing import Optional
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
-from .absmeta import DATE_KEYS, names
+from .absmeta import names
 from .api import BROWSER_UA
-from .utils import strip_audible, strip_html
+from .utils import release_date, strip_audible, strip_html
 
 FF = "com.apple.iTunes"
 
@@ -350,11 +350,9 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     setif("stik", [2], "mediakind")
     setif("pgap", True, "gapless")
 
-    # Same precedence as the metadata.json sidecar (absmeta.DATE_KEYS).
-    for key in DATE_KEYS:
-        if isinstance(d := item.get(key), str) and d.strip():
-            setif("\xa9day", [d.strip()[:10]], "date")
-            break
+    # utils.release_date: the same date the metadata.json sidecar carries.
+    if date := release_date(item)[1]:
+        setif("\xa9day", [date], "date")
 
     if summary:
         setif("desc", [summary[:255]], "desc")

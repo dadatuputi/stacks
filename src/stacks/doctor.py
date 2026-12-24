@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -130,12 +131,31 @@ def check_ffprobe(which: Callable[[str], Optional[str]] = shutil.which) -> Check
     return Check("ffprobe", "ok", f"found at {path}")
 
 
-def check_auth(profile: str, loader: Callable[[Path], object], path: Path) -> Check:
+def _detect_encryption(path: Path):
+    """audible's own probe: False (plain auth JSON), "json" (JSON-wrapped
+    encrypted), "bytes" (anything that isn't JSON — an encrypted file, but
+    equally a garbage one: the probe can't tell them apart), or None (JSON
+    that is neither an auth file nor an encrypted one). "unknown" if the probe
+    itself can't be imported (it lives in a private ``audible`` module that a
+    future release may move): the file may well be encrypted, so it is not
+    called damaged on that account."""
+    try:
+        from audible.aescipher import detect_file_encryption
+    except ImportError:
+        return "unknown"
+    return detect_file_encryption(path)
+
+
+def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
+               detect: Callable[[Path], object] = _detect_encryption) -> Check:
     """Verify a usable auth file exists for `profile`, offline.
 
     `loader` loads an Authenticator from a path WITHOUT prompting for a
-    password (so doctor never blocks on stdin). An encrypted file we can't
-    open is reported honestly as un-inspectable rather than failed."""
+    password (so doctor never blocks on stdin). When it fails, `detect`
+    (audible's ``detect_file_encryption``) tells a file that may be encrypted
+    — reported as un-inspectable — from a damaged one, which is a failure.
+    A non-JSON file counts as possibly encrypted: binary garbage looks the
+    same to the probe as real ciphertext."""
     if not path.exists():
         return Check(
             f"auth ({profile})", "fail", "no saved login",
@@ -144,9 +164,18 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path) -> Ch
     try:
         auth = loader(path)
     except Exception:  # noqa: BLE001 — any load failure means we can't inspect it here
+        try:
+            encryption = detect(path)
+        except Exception:  # noqa: BLE001 — unreadable, or JSON of the wrong shape
+            encryption = None
+        if encryption in ("json", "bytes", "unknown"):
+            return Check(
+                f"auth ({profile})", "warn", "present but encrypted (or not JSON) — can't verify device identity without its password",
+                hint="run `stacks auth status` (it will prompt) to confirm it's healthy",
+            )
         return Check(
-            f"auth ({profile})", "warn", "present but encrypted — can't verify device identity without its password",
-            hint="run `stacks auth status` (it will prompt) to confirm it's healthy",
+            f"auth ({profile})", "fail", "present but damaged — not a readable Audible auth file",
+            hint="re-run `stacks auth login`, or `stacks auth import <auth.txt>` from a good copy",
         )
 
     device_info = getattr(auth, "device_info", None) or {}
@@ -208,10 +237,10 @@ def check_download_dir(download_dir: str,
     # The folder itself if it exists, else the ancestor download will create
     # it under: an unmounted /Volumes/Drive/Audiobooks walks up to /Volumes,
     # which exists but can't be written.
-    probe = existing / ".stacks-write-test"
     try:
-        probe.touch()
-        probe.unlink()
+        # an anonymous temp file: nothing left behind, nothing to collide with
+        with tempfile.TemporaryFile(dir=existing):
+            pass
     except OSError:
         where = f"{target} is not writable" if existing == target else f"{target} can't be created under {existing}"
         return Check(

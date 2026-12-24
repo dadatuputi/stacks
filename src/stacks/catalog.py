@@ -4,8 +4,7 @@ labels for pickers, and row formatting for tables."""
 from __future__ import annotations
 
 from . import config
-from .absmeta import DATE_KEYS
-from .utils import human_duration, norm
+from .utils import human_duration, norm, release_date
 
 import json
 
@@ -38,12 +37,9 @@ def series_of(item: dict) -> str:
 
 
 def year_of(item: dict) -> str:
-    # Same precedence as the metadata.json sidecar (absmeta.DATE_KEYS), so
-    # the picker's year agrees with what Audiobookshelf shows.
-    for key in DATE_KEYS:
-        if isinstance(d := item.get(key), str) and d.strip():
-            return d.strip()[:4]
-    return ""
+    # utils.release_date is what the metadata.json sidecar and the folder
+    # names use, so the picker's year agrees with what Audiobookshelf shows.
+    return release_date(item)[0] or ""
 
 
 def runtime_of(item: dict) -> str:
