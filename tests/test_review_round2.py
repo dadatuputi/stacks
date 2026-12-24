@@ -160,7 +160,9 @@ def test_cookies_are_not_sent_over_plain_http(tmp_path, monkeypatch):
     real = httpx.Client
     monkeypatch.setattr(api.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     auth = types.SimpleNamespace(locale=types.SimpleNamespace(domain="com"), website_cookies={"session-token": "s"})
-    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B1", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
+    ok, _ = api.fetch_companion_pdf(auth, {"asin": "B000000001", "pdf_url": "https://cdn.example.net/b.pdf"}, tmp_path / "b.pdf")
     assert ok
     assert seen[0][1] == "session-token=s"
-    assert seen[1] == ("http://www.audible.com/legacy.pdf", None)
+    # the cleartext redirect is refused before it is sent; the public https copy is used
+    assert seen[1] == ("https://cdn.example.net/b.pdf", None)
+    assert len(seen) == 2
