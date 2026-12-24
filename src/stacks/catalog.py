@@ -4,6 +4,7 @@ labels for pickers, and row formatting for tables."""
 from __future__ import annotations
 
 from . import config
+from .absmeta import _DATE_KEYS
 from .utils import human_duration, norm
 
 import json
@@ -20,8 +21,11 @@ def load_cached_items() -> list[dict]:
 
 
 def author_of(item: dict) -> str:
-    authors = item.get("authors") or []
-    return authors[0]["name"] if authors else "Unknown"
+    # Library data is untrusted: an entry may lack a name or not be a dict.
+    for a in item.get("authors") or []:
+        if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip():
+            return a["name"]
+    return "Unknown"
 
 
 def series_of(item: dict) -> str:
@@ -34,8 +38,12 @@ def series_of(item: dict) -> str:
 
 
 def year_of(item: dict) -> str:
-    d = item.get("publication_datetime") or item.get("issue_date") or item.get("release_date") or ""
-    return d[:4]
+    # Same precedence as the metadata.json sidecar (absmeta._DATE_KEYS), so
+    # the picker's year agrees with what Audiobookshelf shows.
+    for key in _DATE_KEYS:
+        if isinstance(d := item.get(key), str) and d.strip():
+            return d.strip()[:4]
+    return ""
 
 
 def runtime_of(item: dict) -> str:
