@@ -215,9 +215,9 @@ def test_apply_plan_and_write_metadata_report_kept_files(tmp_path, monkeypatch):
     assert any(line.startswith("KEPT ") and "metadata.json" in line for line in log)
     assert _meta(folder) == {"title": "hand-edited"}
 
-    written, kept = organizer.write_metadata([(folder, MOSS)])
-    assert written == 1 and kept == [folder / "metadata.json"]
-    written, kept = organizer.write_metadata([(folder, MOSS)], force=True)
+    written, kept, failed = organizer.write_metadata([(folder, MOSS)])
+    assert written == 1 and kept == [folder / "metadata.json"] and failed == []
+    written, kept, failed = organizer.write_metadata([(folder, MOSS)], force=True)
     assert kept == [] and _meta(folder)["title"] == "Mossflower"
 
 

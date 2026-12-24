@@ -291,6 +291,19 @@ def _exclusive_tmp(path: Path, part: Optional[str]) -> tuple[int, Path]:
         return os.open(tmp, flags, 0o600), tmp
 
 
+def _keep_owner(fd: int, st: os.stat_result) -> None:
+    """Best effort: give the new file the owner and group of the file it
+    replaces, so stacks run as another user (root, a service account) doesn't
+    take over a library's sidecars. Only root can give a file away; anyone
+    else gets PermissionError for a different owner, and keeps their own."""
+    if not hasattr(os, "fchown"):
+        return
+    try:
+        os.fchown(fd, st.st_uid, st.st_gid)
+    except PermissionError:
+        pass
+
+
 @contextmanager
 def atomic_open(path: Path, *, part: Optional[str] = None, mode: Optional[int] = None) -> Iterator:
     """Write ``path`` atomically: yields a binary file in the same directory;
@@ -301,19 +314,22 @@ def atomic_open(path: Path, *, part: Optional[str] = None, mode: Optional[int] =
     file or the new one, never a truncated one. ``part`` names the temp file
     (default: a random hidden name). The file gets ``mode`` if given, else
     the mode the old regular file had, else 0o666 less the umask — what a
-    plain ``open()`` would have produced."""
+    plain ``open()`` would have produced. Replacing a regular file also tries
+    to keep its owner and group (see :func:`_keep_owner`)."""
     path = Path(path)
     fd, tmp = _exclusive_tmp(path, part)
     try:
         with os.fdopen(fd, "wb") as f:
             yield f
             f.flush()
-            if mode is None:
-                try:
-                    st = os.lstat(path)
-                    mode = stat.S_IMODE(st.st_mode) if stat.S_ISREG(st.st_mode) else None
-                except OSError:
-                    mode = None
+            try:
+                st = os.lstat(path)
+            except OSError:
+                st = None
+            if st is not None and stat.S_ISREG(st.st_mode):
+                if mode is None:
+                    mode = stat.S_IMODE(st.st_mode)
+                _keep_owner(f.fileno(), st)
             os.fchmod(f.fileno(), 0o666 & ~_UMASK if mode is None else mode)
             os.fsync(f.fileno())
         os.replace(tmp, path)

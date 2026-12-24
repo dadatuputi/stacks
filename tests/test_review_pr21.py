@@ -239,3 +239,128 @@ def test_chapter_cache_write_replaces_a_symlink_not_its_target(tmp_path, monkeyp
     api.save_chapters_cache({"B1": {"chapter_info": {}}})
     assert victim.read_text() == "precious"
     assert not cache.is_symlink() and json.loads(cache.read_text()) == {"B1": {"chapter_info": {}}}
+
+
+# --- 3. PR 21 non-blocking review notes --------------------------------------------
+
+def test_atomic_open_keeps_the_old_files_owner(tmp_path, monkeypatch):
+    target = tmp_path / "metadata.json"
+    target.write_text("old")
+    st = target.stat()
+    calls = []
+    monkeypatch.setattr(utils.os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)), raising=False)
+    utils.atomic_write(target, "new")
+    assert calls == [(st.st_uid, st.st_gid)] and target.read_text() == "new"
+
+
+def test_atomic_open_ignores_a_refused_chown(tmp_path, monkeypatch):
+    target = tmp_path / "metadata.json"
+    target.write_text("old")
+
+    def refuse(fd, uid, gid):
+        raise PermissionError("not root")
+
+    monkeypatch.setattr(utils.os, "fchown", refuse, raising=False)
+    utils.atomic_write(target, "new")
+    assert target.read_text() == "new"
+
+
+def test_atomic_open_does_not_chown_a_new_file(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(utils.os, "fchown", lambda *a: calls.append(a), raising=False)
+    utils.atomic_write(tmp_path / "fresh.json", "x")
+    assert calls == []
+
+
+def _failing_sidecars(monkeypatch, bad_folder_name):
+    real = absmeta.write_sidecars
+
+    def write(folder, item, force=False):
+        if folder.name == bad_folder_name:
+            raise PermissionError(13, "Permission denied")
+        return real(folder, item, force=force)
+
+    monkeypatch.setattr(absmeta, "write_sidecars", write)
+
+
+def test_write_metadata_reports_a_failed_folder_and_goes_on(tmp_path, monkeypatch):
+    bad, good = tmp_path / "bad", tmp_path / "good"
+    bad.mkdir()
+    good.mkdir()
+    _failing_sidecars(monkeypatch, "bad")
+    written, kept, failed = organizer.write_metadata([(bad, MOSS), (good, MOSS)])
+    assert written == 1 and kept == [] and failed == [(bad, "Permission denied")]
+    assert _meta(good)["title"] == "Mossflower"
+
+
+def test_apply_plan_reports_a_failed_folder_and_goes_on(tmp_path, monkeypatch):
+    other = dict(MOSS, asin="B000000002", title="Redwall")
+    srcs = {}
+    for item in (MOSS, other):
+        p = tmp_path / "in" / f"{item['title']}_{item['asin']}.m4b"
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(b"x")
+        srcs[p] = item["asin"]
+    entries = organizer.plan({MOSS["asin"]: MOSS, other["asin"]: other}, srcs, {})
+    moss = next(e for e in entries if e.asin == MOSS["asin"])
+    _failing_sidecars(monkeypatch, moss.dir.name)
+    log = organizer.apply_plan(entries, tmp_path / "lib", None, write_cover=False, copy=True)
+    errors = [line for line in log if line.startswith(organizer.FAILED)]
+    assert len(errors) == 1 and "Permission denied" in errors[0]
+    redwall = next(e for e in entries if e.asin == other["asin"])
+    assert _meta(tmp_path / "lib" / redwall.dir)["title"] == "Redwall"
+    assert errors[0] in organizer.problems(log)
+
+
+def test_cli_metadata_warns_about_a_failed_folder(tmp_path, monkeypatch):
+    folder = _library(tmp_path, monkeypatch)
+    _failing_sidecars(monkeypatch, folder.name)
+    r = CliRunner().invoke(cli.app, ["metadata", str(tmp_path / "lib")])
+    assert r.exit_code == 1, r.output
+    assert "couldn't write sidecars" in r.output and "Permission denied" in r.output
+
+
+def test_doctor_detect_falls_back_to_encrypted_when_audible_moves_the_probe(tmp_path, monkeypatch):
+    import builtins
+
+    from stacks import doctor
+
+    real_import = builtins.__import__
+
+    def no_aescipher(name, *a, **kw):
+        if name == "audible.aescipher":
+            raise ImportError("moved")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", no_aescipher)
+    path = tmp_path / "auth.json"
+    path.write_text("whatever")
+    assert doctor._detect_encryption(path) == "unknown"
+
+    def loader(_):
+        raise ValueError("can't load")
+
+    c = doctor.check_auth("default", loader, path)
+    assert c.status == "warn" and "encrypted" in c.detail
+
+
+def test_cli_organize_shows_skipped_books_and_does_not_count_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [MOSS])
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    (inbox / f"Mossflower_{MOSS['asin']}.m4b").write_bytes(b"x")
+    # both the book's folder and its [ASIN] fallback hold another book
+    monkeypatch.setattr(organizer, "_held", lambda d, dest: (True, None))
+    r = CliRunner().invoke(cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply",
+                                     "--copy", "--no-cover-file"])
+    assert r.exit_code == 0, r.output
+    assert "destination holds another book" in r.output
+    assert "organized 0 book(s)" in r.output
+
+
+def test_skipped_count_and_problems():
+    log = [f"{organizer.SKIPPED}/x/a.m4b", "KEPT /y/metadata.json: edited", "Author/Book/b.m4b",
+           f"{organizer.FAILED}/z: couldn't write"]
+    assert organizer.skipped_count(log) == 1
+    assert organizer.problems(log) == [log[0], log[1], log[3]]

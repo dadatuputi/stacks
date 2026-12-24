@@ -288,10 +288,37 @@ def _held(d: Path, dest: Path) -> tuple[bool, Optional[str]]:
     return occupied or asin is not None, asin
 
 
+#: :func:`apply_plan` log prefixes the CLI and the menu show as warnings.
+SKIPPED = "SKIP (destination holds another book): "
+KEPT = "KEPT "
+FAILED = "ERROR "
+
+
+def _os_error(e: OSError) -> str:
+    return e.strerror or type(e).__name__
+
+
 def _sidecars(d: Path, item: dict, force: bool, log: list[str]) -> None:
-    result = absmeta.write_sidecars(d, item, force=force)
+    """Write one folder's sidecars. A filesystem error (read-only share, full
+    disk, permissions) is logged and the run goes on to the next book."""
+    try:
+        result = absmeta.write_sidecars(d, item, force=force)
+    except OSError as e:
+        log.append(f"{FAILED}{d}: couldn't write metadata.json/audible.json ({_os_error(e)})")
+        return
     if result.metadata is None:
-        log.append(f"KEPT {d / absmeta.ABS_FILENAME}: {result.kept}")
+        log.append(f"{KEPT}{d / absmeta.ABS_FILENAME}: {result.kept}")
+
+
+def problems(log: list[str]) -> list[str]:
+    """The :func:`apply_plan` log lines worth a warning: books skipped, sidecars
+    kept, and sidecars that couldn't be written."""
+    return [line for line in log if line.startswith((SKIPPED, KEPT, FAILED))]
+
+
+def skipped_count(log: list[str]) -> int:
+    """Books :func:`apply_plan` left where they were (not organized)."""
+    return sum(line.startswith(SKIPPED) for line in log)
 
 
 def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path], write_cover: bool, copy: bool,
@@ -313,7 +340,7 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
             dest = d / e.m4b_name
             occupied, held = _held(d, dest)
             if occupied and held != e.asin:
-                log.append(f"SKIP (destination holds another book): {dest}")
+                log.append(f"{SKIPPED}{dest}")
                 continue
         d.mkdir(parents=True, exist_ok=True)
         if os.path.lexists(dest):
@@ -341,13 +368,21 @@ def apply_plan(entries: list[PlanEntry], out_root: Path, pdf_dir: Optional[Path]
     return log
 
 
-def write_metadata(targets: list[tuple[Path, dict]], force: bool = False) -> tuple[int, list[Path]]:
+def write_metadata(targets: list[tuple[Path, dict]],
+                   force: bool = False) -> tuple[int, list[Path], list[tuple[Path, str]]]:
     """Write sidecars for :func:`sidecar_targets`' ``(folder, item)`` pairs.
-    Returns ``(written, kept)``: how many folders got sidecars, and the
+    Returns ``(written, kept, failed)``: how many folders got sidecars, the
     ``metadata.json`` files left alone because stacks didn't write them
-    (``force`` replaces those too)."""
+    (``force`` replaces those too), and ``(folder, reason)`` for each folder
+    whose sidecars couldn't be written — one bad folder doesn't stop the run."""
     kept: list[Path] = []
+    failed: list[tuple[Path, str]] = []
     for folder, item in targets:
-        if absmeta.write_sidecars(folder, item, force=force).metadata is None:
+        try:
+            result = absmeta.write_sidecars(folder, item, force=force)
+        except OSError as e:
+            failed.append((folder, _os_error(e)))
+            continue
+        if result.metadata is None:
             kept.append(folder / absmeta.ABS_FILENAME)
-    return len(targets), kept
+    return len(targets) - len(failed), kept, failed

@@ -154,14 +154,26 @@ when touching `absmeta.py`:
   prompt) replace it. `audible.json` is stacks' own and always rewritten.
   All of these go through `utils.atomic_write` (temp file, fsync,
   `os.replace`), so a planted symlink is replaced, never written through.
-- Replace-by-rename has a cost: the new file gets the process's owner/group
-  (not the old file's), and the write needs write permission on the book
-  *directory*, not just the file. A library owned by another user (say, the
-  ABS container's) needs stacks to run as that user or with group write.
+- Replace-by-rename has a cost: the write needs write permission on the
+  book *directory*, not just the file, and the new file starts out owned by
+  the process. `atomic_open` copies the old file's mode and tries
+  `fchown` to its owner/group; that only succeeds as root (or for the same
+  owner), so otherwise the replaced file ends up owned by whoever ran
+  stacks. A library owned by another user (say, the ABS container's) needs
+  stacks to run as that user or with group write. A folder whose sidecars
+  can't be written (read-only, full disk) is reported and skipped; the rest
+  of the run goes on.
 - `organizer._held` also reads `asin` from an existing `metadata.json`, so a
   folder organized before 2026-08-27 (raw-dump `metadata.json`, no
   `audible.json`, an .m4b with neither ASIN tag nor `_ASIN` name) is matched
   and migrated instead of being copied again into an `[ASIN]` folder.
+- The flip side: a destination folder holding an .m4b that can't be
+  identified at all (no ASIN tag, no `_ASIN` in its name, and no
+  `audible.json`/`metadata.json` beside it) counts as another book, so the
+  new book goes to the `Title [ASIN]` folder instead of being written
+  beside it. If that folder is taken too, the book is skipped with
+  `SKIP (destination holds another book)`, which `organize` (CLI and menu)
+  prints as a warning and leaves out of the "organized N book(s)" count.
 
 ## Things a next pass might reasonably improve
 
@@ -169,6 +181,9 @@ when touching `absmeta.py`:
   returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
   as "possibly encrypted" (warn), not "damaged" (fail). The probe can't do
   better without the password; the message says "encrypted (or not JSON)".
+  The probe lives in audible's private `aescipher` module; if a future
+  audible moves it and the import fails, doctor gives the same warn rather
+  than calling the file damaged.
 
 - No CI secrets/mechanism for testing the live download path automatically
   (by nature — it needs a real Audible account). The GitHub Actions

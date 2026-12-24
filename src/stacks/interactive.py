@@ -440,9 +440,13 @@ def run_downloads(auth, client, items, dest_path, quality, workers, do_enrich, d
         by_asin_map = {item["asin"]: item for _, item in downloaded}
         entries = organizer.plan(by_asin_map, files, aliases)
         log = organizer.apply_plan(entries, dest_path, pdf_cache_dir(), write_cover=True, copy=False)
-        success(f"organized {len(entries)} book(s)")
+        problems = organizer.problems(log)
+        success(f"organized {len(entries) - organizer.skipped_count(log)} book(s)")
         for line in log:
-            console.print(f"    [dim]{line}[/dim]")
+            if line not in problems:
+                console.print(f"    [dim]{escape(line)}[/dim]")
+        for line in problems:
+            warn(escape(line))
 
 
 # ------------------------------------------------------------------ enrich
@@ -556,10 +560,9 @@ def _menu_organize(settings: Settings) -> None:
     copy = _confirm("Copy instead of move (uses ~2x disk, leaves originals in place)?", default=False)
     force = _confirm(_FORCE_PROMPT, default=False)
     log = organizer.apply_plan(entries, out_dir, pdf_cache_dir(), write_cover=True, copy=copy, force=force)
-    for line in log:
-        if line.startswith("KEPT "):
-            warn(escape(line))
-    success(f"organized {len(entries)} book(s) into {out_dir}")
+    for line in organizer.problems(log):
+        warn(escape(line))
+    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {out_dir}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -582,17 +585,19 @@ def _menu_metadata(profile: str) -> None:
 
     with console.status(f"Writing metadata.json + audible.json under {root}...", spinner="dots12"):
         targets, unmatched, mixed = organizer.sidecar_targets(root, by_asin)
-        written, kept = organizer.write_metadata(targets, force=force)
+        written, kept, failed = organizer.write_metadata(targets, force=force)
 
     if kept:
         warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
              "re-run and answer yes to replace them")
+    for folder, reason in failed:
+        warn(escape(f"couldn't write sidecars in {folder}: {reason}"))
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book — organize them first")
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match — enrich them first")
-    if not written:
+    if not targets:
         error(f"no matching .m4b files under {root}")
         return
     success(f"wrote metadata.json + audible.json for {written} book(s)")

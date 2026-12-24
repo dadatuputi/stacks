@@ -328,10 +328,9 @@ def organize(
         info("dry run — pass --apply to actually move files")
         return
     log = organizer.apply_plan(entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
-    for line in log:
-        if line.startswith("KEPT "):
-            warn(escape(line))
-    success(f"organized {len(entries)} book(s) into {out}")
+    for line in organizer.problems(log):
+        warn(escape(line))
+    success(f"organized {len(entries) - organizer.skipped_count(log)} book(s) into {out}")
 
 
 # ------------------------------------------------------------------ metadata
@@ -358,20 +357,24 @@ def metadata(
     by_asin = {i["asin"]: i for i in items}
 
     targets, unmatched, mixed = organizer.sidecar_targets(path, by_asin)
-    written, kept = organizer.write_metadata(targets, force=force)
+    written, kept, failed = organizer.write_metadata(targets, force=force)
     if kept:
         warn(f"{len(kept)} metadata.json file(s) differ from what stacks last wrote (edited in Audiobookshelf?) — kept; "
              "use --force to replace: " + escape(", ".join(str(f) for f in kept[:5])))
+    for folder, reason in failed:
+        warn(escape(f"couldn't write sidecars in {folder}: {reason}"))
 
     if mixed:
         warn(f"skipped {len(mixed)} folder(s) holding more than one book (organize them first): "
              + ", ".join(str(f) for f in mixed[:5]))
     if unmatched:
         warn(f"{len(unmatched)} file(s) have no ASIN match (run `stacks enrich` first): " + ", ".join(p.name for p in unmatched[:5]))
-    if not written:
+    if not targets:
         error(f"no matching .m4b files under {path}")
         raise typer.Exit(1)
     success(f"wrote metadata.json + audible.json for {written} book(s)")
+    if failed:
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------- pdfs

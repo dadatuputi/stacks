@@ -135,9 +135,14 @@ def _detect_encryption(path: Path):
     """audible's own probe: False (plain auth JSON), "json" (JSON-wrapped
     encrypted), "bytes" (anything that isn't JSON — an encrypted file, but
     equally a garbage one: the probe can't tell them apart), or None (JSON
-    that is neither an auth file nor an encrypted one)."""
-    from audible.aescipher import detect_file_encryption
-
+    that is neither an auth file nor an encrypted one). "unknown" if the probe
+    itself can't be imported (it lives in a private ``audible`` module that a
+    future release may move): the file may well be encrypted, so it is not
+    called damaged on that account."""
+    try:
+        from audible.aescipher import detect_file_encryption
+    except ImportError:
+        return "unknown"
     return detect_file_encryption(path)
 
 
@@ -163,7 +168,7 @@ def check_auth(profile: str, loader: Callable[[Path], object], path: Path,
             encryption = detect(path)
         except Exception:  # noqa: BLE001 — unreadable, or JSON of the wrong shape
             encryption = None
-        if encryption in ("json", "bytes"):
+        if encryption in ("json", "bytes", "unknown"):
             return Check(
                 f"auth ({profile})", "warn", "present but encrypted (or not JSON) — can't verify device identity without its password",
                 hint="run `stacks auth status` (it will prompt) to confirm it's healthy",
