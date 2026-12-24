@@ -8,6 +8,7 @@ list of tags written.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -215,15 +216,34 @@ def _is_stacks_rating(values) -> bool:
 _STACKS_GROUPING = re.compile(r".+ #\S+$")
 
 
+def _legacy_number(part: Optional[str]) -> Optional[int]:
+    """The trkn number stacks used to write for SERIES-PART ``part``: before
+    the series atoms were validated it stored ``int(float(sequence))``, so
+    "1.5" became 1 and "0.5" became 0. None when ``part`` is not a finite
+    number."""
+    try:
+        n = float(part) if part else None
+    except ValueError:
+        return None
+    return int(n) if n is not None and math.isfinite(n) else None
+
+
 def _stacks_series(t, force: bool):
     """Return ``ours(key)``: may a series atom (or anything else ``stamp``
     drops) be removed from these tags?
+
+    Why a heuristic instead of always owning the series atoms: stacks cannot
+    tell its own old values from a user's hand edits, and deleting a grouping
+    or movement someone set by hand (a reading order, a custom shelf) would
+    destroy work stacks has no way to restore. So it only removes what looks
+    exactly like its own output, and ``--force`` removes the rest.
 
     With ``force`` everything may go. Without it a series atom goes only when
     it holds what stacks would have written, judged from the tags as they
     were before this stamp: a grouping in the ``Name #N`` form or equal to
     the SERIES atom, a ©mvn equal to SERIES, and a trkn (n, 0) or ©mvi n
-    whose n is SERIES-PART. A SERIES/SERIES-PART pair counts as stacks' own
+    whose n is SERIES-PART (or the trkn older stacks wrote for a fractional
+    SERIES-PART, see :func:`_legacy_number`). A SERIES/SERIES-PART pair counts as stacks' own
     when the grouping or ©mvn repeats it. Keys that are not series atoms are
     always removable (their callers decide)."""
     def text(key):
@@ -249,7 +269,8 @@ def _stacks_series(t, force: bool):
         if key == "\xa9mvi":
             return number is not None and t.get(key) == [number]
         if key == "trkn":
-            return number is not None and t.get(key) == [(number, 0)]
+            legacy = _legacy_number(part)
+            return any(n is not None and t.get(key) == [(n, 0)] for n in (number, legacy))
         if key in (f"----:{FF}:SERIES", f"----:{FF}:SERIES-PART"):
             return pair
         return True
@@ -319,7 +340,7 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     # iPods, most car stereos) group by album, so a series-name album merged
     # every book of a series into one "album". The series goes in the
     # grouping atom as "Name #N", the form Audiobookshelf writes and reads.
-    setif("\xa9alb", [t["\xa9nam"][0] if t.get("\xa9nam") else clean_title], "album", owned=True)
+    setif("\xa9alb", [(t.get("\xa9nam") or [""])[0] or clean_title], "album", owned=True)
     if grouping := _grouping(series):
         setif("\xa9grp", [grouping], "grouping", owned=True)
     else:

@@ -462,20 +462,21 @@ def _menu_enrich(settings: Settings) -> None:
         warn("no cached library — run 'Refresh library cache' first")
         return
 
+    force = bool(_confirm("Overwrite tags you've edited? (like --force)", default=False))
     dry_run = _confirm("Dry run first (show what would change, write nothing)?", default=True)
-    _run_enrich(d, items, dry_run)
+    _run_enrich(d, items, dry_run, force)
     if dry_run and _confirm("Apply for real now?", default=False):
-        _run_enrich(d, items, False)
+        _run_enrich(d, items, False, force)
 
 
-def _run_enrich(directory: Path, items: list[dict], dry_run: bool) -> None:
+def _run_enrich(directory: Path, items: list[dict], dry_run: bool, force: bool = False) -> None:
     by_asin, by_title = matcher.build_index(items)
     files = sorted(directory.glob("*.m4b"))
     if not files:
         warn(f"no .m4b files in {directory}")
         return
 
-    opts = tagger.TagOptions(dry_run=dry_run)
+    opts = tagger.TagOptions(dry_run=dry_run, force=force)
     failed: list = []
     matched, unmatched = 0, []
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])

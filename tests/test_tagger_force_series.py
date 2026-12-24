@@ -121,6 +121,38 @@ def test_movement_atoms_written_and_removed_with_the_series(book):
     assert "-movement" in changed and "-movement-number" in changed
 
 
+@needs_ffmpeg
+@pytest.mark.parametrize("seq, legacy", [("1.5", 1), ("0.5", 0)])
+@pytest.mark.parametrize("still_in_series", [True, False])
+def test_legacy_fractional_trkn_is_removed_without_force(book, seq, legacy, still_in_series):
+    # Older stacks wrote trkn = int(float(sequence)), so "1.5" became (1, 0).
+    _edit(book, **{"trkn": [(legacy, 0)], "\xa9grp": [f"Redwall #{seq}"],
+                   f"----:{FF}:SERIES": [MP4FreeForm(b"Redwall")],
+                   f"----:{FF}:SERIES-PART": [MP4FreeForm(seq.encode())]})
+    series = [{"title": "Redwall", "sequence": seq}] if still_in_series else []
+    changed = tagger.stamp(book, dict(ITEM, series=series), NO_COVERS)
+    t = MP4(book).tags
+    assert "trkn" not in t and "-tracknum" in changed
+    if still_in_series:
+        assert t["\xa9grp"] == [f"Redwall #{seq}"] and _ff(book, "SERIES-PART") == seq
+    else:
+        assert "\xa9grp" not in t and _ff(book, "SERIES-PART") is None
+
+
+@needs_ffmpeg
+def test_a_hand_set_trkn_beside_a_fractional_part_is_kept(book):
+    _edit(book, **{"trkn": [(7, 0)], f"----:{FF}:SERIES-PART": [MP4FreeForm(b"1.5")]})
+    tagger.stamp(book, dict(ITEM, series=[]), NO_COVERS)
+    assert MP4(book).tags["trkn"] == [(7, 0)]
+
+
+@needs_ffmpeg
+def test_an_empty_title_tag_does_not_blank_the_album(book):
+    _edit(book, **{"\xa9nam": [""]})
+    tagger.stamp(book, ITEM, NO_COVERS)
+    assert MP4(book).tags["\xa9alb"] == ["Mossflower"]
+
+
 # --- 7. date precedence ---------------------------------------------------------
 
 @needs_ffmpeg
