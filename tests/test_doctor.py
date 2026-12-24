@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 from stacks import doctor
 from stacks.doctor import Check
@@ -186,3 +188,73 @@ def test_check_online_failure_reports_fail():
     c = doctor.check_online(lambda: _Boom())
     assert c.status == "fail"
     assert "token expired" in c.detail
+
+
+def test_doctor_fails_when_missing_dir_cannot_be_created(tmp_path, monkeypatch):
+    volumes = tmp_path / "Volumes"
+    volumes.mkdir()
+    real_tmp = doctor.tempfile.TemporaryFile
+
+    def temporary_file(*a, dir=None, **k):
+        if Path(dir) == volumes:
+            raise PermissionError(13, "Permission denied")
+        return real_tmp(*a, dir=dir, **k)
+
+    monkeypatch.setattr(doctor.tempfile, "TemporaryFile", temporary_file)
+    c = doctor.check_download_dir(str(volumes / "Drive" / "Audiobooks"))
+    assert c.status == "fail" and "can't be created" in c.detail
+
+    ok = doctor.check_download_dir(str(tmp_path / "fresh" / "Audiobooks"))
+    assert ok.status in ("ok", "warn")
+
+
+def _fail_loader(_):
+    raise ValueError("can't load")
+
+
+def test_doctor_tells_encrypted_from_damaged_auth(tmp_path):
+    from audible.aescipher import detect_file_encryption  # the real probe exists
+
+    path = tmp_path / "auth.json"
+    path.write_text(json.dumps({"ciphertext": "x", "salt": "y", "iv": "z"}))
+    assert detect_file_encryption(path) == "json"
+    assert doctor.check_auth("p", _fail_loader, path).status == "warn"
+
+    # any non-JSON file reads as "bytes" (possibly encrypted): the probe
+    # can't tell ciphertext from garbage, so both are a warn, not a fail
+    path.write_bytes(b"\x93\x00\xffnot-json")
+    assert detect_file_encryption(path) == "bytes"
+    assert doctor.check_auth("p", _fail_loader, path).status == "warn"
+
+    for damaged in ("{}", "[1, 2]", "5", json.dumps({"adp_token": "x"})):
+        path.write_text(damaged)
+        c = doctor.check_auth("p", _fail_loader, path)
+        assert c.status == "fail" and "damaged" in c.detail, damaged
+
+
+def test_doctor_write_probe_leaves_nothing_behind(tmp_path):
+    c = doctor.check_download_dir(str(tmp_path), disk_usage=lambda _: type("U", (), {"free": 50 * 1024**3})())
+    assert c.status == "ok" and os.listdir(tmp_path) == []
+
+
+def test_doctor_detect_falls_back_to_encrypted_when_audible_moves_the_probe(tmp_path, monkeypatch):
+    import builtins
+
+
+    real_import = builtins.__import__
+
+    def no_aescipher(name, *a, **kw):
+        if name == "audible.aescipher":
+            raise ImportError("moved")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", no_aescipher)
+    path = tmp_path / "auth.json"
+    path.write_text("whatever")
+    assert doctor._detect_encryption(path) == "unknown"
+
+    def loader(_):
+        raise ValueError("can't load")
+
+    c = doctor.check_auth("default", loader, path)
+    assert c.status == "warn" and "encrypted" in c.detail

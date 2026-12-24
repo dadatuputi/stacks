@@ -1,4 +1,10 @@
-from stacks.utils import human_duration, human_size, norm, same_person, sanitize, strip_audible
+import os
+import stat
+
+import pytest
+
+from stacks import utils
+from stacks.utils import human_duration, human_size, norm, same_person, sanitize, strip_audible, strip_html
 
 
 def test_norm_strips_accents_punctuation_and_unabridged():
@@ -37,3 +43,124 @@ def test_human_size_and_duration():
     assert human_duration(3661) == "1h 1m"
     assert human_duration(90) == "1m 30s"
     assert human_duration(45) == "45s"
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("Tom &amp;amp; Jerry &lt;p&gt;chase&lt;/p&gt;", "Tom & Jerry chase"),
+    ("Proves that a &lt; b and c &gt; d always.", "Proves that a < b and c > d always."),
+    ("<p>One</p><p>Two</p>", "One\nTwo"),
+    ("Arrows &lt;&lt; and &gt;&gt; stay", "Arrows << and >> stay"),
+    ('<a href="x">link</a> text<br/>next', "link text\nnext"),
+])
+def test_strip_html(raw, expected):
+    assert strip_html(raw) == expected
+
+
+def test_atomic_write_keeps_old_file_on_failure_and_leaves_no_temp(tmp_path):
+    target = tmp_path / "f.json"
+    target.write_text("old")
+    with pytest.raises(RuntimeError):
+        with utils.atomic_open(target) as f:
+            f.write(b"half")
+            raise RuntimeError
+    assert target.read_text() == "old"
+    assert os.listdir(tmp_path) == ["f.json"]
+
+
+def test_atomic_write_mode_matches_a_plain_open(tmp_path):
+    utils.atomic_write(tmp_path / "new", "x")
+    plain = tmp_path / "plain"
+    plain.write_text("x")
+    assert stat.S_IMODE((tmp_path / "new").stat().st_mode) == stat.S_IMODE(plain.stat().st_mode)
+    os.chmod(plain, 0o640)
+    utils.atomic_write(plain, "y")
+    assert stat.S_IMODE(plain.stat().st_mode) == 0o640  # an existing file keeps its mode
+
+
+def test_release_date_precedence_and_year_shape():
+    assert utils.release_date({"release_date": "2004-10-29", "publication_datetime": "1999-01-01T00:00:00Z"}) == ("2004", "2004-10-29")
+    assert utils.release_date({"issue_date": "", "publication_datetime": "2003-05-01T08:00:00Z"}) == ("2003", "2003-05-01")
+    assert utils.release_date({"release_date": "2003"}) == ("2003", "2003")
+    assert utils.release_date({"release_date": "../.."}) == (None, "../..")
+    assert utils.release_date({"release_date": "20031"}) == (None, "20031")
+    assert utils.release_date({"release_date": 2003}) == ("2003", "2003")
+    assert utils.release_date({}) == (None, None)
+
+
+def test_sanitize_drops_control_and_format_characters():
+    assert utils.sanitize("Evil\u202eKOOB") == "EvilKOOB"
+    assert utils.sanitize("Zero\u200bWidth\ufeff") == "ZeroWidth"
+    assert utils.sanitize("Del\x7fete\x85") == "Delete"
+    assert utils.sanitize("Tab\there") == "Tab here"  # whitespace still collapses, as before
+
+
+def _old_sanitize(s, maxlen=90):
+    """utils.sanitize as it was before Cc/Cf stripping, verbatim."""
+    import html
+    import re
+    import unicodedata
+
+    s = unicodedata.normalize("NFC", html.unescape(s or ""))
+    s = utils.strip_audible(s) or s
+    s = s.replace("/", " & ").replace("\\", " & ")
+    s = re.sub(r'[?"\x00-\x1f]', "", s)
+    s = re.sub(r"\s*:\s*", " - ", s)
+    s = re.sub(r"[*<>|]", "-", s)
+    s = re.sub(r"\s*-\s*-\s*", " - ", s)
+    s = re.sub(r"(?<=\w)-\s+", " - ", s)
+    s = re.sub(r"\s+", " ", s).strip(" .-")
+    if len(s) > maxlen:
+        s = s[:maxlen].rstrip(" ,;:-")
+    return s or "Unknown"
+
+
+def test_sanitize_leaves_ordinary_names_alone():
+    names = ("Brian Jacques - Mossflower", "Gabor Maté", "三体", "Author: Subtitle / Weird*Chars",
+             "Twain's Feast: An Audible Original", "Émile Zola - L'Assommoir (1877)", "a\\b?c\"d<e>|f",
+             "Tom &amp; Jerry", "  .-Trim me-. ", "x" * 120, "Line\nbreak\ttab", "", None, "😀 emoji 👍🏽")
+    for name in names:
+        assert utils.sanitize(name) == _old_sanitize(name), name
+        assert utils.sanitize(name, 20) == _old_sanitize(name, 20), name
+
+
+def test_sanitize_keeps_zwnj_zwj_and_soft_hyphen():
+    persian = "می\u200cخواهم"  # ZWNJ is part of the spelling
+    family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"  # one emoji, joined by ZWJ
+    assert utils.sanitize(persian) == persian
+    assert utils.sanitize(family) == family
+    assert utils.sanitize("Wort\u00adtrennung") == "Wort\u00adtrennung"
+
+
+def test_sanitize_still_drops_bidi_and_invisible_controls():
+    for c in ("\u202e", "\u202a", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c",
+              "\u200b", "\u2060", "\ufeff", "\x00", "\x1b", "\x7f", "\x9b"):
+        assert utils.sanitize(f"Mo{c}ss") == "Moss", repr(c)
+
+
+def test_atomic_open_keeps_the_old_files_owner(tmp_path, monkeypatch):
+    target = tmp_path / "metadata.json"
+    target.write_text("old")
+    st = target.stat()
+    calls = []
+    monkeypatch.setattr(utils.os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)), raising=False)
+    utils.atomic_write(target, "new")
+    assert calls == [(st.st_uid, st.st_gid)] and target.read_text() == "new"
+
+
+def test_atomic_open_ignores_a_refused_chown(tmp_path, monkeypatch):
+    target = tmp_path / "metadata.json"
+    target.write_text("old")
+
+    def refuse(fd, uid, gid):
+        raise PermissionError("not root")
+
+    monkeypatch.setattr(utils.os, "fchown", refuse, raising=False)
+    utils.atomic_write(target, "new")
+    assert target.read_text() == "new"
+
+
+def test_atomic_open_does_not_chown_a_new_file(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(utils.os, "fchown", lambda *a: calls.append(a), raising=False)
+    utils.atomic_write(tmp_path / "fresh.json", "x")
+    assert calls == []

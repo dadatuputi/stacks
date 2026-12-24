@@ -26,8 +26,11 @@ your Audible library, downloaded · decrypted · tagged · shelved
   from your authenticated device, and remuxes to `.m4b` with ffmpeg
   stream-copy (no re-encoding). It works only on books your account owns.
 - **Enrich** — stamps title, author, narrator, series, genres, dates,
-  description, copyright, and cover art (up to 2400px), plus ASIN, SKU,
-  publisher, and rating as freeform atoms. `stacks enrich` also tags files
+  description, copyright, and cover art (up to 2400px), plus ASIN, SKU (the
+  catalog id of the edition), publisher, and rating as freeform atoms. Nothing
+  about your account (such as the purchase date) goes into the file, since
+  Audiobookshelf shows embedded tags to every user of a library; enrich
+  removes the `PURCHASE_DATE` atom older versions of stacks wrote. `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. The album tag is the book's own title, so players
   that group by album keep each book separate; the series goes in the grouping

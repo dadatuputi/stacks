@@ -11,13 +11,6 @@ BOOK = {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}], "pdf_u
 OTHER = {"asin": "B000000002", "title": "Two", "authors": [{"name": "B"}]}
 
 
-@pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    return tmp_path
-
-
 def _files(tmp_path, *names):
     d = tmp_path / "in"
     d.mkdir(exist_ok=True)

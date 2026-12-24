@@ -1,0 +1,77 @@
+"""Tests for config.py: the stacks home, profiles and settings."""
+
+import os
+import stat
+
+import pytest
+
+from stacks import catalog, config, ui
+
+
+def test_profiles_have_separate_library_caches(home):
+    config.set_profile("default")
+    default_cache = config.library_cache_file()
+    assert default_cache == home / "cache" / "library.json"  # unchanged location
+    default_cache.write_text('{"items": [{"asin": "A1"}]}')
+
+    config.set_profile("spouse")
+    assert config.library_cache_file() != default_cache
+    assert config.chapters_cache_file().parent == config.library_cache_file().parent
+    assert catalog.load_cached_items() == []
+    config.library_cache_file().write_text('{"items": [{"asin": "B1"}]}')
+
+    config.set_profile("default")
+    assert [i["asin"] for i in catalog.load_cached_items()] == ["A1"]
+
+
+@pytest.mark.parametrize("bad", ["a/../../x", "../up", "x\\y", "", ".hidden", "a b"])
+def test_profile_names_cannot_escape_the_home(bad, home):
+    if bad == "":
+        config.set_profile(bad)  # empty means default
+        assert config.library_cache_file() == home / "cache" / "library.json"
+        return
+    with pytest.raises(ValueError):
+        config.set_profile(bad)
+
+
+def test_invalid_profile_with_an_old_auth_file_says_what_to_rename(home):
+    (config.home_dir() / "auth-my account.json").write_text("{}")
+    with pytest.raises(ValueError) as ei:
+        config.set_profile("my account")
+    assert "rename" in str(ei.value) and "auth-my account.json" in str(ei.value)
+
+
+def test_invalid_profile_without_a_file_has_no_rename_hint(home):
+    with pytest.raises(ValueError) as ei:
+        config.set_profile("my account")
+    assert "rename" not in str(ei.value)
+
+
+def test_invalid_profile_too_long_for_a_filename_is_still_a_valueerror(home):
+    with pytest.raises(ValueError):
+        config.set_profile("a b" * 200)
+
+
+def test_home_dir_is_owner_only(home):
+    config.home_dir()
+    assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
+
+
+def test_existing_default_home_dir_is_tightened(tmp_path, monkeypatch):
+    # an older stacks created ~/.stacks with the umask's mode
+    home = tmp_path / ".stacks"
+    home.mkdir(mode=0o755)
+    os.chmod(home, 0o755)
+    monkeypatch.delenv("STACKS_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert config.home_dir() == home
+    assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
+
+
+def test_unknown_quality_in_settings_falls_back():
+    config.settings_file().write_text('{"quality": "ultra", "workers": 2}')
+    with ui.console.capture() as cap:
+        s = config.Settings.load()
+    assert s.quality == "high" and s.workers == 2
+    assert cap.get() == ""  # load() reports, the caller prints
+    assert len(s.warnings) == 1 and "unknown quality 'ultra'" in s.warnings[0]
