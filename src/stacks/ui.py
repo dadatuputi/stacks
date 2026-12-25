@@ -218,6 +218,12 @@ def render_unmatched_files(unmatched, hint: str) -> None:
         warn(f"{len(unmatched)} file(s) have no ASIN match ({hint}): {_names(p.name for p in unmatched)}")
 
 
+def render_ignored_aliases(ignored: list[str]) -> None:
+    """Entries of the author alias file that aren't a name mapped to a name."""
+    if ignored:
+        warn(f"ignored {len(ignored)} author alias(es) that don't map a name to a name: {_names(ignored)}")
+
+
 def render_organize_plan(entries) -> None:
     table = make_table("Organize plan", ["Destination", "Source file"])
     for e in sorted(entries, key=lambda e: str(e.dir)):

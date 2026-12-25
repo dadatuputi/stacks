@@ -145,29 +145,44 @@ def _bool(value: Any) -> bool | None:
 
 def names(entries: Any) -> list[str]:
     """``[{'name': 'Brian Jacques', 'asin': ...}, ...]`` -> ``['Brian Jacques']``.
-    Flat strings are accepted too. Order-preserving dedupe."""
+    Flat strings are accepted too. Order-preserving dedupe. The one reader
+    of an item's ``authors`` and ``narrators``: anything that isn't a list,
+    and entries with no usable name, give nothing."""
     out: list[str] = []
-    for e in entries or []:
-        name = _text(e.get("name") if isinstance(e, dict) else e)
+    for e in entries if isinstance(entries, list) else []:
+        raw = e.get("name") if isinstance(e, dict) else e
+        name = _text(raw) if isinstance(raw, str) else None
         if name and name not in out:
             out.append(name)
     return out
 
 
-def _series(item: dict) -> list[str]:
-    out: list[str] = []
-    for s in item.get("series") or []:
+def series(item: dict) -> list[tuple[str, str]]:
+    """``(title, sequence)`` for each series ``item`` is in, in order and
+    deduped, ``sequence`` being ``""`` when there is none. The one reader of
+    an item's ``series``: a plain string is a title, and entries with no
+    title (or a ``series`` that isn't a list) give nothing."""
+    out: list[tuple[str, str]] = []
+    entries = item.get("series")
+    for s in entries if isinstance(entries, list) else []:
         if isinstance(s, str):
-            label = _text(s)
+            title, seq = _text(s), None
         elif isinstance(s, dict):
-            title = _text(s.get("title") or s.get("name"))
-            if not title:
-                continue
-            seq = _text(s.get("sequence"))
-            label = f"{title} #{seq}" if seq and _SAFE_SEQUENCE.match(seq) else title
+            title, seq = _text(s.get("title") or s.get("name")), _text(s.get("sequence"))
         else:
             continue
-        if label and label not in out:
+        if title and (title, seq or "") not in out:
+            out.append((title, seq or ""))
+    return out
+
+
+def series_labels(item: dict) -> list[str]:
+    """``"Redwall #2"`` for each series, or just ``"Redwall"`` when the
+    sequence is missing or one ABS would misread (see :data:`_SAFE_SEQUENCE`)."""
+    out: list[str] = []
+    for title, seq in series(item):
+        label = f"{title} #{seq}" if seq and _SAFE_SEQUENCE.match(seq) else title
+        if label not in out:
             out.append(label)
     return out
 
@@ -300,7 +315,7 @@ def _full_metadata(item: dict, chapters: Any = None) -> dict:
         "subtitle": _text(item.get("subtitle")),
         "authors": names(item.get("authors")),
         "narrators": names(item.get("narrators")),
-        "series": _series(item),
+        "series": series_labels(item),
         "genres": genres,
         "tags": tags,
         "publishedYear": year,

@@ -33,6 +33,7 @@ from .ui import (
     render_auth_status,
     render_doctor,
     render_enrich,
+    render_ignored_aliases,
     render_metadata,
     render_organize,
     render_organize_plan,
@@ -403,6 +404,12 @@ def organize(
     force: bool = typer.Option(
         False, "--force", help="Replace a metadata.json that differs from what stacks last wrote."
     ),
+    pdf_dir: Path | None = typer.Option(
+        None,
+        "--pdfs",
+        show_default="the stacks cache dir",
+        help="Where `stacks pdfs` saved the companion PDFs (its --out), to place each beside its book.",
+    ),
 ):
     """Lay out .m4b files as Author/Author - Title/, resolving collisions."""
     out = out or path / "Library"
@@ -418,7 +425,12 @@ def organize(
         success(f"wrote {len(suggested)} proposed merges to {plain(dest)}")
         return
 
-    aliases = organizer.load_aliases(aliases_file or (path / "author_aliases.json"))
+    try:
+        aliases, ignored = organizer.load_aliases(aliases_file or (path / "author_aliases.json"))
+    except organizer.AliasFileError as e:
+        error(plain(e))
+        raise typer.Exit(1) from None
+    render_ignored_aliases(ignored)
     planned = ops.plan_organize(ops.m4b_files(path), items, aliases)
     render_unmatched_files(planned.unmatched, "run `stacks enrich` first")
     if not planned.entries:
@@ -429,7 +441,9 @@ def organize(
     if not apply_:
         info("dry run — pass --apply to actually move files")
         return
-    result = ops.apply_organize(planned.entries, out, pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force)
+    result = ops.apply_organize(
+        planned.entries, out, pdf_dir or pdf_cache_dir(), write_cover=cover_file, copy=copy, force=force
+    )
     render_organize(result, out)
     if result.failures:
         raise typer.Exit(1)
@@ -469,7 +483,13 @@ def metadata(
 
 @app.command()
 def pdfs(
-    ctx: typer.Context, out: Path | None = typer.Option(None, "--out", "-o", help="Defaults to the stacks cache dir.")
+    ctx: typer.Context,
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Defaults to the stacks cache dir, where organize looks; elsewhere, pass this folder to organize --pdfs.",
+    ),
 ):
     """Fetch companion PDFs for every title in your library that has one."""
     items = catalog.load_cached_items()

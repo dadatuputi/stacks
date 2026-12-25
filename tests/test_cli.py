@@ -190,7 +190,7 @@ def test_cli_organize_shows_skipped_books_and_does_not_count_them(tmp_path, monk
     inbox.mkdir()
     (inbox / f"Mossflower_{MOSS_WITH_SUMMARY['asin']}.m4b").write_bytes(b"x")
     # both the book's folder and its [ASIN] fallback hold another book
-    monkeypatch.setattr(organizer, "_held", lambda d, dest: (True, None))
+    monkeypatch.setattr(organizer, "_taken", lambda d, dest, asin: True)
     r = CliRunner().invoke(
         cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply", "--copy", "--no-cover-file"]
     )
@@ -411,3 +411,42 @@ def test_download_exits_one_cleanly_when_ffprobe_is_missing(tmp_path, monkeypatc
     text = " ".join((out.out + out.err).split())
     assert "ffprobe" in text and "not on your PATH" in text
     assert "unexpected error" not in text and "Traceback" not in text
+
+
+def _moss_inbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [MOSS_WITH_SUMMARY])
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    (inbox / f"Mossflower_{MOSS_WITH_SUMMARY['asin']}.m4b").write_bytes(b"x")
+    return inbox
+
+
+def test_cli_organize_reports_a_bad_alias_file_as_an_error(tmp_path, monkeypatch):
+    inbox = _moss_inbox(tmp_path, monkeypatch)
+    (inbox / "author_aliases.json").write_text("{not json")
+    r = CliRunner().invoke(cli.app, ["organize", str(inbox)])
+    assert r.exit_code == 1, r.output
+    assert "not a JSON object of author names" in " ".join(r.output.split()) and "unexpected" not in r.output
+
+
+def test_cli_organize_ignores_alias_entries_that_arent_names(tmp_path, monkeypatch):
+    inbox = _moss_inbox(tmp_path, monkeypatch)
+    (inbox / "author_aliases.json").write_text(json.dumps({"Brian Jacques": "B. Jacques", "x": 5}))
+    r = CliRunner().invoke(cli.app, ["organize", str(inbox)])
+    assert r.exit_code == 0, r.output
+    assert "ignored 1 author alias(es)" in r.output and "B. Jacques" in r.output
+
+
+def test_cli_organize_places_pdfs_from_the_folder_given(tmp_path, monkeypatch):
+    # review stacks-round1 #11: PDFs saved with `stacks pdfs --out DIR`
+    inbox = _moss_inbox(tmp_path, monkeypatch)
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    (pdfs / f"{MOSS_WITH_SUMMARY['asin']}.pdf").write_bytes(b"%PDF-1.4")
+    lib = tmp_path / "lib"
+    r = CliRunner().invoke(
+        cli.app, ["organize", str(inbox), "--out", str(lib), "--apply", "--no-cover-file", "--pdfs", str(pdfs)]
+    )
+    assert r.exit_code == 0, r.output
+    assert [p.read_bytes() for p in lib.rglob("*.pdf")] == [b"%PDF-1.4"]

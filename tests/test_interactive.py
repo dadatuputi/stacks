@@ -106,6 +106,15 @@ def test_cancelling_an_organize_prompt_moves_nothing(monkeypatch, tmp_path, answ
         interactive._menu_organize(config.Settings())
 
 
+def test_menu_organize_stops_on_a_bad_alias_file(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [GENRE_ITEM])
+    monkeypatch.setattr(interactive.ops, "plan_organize", lambda *a: pytest.fail("planned with a bad alias file"))
+    (tmp_path / "author_aliases.json").write_text('{"a": ')
+    _answers(monkeypatch, str(tmp_path), str(tmp_path / "Library"))
+    interactive._menu_organize(config.Settings())
+    assert "not a JSON object of author names" in " ".join(capsys.readouterr().out.split())
+
+
 @pytest.mark.parametrize(
     "answers",
     [
