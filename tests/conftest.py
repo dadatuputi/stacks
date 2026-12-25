@@ -1,8 +1,13 @@
+from pathlib import Path
+
 import keyring
+import platformdirs
 import pytest
 from keyring.backends import fail
 
 from stacks import api, config
+
+pytest_plugins = ["pytester"]
 
 
 @pytest.fixture(autouse=True)
@@ -32,6 +37,30 @@ def _isolated_platform_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(platformdirs, "user_cache_path", lambda *a, **k: tmp_path / "home" / "cache" / "stacks")
     monkeypatch.setattr(config, "_resolved", {})
     monkeypatch.setattr(config, "_pending", [])
+
+
+def outside(tmp_path: Path) -> list[str]:
+    """The home, ``~/.stacks`` and platformdirs paths that are not inside
+    ``tmp_path``, with where they point."""
+    paths = {
+        "Path.home()": Path.home(),
+        "config.legacy_home()": config.legacy_home(),
+        "platformdirs config": platformdirs.user_config_path(config.APP_NAME, appauthor=False),
+        "platformdirs cache": platformdirs.user_cache_path(config.APP_NAME, appauthor=False),
+    }
+    root = tmp_path.resolve()
+    return [f"{name} = {p}" for name, p in paths.items() if not p.resolve().is_relative_to(root)]
+
+
+@pytest.fixture(autouse=True)
+def _still_isolated(tmp_path, _isolated_home, _isolated_platform_dirs):
+    """Fail a test that undid the isolation above (``monkeypatch.undo()``
+    undoes conftest's patches too): from then on it could have moved the
+    real ~/.stacks or written into the real config folder. Checked after
+    the test, before the isolation's own teardown."""
+    yield
+    if leaks := outside(tmp_path):
+        pytest.fail("this test reached outside tmp_path: " + "; ".join(leaks), pytrace=False)
 
 
 @pytest.fixture(autouse=True)

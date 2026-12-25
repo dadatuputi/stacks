@@ -244,7 +244,8 @@ macOS). With `STACKS_HOME` everything is under it as before (cache in
 `cache/`), and no migration runs; CI's live login relies on that. Both go
 through `_private_dir`: created 0700, a non-folder or another user's folder
 refused (`HomeDirError`), and an existing folder tightened to 0700, except
-a `STACKS_HOME` the user made. The library cache is account data, so the
+a `STACKS_HOME` the user made and the `cache/` folder inside it (both are
+created 0700 when missing). The library cache is account data, so the
 cache folder is 0700 too.
 
 `config._roots()` runs `_migrate` once per process (keyed by the three
@@ -258,7 +259,10 @@ is readable and has no config), and `legacy_auth_files()` skips it. When
 the config folder already holds a login or settings (`_has_config(cfg)`),
 stacks always uses it: that is a move made earlier, with an older stacks
 writing to `~/.stacks` since, and the report only warns that `~/.stacks`
-still holds those files (`Migration.moved` is False). It refuses, and this
+still holds those files (`Migration.moved` is False), that deleting or
+moving them stops the warning, and that `stacks doctor` shows it. It lists
+`~/.stacks` again first: when another stacks moved it in the meantime,
+only `MOVED.txt` is left and there is no warning. It refuses, and this
 run falls back to `~/.stacks` with `Migration.error` set
 (`config.fallback_reason()`), when the realpath of the config or cache
 folder is `~/.stacks`, lies inside it or contains it (checked before
@@ -267,6 +271,9 @@ config folder holds other files but no config. A `~/.stacks` that is a
 symlink is refused the same way:
 renaming it would move the link, and its target (a Dropbox or shared
 folder) is the user's to place; the warning names `STACKS_HOME=<target>`.
+A config folder that is a symlink (checked with `os.path.islink`, so a
+dangling one too) is refused the same way, naming its path: `rename` of a
+folder onto a link fails with a bare "Not a directory".
 
 The move itself is `os.rename(~/.stacks, config)` after a plain `mkdir` of
 the config folder's parent, then `os.rename(<config>/cache, cache)` when the
@@ -286,7 +293,8 @@ leaves everything in place and falls back for this run ("stacks is using
 filesystems, and the warning tells the user to move the folder by hand or
 set `STACKS_HOME`. A failed cache rename only warns: the old cache stays in
 `<config>/cache`, `stacks library sync` rebuilds it, and that folder can be
-deleted. Both folders are chmod'ed 0700 after the move (an older stacks
+deleted once its `pdfs/` is moved to the cache folder (or `stacks pdfs` is
+run again: a library sync doesn't bring PDFs back). Both folders are chmod'ed 0700 after the move (an older stacks
 made `~/.stacks` with the umask's mode). Last, `~/.stacks` is recreated
 (0700) holding only `MOVED.txt`; a failure there is a warning, not a failed
 move. A `~/.stacks` with only `MOVED.txt` has no login or settings, so it

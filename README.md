@@ -302,6 +302,9 @@ use.
 | `library.json` | cache | Library metadata, refreshed by `stacks library sync` |
 | `pdfs/` | cache | Downloaded companion PDFs |
 
+Companion PDFs live in the cache folder, which macOS and disk-cleanup tools
+may empty; `stacks pdfs` fetches them again.
+
 > **Moving from `~/.stacks`.** Versions before this one kept everything in
 > `~/.stacks`. The first run of a newer stacks, without `STACKS_HOME`,
 > renames that folder to the config folder, then renames its `cache/`
@@ -311,8 +314,8 @@ use.
 >
 > stacks leaves `~/.stacks` alone and keeps using it, with a warning each
 > run, when the move isn't safe or doesn't work: when `~/.stacks` is a link
-> (to a synced or shared folder, say), when the config or cache folder is a
-> link into it, when the config folder already holds files but no login or
+> (to a synced or shared folder, say), when the config folder is a link,
+> when the config or cache folder is a link into it, when the config folder already holds files but no login or
 > settings, or when the rename fails, for example because the folders are on
 > different filesystems. The warning says `stacks is using ~/.stacks for
 > this run`. Move the folder yourself, or set `STACKS_HOME` to keep using it.
@@ -322,7 +325,9 @@ use.
 > outside it break after the move: replace them with absolute ones first. If only the cache can't
 > be moved, your login still moves, and the old cache stays in the config
 > folder's `cache/` subfolder: `stacks library sync` rebuilds it in the new
-> place, and the old one can then be deleted.
+> place. That subfolder also holds your downloaded PDFs (`pdfs/`): move
+> them to the new cache folder first, or run `stacks pdfs` again; then the
+> old one can be deleted.
 >
 > **An older stacks still looks in `~/.stacks`**, so after the move it no
 > longer finds your login. If you have more than one install (say, two
@@ -334,7 +339,10 @@ use.
 > If an older stacks writes a login or settings into `~/.stacks` afterwards,
 > stacks keeps using the config folder, and warns each run (as does
 > `stacks doctor`) that `~/.stacks` still holds those files, until you delete
-> or move them.
+> or move them. To use such a login with this stacks, import it under
+> another profile name (`stacks --profile <name> auth import <file>`)
+> rather than moving it into the config folder, where it could replace the
+> login already there.
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by

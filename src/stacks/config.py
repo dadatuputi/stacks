@@ -194,9 +194,16 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
             return report
     if _has_config(cfg):
         # Moved before; an older stacks has written here since. Keep using cfg.
+        # List again: another stacks may have moved it since the first listing,
+        # leaving only MOVED.txt, and then there is nothing left to warn about.
+        found = _config_files(legacy)
+        if not found:
+            return None
         report.warnings.append(
             f"{legacy} still holds {', '.join(p.name for p in found)}, which stacks doesn't read: it uses {cfg}. "
-            f"An older stacks may have written it there: upgrade that one, or run it with STACKS_HOME={cfg}"
+            f"An older stacks may have written it there: upgrade that one, or run it with STACKS_HOME={cfg}. "
+            f"Deleting or moving {'that file' if len(found) == 1 else 'those files'} out of {legacy} stops this "
+            "warning; `stacks doctor` shows it too"
         )
         return report
 
@@ -208,6 +215,11 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
 
     if is_link:
         return failed(f"{legacy} is a link, so stacks won't move it. {keep}")
+    if os.path.islink(cfg):
+        return failed(
+            f"{cfg} is a link, so stacks won't move {legacy} onto it. Replace the link with a folder, "
+            f"or set STACKS_HOME={os.path.realpath(legacy)} to keep using {legacy}"
+        )
     if not _is_empty_or_missing(cfg):
         return failed(
             f"{cfg} already exists and holds other files, so stacks won't move {legacy} onto it. "
@@ -248,7 +260,8 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
         if why:
             report.warnings.append(
                 f"the library cache stayed in {old_cache} ({why}). `stacks library sync` rebuilds it in "
-                f"{cache}, and {old_cache} can then be deleted"
+                f"{cache}. {old_cache} also holds downloaded PDFs (pdfs/): move that folder to {cache} "
+                f"first, or run `stacks pdfs` again; then {old_cache} can be deleted"
             )
 
     try:
@@ -343,7 +356,8 @@ def cache_dir() -> Path:
     """The cache folder (library cache, PDFs): owner-only like the config
     folder, since the library cache is account data."""
     home_dir()  # STACKS_HOME's checks; the cache is inside it there
-    return _private_dir(_roots()[1], tighten=True)
+    # Like home_dir: an existing cache inside STACKS_HOME is the user's to set
+    return _private_dir(_roots()[1], tighten=not os.environ.get("STACKS_HOME"))
 
 
 #: The profile whose per-account files (the library cache)

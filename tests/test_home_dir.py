@@ -26,6 +26,20 @@ def test_existing_override_is_not_chmodded(tmp_path, monkeypatch):
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o750
 
 
+def test_existing_cache_inside_the_override_is_not_chmodded(tmp_path, monkeypatch):
+    home = tmp_path / "mine"
+    (home / "cache").mkdir(parents=True)
+    os.chmod(home / "cache", 0o750)
+    monkeypatch.setenv("STACKS_HOME", str(home))
+    assert config.cache_dir() == home / "cache"
+    assert stat.S_IMODE(os.stat(home / "cache").st_mode) == 0o750
+
+
+def test_new_cache_inside_the_override_is_created_owner_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "mine"))
+    assert stat.S_IMODE(os.stat(config.cache_dir()).st_mode) == 0o700
+
+
 def test_override_that_is_a_file_is_refused(tmp_path, monkeypatch):
     f = tmp_path / "f"
     f.write_text("x")

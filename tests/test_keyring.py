@@ -158,12 +158,13 @@ def test_the_keyring_id_appears_complete_or_not_at_all(home, ring, monkeypatch):
 
     auth_mod.keyring_store("x", "pw")  # creates the home
     (home / "keyring-id").unlink()
-    monkeypatch.setattr(auth_mod.os, "link", crash)
-    with pytest.raises(KeyboardInterrupt):
-        auth_mod.keyring_store("p", "pw")
+    # a context, not monkeypatch.undo(): that would also undo conftest's isolation
+    with monkeypatch.context() as m:
+        m.setattr(auth_mod.os, "link", crash)
+        with pytest.raises(KeyboardInterrupt):
+            auth_mod.keyring_store("p", "pw")
     assert not (home / "keyring-id").exists()
     assert not [f.name for f in home.iterdir() if f.name.startswith(".keyring-id")]  # no temp file left
-    monkeypatch.undo()
     assert auth_mod.keyring_store("p", "pw") is None and auth_mod.keyring_get("p") == "pw"
 
 

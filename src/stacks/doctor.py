@@ -384,8 +384,9 @@ def check_folders(
             f"{detail}; {legacy} still holds {names}",
             hint=f"stacks doesn't read {legacy}. An older stacks may have written it there: upgrade that one, or "
             f"run it with STACKS_HOME={config_dir}, which keeps its library cache and PDFs in "
-            f"{config_dir / 'cache'}, separate from the new cache. Move the login into {config_dir} if you need "
-            "it here",
+            f"{config_dir / 'cache'}, separate from the new cache. To use that login here, import it under "
+            f"another profile name (`stacks --profile <name> auth import <file>`), since moving it into "
+            f"{config_dir} could replace the login there; otherwise delete it",
         )
     return Check("folders", "ok", detail)
 

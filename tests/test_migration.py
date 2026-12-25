@@ -7,6 +7,7 @@ import errno
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -137,6 +138,8 @@ def test_config_an_older_stacks_writes_to_stacks_after_the_move_is_not_used(dirs
     report = config.migrate()
     assert report.error is None and not report.moved
     assert f"{legacy} still holds {name}" in report.warnings[0] and f"it uses {cfg}" in report.warnings[0]
+    assert "Deleting or moving that file" in report.warnings[0] and "stops this warning" in report.warnings[0]
+    assert "`stacks doctor`" in report.warnings[0]
     ui.render_migration(report)
     out = capsys.readouterr().out
     assert f"still holds {name}" in out and "moved its files" not in out and "for this run" not in out
@@ -347,7 +350,9 @@ def test_a_failed_cache_rename_still_moves_the_login(dirs, monkeypatch, capsys):
     assert report.error is None and not report.cache_moved
     ui.render_migration(report)
     out = capsys.readouterr().out
-    assert f"stayed in {cfg / 'cache'}" in out and "stacks library sync" in out and "can then be deleted" in out
+    assert f"stayed in {cfg / 'cache'}" in out and "stacks library sync" in out and "can be deleted" in out
+    # the old folder holds the PDFs too, which a library sync doesn't bring back
+    assert "pdfs/" in out and "`stacks pdfs` again" in out, out
 
 
 def test_a_cache_folder_with_files_is_not_moved_onto(dirs):
@@ -395,6 +400,9 @@ def test_doctor_shows_the_folders(tmp_path):
     left = doctor.check_folders(tmp_path / "c", tmp_path / "k", tmp_path / ".stacks", [tmp_path / "auth-x.json"])
     assert left.status == "warn" and "auth-x.json" in left.detail
     assert "older stacks" in left.hint and f"STACKS_HOME={tmp_path / 'c'}" in left.hint
+    # moving it in could replace the login already there
+    assert "Move the login into" not in left.hint and "another profile name" in left.hint
+    assert "--profile <name> auth import" in left.hint and "delete it" in left.hint
 
 
 def test_cli_prints_what_moved_and_how_to_keep_an_older_stacks_working(dirs, monkeypatch, capsys):
@@ -446,3 +454,65 @@ def test_a_config_path_that_is_a_file_is_refused(dirs, capsys):
     ui.render_migration(config.migrate())
     out = capsys.readouterr().out
     assert f"stacks is using {legacy} for this run" in out and "set STACKS_HOME" in out
+
+
+def test_a_test_that_undoes_the_isolation_fails(pytester, tmp_path, monkeypatch):
+    # pytester gives the inner run its own HOME, outside each inner tmp_path
+    pytester.makeconftest((Path(__file__).parent / "conftest.py").read_text())
+    pytester.makepyfile(
+        """
+        def test_undoes(monkeypatch):
+            monkeypatch.undo()
+
+        def test_scoped(monkeypatch):
+            with monkeypatch.context() as m:
+                m.setenv("X", "1")
+        """
+    )
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
+    result.assert_outcomes(passed=2, errors=1)
+    result.stdout.fnmatch_lines(
+        ["*ERROR at teardown of test_undoes*", "this test reached outside tmp_path: Path.home()*"]
+    )
+    # pytester pointed this test's HOME at its own folder; put conftest's back
+    for var in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(var, str(tmp_path / "home"))
+
+
+def test_the_loser_of_a_race_does_not_warn_about_a_folder_already_moved(dirs, monkeypatch):
+    legacy, cfg, _cache = dirs
+    _old_home(legacy)
+    real_overlaps = config._overlaps
+
+    def overlaps(a, b):
+        # the other stacks moves ~/.stacks between this one's listing and its own move
+        if legacy.is_dir() and not (legacy / config.MOVED_NOTE).exists():
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(legacy, cfg)
+            legacy.mkdir()
+            (legacy / config.MOVED_NOTE).write_text("moved")
+        return real_overlaps(a, b)
+
+    monkeypatch.setattr(config, "_overlaps", overlaps)
+    assert config.home_dir() == cfg
+    assert config.migrate() is None  # the other stacks reports its move
+    assert config.fallback_reason() is None
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
+@pytest.mark.parametrize("target", ["empty", "dangling"])
+def test_a_config_folder_that_is_a_link_is_never_moved_onto(dirs, tmp_path, target):
+    legacy, cfg, cache = dirs
+    _old_home(legacy)
+    elsewhere = tmp_path / "synced" / "stacks"
+    if target == "empty":
+        elsewhere.mkdir(parents=True)
+    cfg.parent.mkdir(parents=True)
+    cfg.symlink_to(elsewhere, target_is_directory=True)
+    before = _tree(legacy)
+
+    assert config.home_dir() == legacy
+    _assert_untouched(legacy, before)
+    assert cfg.is_symlink() and not cache.exists()
+    error = config.migrate().error
+    assert f"{cfg} is a link" in error and f"STACKS_HOME={legacy}" in error
