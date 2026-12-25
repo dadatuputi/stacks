@@ -182,12 +182,16 @@ when touching `absmeta.py`:
   land in the next or previous year — but it means a year-disambiguated
   folder from an older stacks can get a different name on a new organize.
   Likewise, since 2026-12 `sanitize` and `fit_bytes` strip a trailing `.`
-  left by a cut (PR 47), so a book whose folder name used to end in `.`
-  gets a new folder on the next organize. The .m4b moves; its old folder is
-  left holding only `metadata.json`/`audible.json`/`.stacks-metadata.sha256`
-  (and cover). `apply_plan` reports such a folder as a `WARN` line
-  (`_sidecars_only`: nothing else in it, `audible.json` naming this ASIN)
-  and never deletes it.
+  left by a cut (PR 47). Existing folders keep their old names: organize
+  lists only the top level of the folder it is given, so `stacks organize
+  <library>` never sees a book already filed in `Author/Title./`, and a
+  redownload replaces the old copy where it is (`_old_copy`). Only new
+  placements get the new name. The one way an old folder is left behind is
+  organizing that single book folder on its own (`stacks organize
+  "Lib/Author/Title." --out Lib --apply`): the .m4b moves and the folder
+  keeps only `metadata.json`/`audible.json`/`.stacks-metadata.sha256` (and
+  cover). `apply_plan` reports that as a `WARN` line (`_sidecars_only`:
+  nothing else in it, `audible.json` naming this ASIN) and never deletes it.
 - Migration: renaming doesn't clean up files already on disk, so
   `stacks metadata <library>` (menu: 🧾) rewrites the sidecars for an existing
   tree, and `apply_plan` refreshes them even on its `SKIP (exists)` path.
