@@ -123,6 +123,7 @@ stacks download B002V1O3XG B00ABCXYZ0      # specific ASINs
 stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
+stacks enrich ~/Audiobooks --dry-run       # see what enrich would change, writing nothing
 stacks enrich ~/Audiobooks                 # tag files from any source, subfolders too
 stacks organize ~/Audiobooks --out ~/Library --apply   # without --out: ~/Audiobooks/Library
 stacks metadata ~/Library                  # refresh Audiobookshelf sidecars in place
@@ -131,7 +132,9 @@ stacks audit ~/Library
 ```
 
 Run `stacks <command> --help` for the options on any subcommand, and
-`stacks --version` for the installed version.
+`stacks --version` for the installed version. Before the first `stacks enrich`
+over a large folder tree, run it with `--dry-run`: it lists each file's match
+and the tags it would change, and writes nothing.
 
 `stacks organize <folder>` builds the library in `<folder>/Library` unless you
 pass `--out`; the menu's Organize entry offers the same default. Organizing as
@@ -189,7 +192,7 @@ in these cases:
 | Command | Exits 1 when |
 |---|---|
 | `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
-| `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
+| `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder and its subfolders have no `.m4b` files |
 | `organize` | the author alias file can't be read; no file matched a book in the library; with `--apply`, a book couldn't be moved or copied into place, or a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
 | `auth status` | a saved login exists but can't be opened (a mistyped password, a damaged file) |
 | `auth logout` | the device couldn't be deregistered (or the auth file couldn't be opened), so the auth file was kept; `--keep-device` just deletes it |
