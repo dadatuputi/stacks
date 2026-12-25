@@ -14,6 +14,7 @@ Only `run_checks` reaches out to the real environment.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -162,6 +163,14 @@ def _detect_encryption(path: Path):
     return detect_file_encryption(path)
 
 
+# audible registers as this iPhone device type. Before 0.13.1 its serial was
+# 32 hex digits; 0.13.1 moved new registrations to a 40-character serial and a
+# newer app profile, after Audible started denying licenses to the old one
+# (mkb79/Audible issue 909, Oct 2026).
+IPHONE_DEVICE_TYPE = "A2CZJZGLK2JJVM"
+OLD_SERIAL = re.compile(r"[0-9A-Fa-f]{32}")
+
+
 def check_auth(
     profile: str, loader: Callable[[Path], object], path: Path, detect: Callable[[Path], object] = _detect_encryption
 ) -> Check:
@@ -219,6 +228,19 @@ def check_auth(
 
     name = customer_info.get("name") or customer_info.get("user_id") or "unknown"
     locale = getattr(getattr(auth, "locale", None), "country_code", "?")
+    serial = have["device_serial_number"]
+    if have["device_type"] == IPHONE_DEVICE_TYPE and isinstance(serial, str) and OLD_SERIAL.fullmatch(serial):
+        return Check(
+            f"auth ({profile})",
+            "warn",
+            f"signed in as {name} ({locale}), but on an old-style device registration",
+            hint=(
+                "Audible has denied licenses (CustomerThrottled, 'not part of any plans') to iPhone "
+                "registrations made before audible 0.13.1; if downloads are refused, run "
+                "`stacks auth logout` (it deregisters this device), then `stacks auth login` "
+                "with audible 0.13.1 or newer"
+            ),
+        )
     return Check(f"auth ({profile})", "ok", f"signed in as {name} ({locale})")
 
 
