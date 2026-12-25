@@ -380,6 +380,26 @@ Not verified here: whether Quick Match would produce the same series,
 narrator and genre values as `absmeta.build_metadata` for a real library,
 and how ABS's prober reads a freeform `----:com.apple.iTunes:ASIN` atom.
 
+### Known exception: questionary internals in the menu
+
+`interactive._key_select` makes a menu shortcut key select and submit in
+one press. questionary's documented `use_shortcuts` only moves the pointer
+(Enter then submits), so the function imports
+`questionary.prompts.common.InquirerControl`, finds it in the prompt's
+layout, and adds key bindings that set its `pointed_at`/`is_answered` and
+exit the application. None of that is public API; it was written against
+questionary 2.1.1 (the locked version), and pyproject's `<3` bound is the
+only guard. If a questionary release breaks it, fall back to plain
+`use_shortcuts=True` (one extra Enter) rather than patching deeper.
+`tests/test_key_menu.py` drives `_key_select` through a pipe input, so a
+break shows up there.
+
+The menu's `_new_file_password` and `auth.choose_file_password` both ask
+for a new auth-file password twice but are not duplicates: the menu's uses
+questionary (Ctrl-C cancels, a mismatch aborts) and the CLI's uses
+typer.prompt (re-asks on an empty entry or a mismatch). Both refuse an
+empty password.
+
 ### Known exception: long-lived Audible credentials on disk
 
 The auth file holds Audible's refresh token and device private key.
