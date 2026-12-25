@@ -252,6 +252,10 @@ when touching `absmeta.py`:
   Audible denies licenses to iPhone registrations made before audible
   0.13.1 (32-hex-digit serial, old app profile), and a fresh registration
   cleared it there. `doctor.check_auth` warns about such a registration.
+  Confirmed here the same day: the old login came from a stale tool install
+  still on audible 0.12; a login made with 0.13.1 was granted, and the run
+  downloaded Atomic Habits (5 h 36 min) and decoded the whole file as
+  stereo AAC with chapters and cover (stacks 0.2.0, main 19ad7c6).
 - `downloader._inject_chapters` is best-effort and only fires when ffmpeg's
   native chapter parsing comes up empty/untitled. Until 2026-12 it read
   `payload["chapters"]`, but `api.fetch_chapters` returns `content_metadata`,
