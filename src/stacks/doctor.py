@@ -382,8 +382,10 @@ def check_folders(
             "folders",
             "warn",
             f"{detail}; {legacy} still holds {names}",
-            hint=f"stacks doesn't read {legacy}: probably written by an older stacks. Upgrade that one, or run it "
-            f"with STACKS_HOME={config_dir}; move the login into {config_dir} if you need it here",
+            hint=f"stacks doesn't read {legacy}. Either an older stacks wrote it there (upgrade that one, or "
+            f"run it with STACKS_HOME={config_dir}, which keeps its library cache and PDFs in "
+            f"{config_dir / 'cache'}, separate from the new cache), or a move out of {legacy} was interrupted "
+            f"or couldn't remove the original. Move the login into {config_dir} if you need it here",
         )
     return Check("folders", "ok", detail)
 

@@ -40,8 +40,9 @@ def test_home_owned_by_another_user_is_refused(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("STACKS_HOME", str(home))
     monkeypatch.setattr(config.os, "getuid", lambda: os.stat(home).st_uid + 1)
-    with pytest.raises(config.HomeDirError, match="another user"):
+    with pytest.raises(config.HomeDirError, match="another user") as e:
         config.home_dir()
+    assert "chown" in str(e.value) and "set STACKS_HOME" in str(e.value)  # both ways out
 
 
 def test_cli_reports_home_dir_error_cleanly(tmp_path, monkeypatch, capsys):

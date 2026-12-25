@@ -12,11 +12,13 @@ across (``migrate``). Nothing here talks to the network.
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import json
 import os
 import re
 import shutil
 import stat
+import tempfile
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
@@ -26,6 +28,9 @@ import platformdirs
 APP_NAME = "stacks"
 #: Left in ``~/.stacks`` after its files have moved.
 MOVED_NOTE = "MOVED.txt"
+#: In the new config folder while a move out of ``~/.stacks`` is under way.
+#: Found on a later run, it means the move was cut short: that run finishes it.
+MOVE_JOURNAL = ".stacks-moving"
 
 
 class HomeDirError(RuntimeError):
@@ -99,7 +104,10 @@ def fell_back() -> bool:
 
 
 def legacy_auth_files() -> list[Path]:
-    """Logins still in ``~/.stacks`` while stacks uses another folder."""
+    """Logins still in ``~/.stacks`` while stacks uses another folder. None
+    with ``STACKS_HOME`` set: then ``~/.stacks`` is simply not in use."""
+    if os.environ.get("STACKS_HOME"):
+        return []
     legacy = legacy_home()
     if _roots()[0] == legacy:
         return []
@@ -109,28 +117,71 @@ def legacy_auth_files() -> list[Path]:
         return []
 
 
+def _is_config_marker(dest: Path, cfg: Path) -> bool:
+    """True for the files ``_has_config`` looks for: placed last, so a move
+    cut short before them is tried again on the next run."""
+    return dest.parent == cfg and (
+        dest.name == "settings.json" or (dest.name.startswith("auth-") and dest.suffix == ".json")
+    )
+
+
+def _already_placed(src: Path, dest: Path, resuming: bool) -> bool:
+    """True when ``dest`` is ``src``'s copy from an earlier, interrupted move:
+    the same file (a hard link), or, while resuming, a regular file with the
+    same bytes (a copy across filesystems)."""
+    try:
+        if os.path.samefile(src, dest):
+            return True
+        return resuming and stat.S_ISREG(dest.lstat().st_mode) and filecmp.cmp(src, dest, shallow=False)
+    except OSError:
+        return False
+
+
 def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
     """Move ``~/.stacks`` into the config and cache folders, when it holds
-    files and the config folder has no login or settings yet.
+    files and the config folder has no login or settings yet, or holds the
+    journal of a move that was cut short.
 
     Never overwrites and never loses a file: every file is first linked (or,
     across filesystems, copied with its mode, fsynced and linked) into place,
     which fails rather than replace a file already there. Only when all of
-    them are in place are the originals removed. A failure before that
-    removes the new copies again and reports ``error``, and ``~/.stacks``
-    stays in use for this run. A file already at its destination is left in
-    ``~/.stacks`` and listed in ``kept``."""
+    them are in place are the originals removed. A failure before that, or
+    an interrupt (Ctrl-C), removes the new copies again; a failure reports
+    ``error``, and ``~/.stacks`` stays in use for this run. A file already at
+    its destination is left in ``~/.stacks`` and listed in ``kept``.
+
+    A kill that skips the cleanup can't strand the move: ``MOVE_JOURNAL`` is
+    written into the config folder before the first file is placed and
+    removed after the last original is gone, and the logins and settings
+    that ``_has_config`` looks for are placed last. The next run sees the
+    journal (or no login yet) and finishes, counting a file already at its
+    destination from the earlier run as placed.
+
+    A ``~/.stacks`` that is a link is never moved: emptying it would empty
+    the folder it points to (a synced or shared folder, say). It stays in
+    use, with ``error`` saying why."""
     try:
-        st = legacy.stat()
+        st = legacy.lstat()
     except OSError:
         return None
+    journal = cfg / MOVE_JOURNAL
+    resuming = journal.is_file()
+    if stat.S_ISLNK(st.st_mode):
+        return Migration(
+            legacy,
+            cfg,
+            cache,
+            error=f"{legacy} is a link, so stacks won't move files out of it. Set STACKS_HOME to "
+            f"{os.path.realpath(legacy)} to keep using it without this warning",
+        )
     if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
         return None  # not ours to empty; home_dir would have refused it too
-    if _has_config(cfg):
+    if _has_config(cfg) and not resuming:
         return None
     _remove_legacy_key_files(legacy)
     report = Migration(legacy, cfg, cache)
     files: list[tuple[Path, Path]] = []
+    done: list[tuple[Path, Path]] = []  # placed by an earlier, interrupted run
     try:
         for dirpath, dirs, names in os.walk(legacy, onerror=_reraise):  # an unreadable folder fails the move
             report.kept += [(Path(dirpath) / d, "a link to a folder") for d in dirs if Path(dirpath, d).is_symlink()]
@@ -142,6 +193,8 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
                 dest = cache.joinpath(*rel[1:]) if rel[0] == "cache" and len(rel) > 1 else cfg.joinpath(*rel)
                 if not stat.S_ISREG(src.lstat().st_mode):
                     report.kept.append((src, "not a regular file"))
+                elif _already_placed(src, dest, resuming):
+                    done.append((src, dest))
                 elif os.path.lexists(dest):
                     report.kept.append((src, f"{dest} already exists"))
                 else:
@@ -149,27 +202,37 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
     except OSError as e:
         report.error = f"{type(e).__name__}: {e}"
         return report
-    if not files:
+    if not files and not done:
+        with contextlib.suppress(OSError):
+            journal.unlink()
         return report if report.kept else None
+    files.sort(key=lambda f: _is_config_marker(f[1], cfg))  # stable: logins and settings last
 
     placed: list[Path] = []
     try:
         _private_dir(cfg, tighten=True)
         _private_dir(cache, tighten=True)
+        if not resuming:
+            _write_journal(journal, legacy)
         for src, dest in files:
             dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             _place(src, dest)
             placed.append(dest)
-        for d in {dest.parent for _, dest in files}:
+        for d in {dest.parent for _, dest in files + done}:
             _fsync_dir(d)
-    except (OSError, HomeDirError) as e:
+    except BaseException as e:
         for dest in placed:
             with contextlib.suppress(OSError):
                 dest.unlink()
+        if not resuming:
+            with contextlib.suppress(OSError):
+                journal.unlink()
+        if not isinstance(e, (OSError, HomeDirError)):
+            raise
         report.error = f"{type(e).__name__}: {e}"
         return report
 
-    for src, dest in files:
+    for src, dest in done + files:
         try:
             src.unlink()
         except OSError as e:
@@ -186,10 +249,24 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
             f"Login, settings and keyring files: {cfg}\n"
             f"Library cache and PDFs: {cache}\n\n"
             "An older stacks still looks here, so it won't find your login. Upgrade it,\n"
-            f"or run it with STACKS_HOME={cfg}\n",
+            f"or run it with STACKS_HOME={cfg}\n"
+            f"(that older stacks then keeps its library cache and PDFs in {cfg / 'cache'},\n"
+            "separate from the new cache).\n",
             encoding="utf-8",
         )
+    with contextlib.suppress(OSError):
+        journal.unlink()
     return report
+
+
+def _write_journal(journal: Path, legacy: Path) -> None:
+    """Record, durably, that a move out of ``legacy`` has begun."""
+    fd = os.open(journal, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"stacks is moving its files here from {legacy}; the next run finishes the move.\n")
+        f.flush()
+        os.fsync(f.fileno())
+    _fsync_dir(journal.parent)
 
 
 def _reraise(e: OSError) -> None:
@@ -198,8 +275,9 @@ def _reraise(e: OSError) -> None:
 
 def _place(src: Path, dest: Path) -> None:
     """Put a copy of ``src`` at ``dest`` without overwriting anything there:
-    a hard link on the same filesystem, else a copy (mode and times kept),
-    fsynced, then linked into place. Raises OSError, FileExistsError included."""
+    a hard link on the same filesystem, else a copy (mode and times kept)
+    to a fresh temp file beside it, fsynced, then linked into place. Raises
+    OSError, FileExistsError included."""
     try:
         os.link(src, dest)
         return
@@ -207,7 +285,8 @@ def _place(src: Path, dest: Path) -> None:
         raise
     except OSError:
         pass  # another filesystem, or one without hard links
-    tmp = dest.with_name(f".{dest.name}.stacks-move")
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".stacks-move")  # O_EXCL
+    os.close(fd)
     try:
         shutil.copy2(src, tmp)
         with open(tmp, "rb") as f:
@@ -215,7 +294,7 @@ def _place(src: Path, dest: Path) -> None:
         os.link(tmp, dest)
     finally:
         with contextlib.suppress(OSError):
-            tmp.unlink()
+            os.unlink(tmp)
 
 
 def _fsync_dir(d: Path) -> None:
@@ -245,11 +324,12 @@ def _private_dir(root: Path, tighten: bool) -> Path:
     except OSError as e:
         raise HomeDirError(f"can't use {root} as a stacks folder: {e.strerror}") from None
     if not stat.S_ISDIR(st.st_mode):
-        raise HomeDirError(f"{root} isn't a folder — set STACKS_HOME to a folder you own")
+        raise HomeDirError(f"{root} isn't a folder — move it out of the way, or set STACKS_HOME to a folder you own")
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
         raise HomeDirError(
             f"{root} belongs to another user (uid {st.st_uid}), who could read or replace your Audible "
-            "login or library there — set STACKS_HOME to a folder you own"
+            f"login or library there — make it yours again (chown it to your user), or set STACKS_HOME "
+            "to a folder you own"
         )
     if (created or tighten) and st.st_mode & 0o077:
         with contextlib.suppress(OSError):

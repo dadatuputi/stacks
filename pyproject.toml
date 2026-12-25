@@ -36,8 +36,9 @@ dependencies = [
     # a profile turns it on.
     "keyring>=25",
     "mutagen>=1.47.0",
-    # Where the config and cache folders go on each OS (config.py).
-    "platformdirs>=4",
+    # Where the config and cache folders go on each OS (config.py). 4.6 is
+    # the first release that honours XDG_* variables on macOS.
+    "platformdirs>=4.6",
     "pillow>=12.3",
     "pyfiglet>=1.0.0",
     # interactive.py subclasses questionary's InquirerControl, which is not

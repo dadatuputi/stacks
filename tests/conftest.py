@@ -8,10 +8,15 @@ from stacks import api, config
 @pytest.fixture(autouse=True)
 def _isolated_home(tmp_path, monkeypatch):
     """No test may read or write the real ~/.stacks or home folder:
-    STACKS_HOME and HOME point into the test's tmp_path. A test that needs
+    STACKS_HOME, HOME, USERPROFILE and ``config.legacy_home`` point into
+    the test's tmp_path. A test that needs
     another STACKS_HOME sets its own over this one."""
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    # Windows' Path.home() reads USERPROFILE, not HOME; and ~/.stacks is
+    # pinned directly too, so no platform's home lookup can reach the real one.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setattr(config, "legacy_home", lambda: tmp_path / "home" / ".stacks")
     monkeypatch.delenv("STACKS_DEBUG", raising=False)
     return tmp_path / "h"
 

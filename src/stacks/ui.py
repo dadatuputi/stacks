@@ -361,7 +361,8 @@ def render_migration(m) -> None:
     if m.moved:
         info(
             f"An older stacks still looks in {plain(m.legacy)} and won't find these: upgrade it, "
-            f"or run it with STACKS_HOME={plain(m.config)}"
+            f"or run it with STACKS_HOME={plain(m.config)}. That older stacks then keeps its library cache "
+            f"and PDFs in {plain(m.config / 'cache')}, separate from the new cache"
         )
 
 

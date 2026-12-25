@@ -285,8 +285,9 @@ stacks keeps its files in your system's standard folders, found with
 | Config | `~/.config/stacks` | `~/Library/Application Support/stacks` | `%LOCALAPPDATA%\stacks` |
 | Cache | `~/.cache/stacks` | `~/Library/Caches/stacks` | `%LOCALAPPDATA%\stacks\Cache` |
 
-On Linux, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move them when set (recent
-platformdirs releases honour them on macOS too). Set `STACKS_HOME`
+On Linux, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move them when set
+(platformdirs 4.6 and later, which stacks requires, honour them on macOS
+too). Set `STACKS_HOME`
 to keep everything in one folder instead: the config files go at its top
 level and the cache in its `cache/` subfolder. Both folders are owner-only
 (0700) and auth files are 0600. `stacks doctor` shows which folders are in
@@ -307,15 +308,21 @@ use.
 > folder has no login or settings yet, and prints each file it moved and
 > where. `~/.stacks` is left with a `MOVED.txt` that says the same. A file
 > already present at its destination is never overwritten: it stays in
-> `~/.stacks` and is listed. If the move fails partway, everything moved so
-> far is put back, stacks warns, and it uses `~/.stacks` for that run; the
-> next run tries again.
+> `~/.stacks` and is listed. If the move fails partway, or you press Ctrl-C,
+> everything moved so far is put back, stacks warns, and it uses `~/.stacks`
+> for that run; the next run tries again. If stacks is killed outright
+> partway through, the next run finishes the move. A `~/.stacks` that is a
+> link (to a synced or shared folder, say) is never moved: stacks keeps
+> using it and warns each run; set `STACKS_HOME` to the folder it points to
+> to keep that layout without the warning.
 >
 > **An older stacks still looks in `~/.stacks`**, so after the move it no
 > longer finds your login. If you have more than one install (say, two
 > environments on one machine), upgrade them all, or run the older one with
 > `STACKS_HOME` set to the new config folder, for example
 > `STACKS_HOME="$HOME/Library/Application Support/stacks" stacks` on macOS.
+> That older stacks then keeps its library cache and PDFs in the config
+> folder's `cache/` subfolder, separate from the new cache folder.
 > If an older stacks writes a new login into `~/.stacks` afterwards,
 > `stacks doctor` warns about it.
 
