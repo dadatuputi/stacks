@@ -19,13 +19,13 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `config.py` | Paths under `~/.stacks` (or `$STACKS_HOME`), `Settings` dataclass. No network. |
 | `auth.py` | Interactive login wizard, auth-file import, status/logout. Wraps `audible.Authenticator`. |
 | `session.py` | One-liner context manager: load auth -> open `audible.Client`. |
-| `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
+| `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache; `valid_items`/`clean_item` drop items without a valid ASIN and fields of the wrong type, once, at load), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
 | `crypto.py` | AAXC voucher decrypt: a thin wrapper over `audible.aescipher.decrypt_voucher_from_licenserequest` that types its errors (`VoucherDecryptError`). |
 | `downloader.py` | Stream-download the encrypted file, ffmpeg decrypt+remux to `.m4b`, best-effort chapter injection, concurrent batch orchestration. `ffprobe()` is the one ffprobe call (audit uses it too). |
 | `tagger.py` | Stamps an Audible library `item` dict onto an `.m4b`'s MP4 atoms + cover art. Pure — no matching, no network beyond cover image fetch. |
 | `matcher.py` | Fuzzy-matches an arbitrary local `.m4b` back to a library item (ASIN tag → filename → title → title+duration → tokens/prefix+duration). Used by `enrich` for files that didn't come from `stacks download`. |
 | `organizer.py` | Folder-layout planning with narrator→year→ASIN disambiguation, author-alias clustering/suggestion. Writes the per-book sidecars via `absmeta`. |
-| `absmeta.py` | Maps an Audible product dict onto Audiobookshelf's `metadata.json` schema, and writes it plus the raw dump as `audible.json`. Pure, no network. |
+| `absmeta.py` | Maps an Audible product dict onto Audiobookshelf's `metadata.json` schema, and writes it plus the raw dump as `audible.json`. Pure, no network. `names` and `series` are the one reader of an item's authors/narrators and of its series; every module goes through them. |
 | `audit.py` | Read-only ffprobe/mutagen report on a folder of `.m4b`s. |
 | `doctor.py` | Preflight diagnostics (ffmpeg+AAXC support, auth/device-identity, library cache, download-dir writability/space, optional live API probe). Pure/injectable check functions, testable without a real environment. |
 | `ops.py` | One implementation per shared operation (enrich, organize plan/apply, metadata, PDFs, audit), returning result objects. Never prompts, prints or exits; `cli.py` and `interactive.py` gather inputs, call it, and print with the `render_*` functions in `ui.py`. |
@@ -207,15 +207,21 @@ when touching `absmeta.py`:
   stacks to run as that user or with group write. A folder whose sidecars
   can't be written (read-only, full disk) is reported and skipped; the rest
   of the run goes on.
-- `organizer._held` also reads `asin` from an existing `metadata.json`, so a
-  folder organized before 2026-08-27 (raw-dump `metadata.json`, no
-  `audible.json`, an .m4b with neither ASIN tag nor `_ASIN` name) is matched
-  and migrated instead of being copied again into an `[ASIN]` folder.
-- The flip side: a destination folder holding an .m4b that can't be
-  identified at all (no ASIN tag, no `_ASIN` in its name, and no
-  `audible.json`/`metadata.json` beside it) counts as another book, so the
-  new book goes to the `Title [ASIN]` folder instead of being written
-  beside it. If that folder is taken too, the book is skipped with
+- `organizer._taken` decides whether a destination folder already holds
+  another book. Any .m4b in it other than the planned file must carry this
+  book's ASIN (tag or `_ASIN` name): Audiobookshelf reads every audio file
+  in a folder as one book, so a renamed or unidentifiable file there would
+  merge the two. The planned file itself is identified by its tag or name,
+  else the folder's `audible.json`, else its `metadata.json`, so a folder
+  organized before 2026-08-27 (raw-dump `metadata.json`, no `audible.json`,
+  an .m4b with neither ASIN tag nor `_ASIN` name) is matched and migrated
+  instead of being copied again into an `[ASIN]` folder.
+- The flip side: a planned-name .m4b that can't be identified at all (no
+  ASIN tag, no `_ASIN` in its name, and no `audible.json`/`metadata.json`
+  beside it), or any other .m4b in the folder that isn't this book (another
+  ASIN, or none), means another book is there, so the new book goes to the
+  `Title [ASIN]` folder instead of being written beside it. If that folder
+  is taken too, the book is skipped with
   `SKIP (destination holds another book)`, which `organize` (CLI and menu)
   prints as a warning and leaves out of the "organized N book(s)" count.
 

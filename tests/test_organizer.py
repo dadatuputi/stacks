@@ -834,3 +834,57 @@ def test_replace_leaves_a_copy_whose_folder_has_a_subfolder(tmp_path, monkeypatc
     log = organizer.apply_plan(entries, lib, None, write_cover=True, copy=False, replace=True)
     assert _snapshot(lib) == before and src.read_bytes() == b"fresh"
     assert len(log) == 1 and log[0].startswith(organizer.WARNED) and "shares a folder with other books" in log[0]
+
+
+def test_a_renamed_book_in_the_folder_sends_another_book_to_the_asin_rung(tmp_path, monkeypatch):
+    # review stacks-round1 #1: another book's .m4b under a name of its own,
+    # with no sidecars, made the folder look free, and the two books merged
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b", b"new")
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    other = _book(lib / entries[0].dir / "renamed by user.m4b", b"other")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B000000002" if p == other else None)
+
+    organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+
+    assert sorted(p.name for p in other.parent.iterdir()) == ["renamed by user.m4b"]
+    assert entries[0].why == "asin (folder taken)"
+    assert (lib / entries[0].dir / entries[0].m4b_name).read_bytes() == b"new"
+
+
+def test_an_unidentified_file_beside_the_book_skips_the_folder_too(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b", b"new")
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    have = _book(lib / entries[0].dir / entries[0].m4b_name, b"have")
+    _book(have.parent / "bonus.m4b", b"?")
+    _book(lib / entries[0].author / f"{entries[0].book} [{MOSS['asin']}]" / "x.m4b", b"?")
+    monkeypatch.setattr(organizer, "file_asin", lambda p: MOSS["asin"] if p == have else None)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+
+    assert log == [f"{organizer.SKIPPED}{lib / entries[0].dir / entries[0].m4b_name}"]
+    assert not (have.parent / "audible.json").exists() and src.exists()
+
+
+def test_load_aliases_keeps_only_name_pairs(tmp_path):
+    path = tmp_path / "author_aliases.json"
+    assert organizer.load_aliases(path) == ({}, [])
+    path.write_text(json.dumps({"J. Smith": "John Smith", "n": 5, "l": ["x"], "blank": " ", "e": None}))
+    assert organizer.load_aliases(path) == ({"J. Smith": "John Smith"}, ["n", "l", "blank", "e"])
+
+
+@pytest.mark.parametrize("content", [b"{not json", b"[]", b"\xff\xfe", b'"x"'])
+def test_load_aliases_refuses_a_file_that_isnt_an_object(tmp_path, content):
+    path = tmp_path / "author_aliases.json"
+    path.write_bytes(content)
+    with pytest.raises(organizer.AliasFileError):
+        organizer.load_aliases(path)
+
+
+def test_load_aliases_refuses_a_symlink(tmp_path):
+    real = tmp_path / "elsewhere.json"
+    real.write_text('{"a": "b"}')
+    (tmp_path / "author_aliases.json").symlink_to(real)
+    with pytest.raises(organizer.AliasFileError):
+        organizer.load_aliases(tmp_path / "author_aliases.json")
