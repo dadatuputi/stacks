@@ -133,6 +133,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # setuptools-scm reads the version from the newest v* tag and the
+          # commits since it; a shallow clone has neither.
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -149,6 +152,10 @@ jobs:
           "$RUNNER_TEMP/wheel/bin/stacks" --help
           "$RUNNER_TEMP/wheel/bin/stacks" doctor --help
           "$RUNNER_TEMP/wheel/bin/python" -c "import stacks.cli, stacks.downloader, stacks.absmeta"
+          # The wheel carries a git-derived version, not the no-history fallback.
+          v=$("$RUNNER_TEMP/wheel/bin/stacks" --version)
+          echo "$v"
+          case "$v" in *0.0.0+unknown*) echo "::error title=package::built without a git version"; exit 1;; esac
 
   audit:
     # Known vulnerabilities in what `pip install stacks` resolves to today,
