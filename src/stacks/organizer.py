@@ -7,7 +7,6 @@ Disambiguation ladder when author+title collide: base -> +(Narrator) ->
 
 from __future__ import annotations
 
-import json
 import os
 from collections import Counter, defaultdict
 from collections.abc import Mapping
@@ -39,13 +38,13 @@ def suggest_aliases(items: list[dict]) -> dict:
     """Group author-name spelling variants into clusters and propose a
     canonical spelling for each. Conservative by design — review the
     output; under-merging is safer than merging two real people."""
-    names: Counter[str] = Counter()
+    counts: Counter[str] = Counter()
     for it in items:
-        for a in it.get("authors") or []:
-            names[a["name"]] += 1
+        for a in absmeta.names(it.get("authors")):
+            counts[a] += 1
 
     clusters: list[list[str]] = []
-    for name in sorted(names, key=lambda n: (-names[n], n)):
+    for name in sorted(counts, key=lambda n: (-counts[n], n)):
         for c in clusters:
             if any(same_person(name, m) for m in c):
                 c.append(name)
@@ -60,7 +59,7 @@ def suggest_aliases(items: list[dict]) -> dict:
         has_hon = bool(HONORIFICS.search(n))
         _, given = name_parts(n)
         full_words = sum(1 for g in given if len(g) > 1)
-        return (has_role, has_hon, -full_words, -names[n], n)
+        return (has_role, has_hon, -full_words, -counts[n], n)
 
     out = {}
     for c in clusters:
@@ -73,10 +72,26 @@ def suggest_aliases(items: list[dict]) -> dict:
     return out
 
 
-def load_aliases(path: Path) -> dict:
-    if path.exists():
-        return json.loads(path.read_text())
-    return {}
+class AliasFileError(ValueError):
+    """``author_aliases.json`` exists but isn't a readable JSON object."""
+
+
+def load_aliases(path: Path) -> tuple[dict[str, str], list[str]]:
+    """``(aliases, ignored)``: the ``"spelling": "canonical name"`` pairs in
+    the alias file at ``path``, and the keys of entries that aren't a pair of
+    non-blank strings, which are left out. No file means no aliases. The file
+    may sit in a shared or synced download folder, so it is read like a
+    sidecar (:func:`utils.read_json`: no symlink, size-capped); one that
+    can't be read or isn't a JSON object raises :class:`AliasFileError`."""
+    if not os.path.lexists(path):
+        return {}, []
+    data = read_json(path)
+    if not isinstance(data, dict):
+        raise AliasFileError(
+            f"{path}: not a JSON object of author names (invalid JSON, not UTF-8, too large, or a symlink)"
+        )
+    aliases = {k: v for k, v in data.items() if isinstance(v, str) and k.strip() and v.strip()}
+    return aliases, [k for k in data if k not in aliases]
 
 
 def write_suggested_aliases(path: Path, suggested: dict) -> Path:
@@ -230,11 +245,10 @@ def plan(by_asin: dict, files: dict[Path, str], aliases: dict) -> list[PlanEntry
         if not valid_asin(asin) or asin not in by_asin:
             continue  # an ASIN names the [ASIN] folder rung: never let junk in
         it = by_asin[asin]
-        raw_authors = [a["name"] for a in it.get("authors") or []]
-        authors = [aliases.get(a, a) for a in raw_authors]
+        authors = [aliases.get(a, a) for a in absmeta.names(it.get("authors"))]
         author = sanitize(authors[0] if authors else "Unknown Author", 60)
         title = sanitize(it.get("title") or asin, 90)
-        narrators = [n["name"] for n in it.get("narrators") or []]
+        narrators = absmeta.names(it.get("narrators"))
         year = release_date(it)[0] or ""
         entries.append(
             PlanEntry(
@@ -316,21 +330,28 @@ def _place(src: Path, dest: Path, copy: bool) -> str | None:
     return None
 
 
-def _held(d: Path, dest: Path) -> tuple[bool, str | None]:
-    """``(occupied, asin)`` for a destination folder: whether it already holds
-    a book (the .m4b, or a sidecar naming one), and that book's ASIN if
-    known — from the file's tag or name, else the folder's ``audible.json``,
-    else its ``metadata.json``. That last one matters for a folder laid out
-    by stacks before 2026-08-27: no ``audible.json``, a raw-dump
-    ``metadata.json``, and often an .m4b with neither tag nor ``_ASIN`` name.
-    Both that dump and the ABS schema carry ``asin``."""
+def _taken(d: Path, dest: Path, asin: str) -> bool:
+    """Whether destination folder ``d`` already holds a book other than
+    ``asin``, so ``dest`` must not be written there.
+
+    Any .m4b in ``d`` other than ``dest`` must carry ``asin`` (tag or name),
+    the rule :func:`_only_this_book_in` applies: Audiobookshelf reads every
+    audio file in a folder as one book, so a renamed or unidentifiable file
+    beside it would merge the two. ``dest`` itself is identified by its tag or
+    name, else the folder's ``audible.json``, else its ``metadata.json``. That
+    last one matters for a folder laid out by stacks before 2026-08-27: no
+    ``audible.json``, a raw-dump ``metadata.json``, and often an .m4b with
+    neither tag nor ``_ASIN`` name. Both that dump and the ABS schema carry
+    ``asin``."""
+    if any(file_asin(m4b) != asin for m4b in m4b_files(d) if m4b != dest):
+        return True
     occupied = os.path.lexists(dest)
-    asin = (
+    held = (
         (file_asin(dest) if occupied else None)
         or _sidecar_asin(d / absmeta.RAW_FILENAME)
         or _sidecar_asin(d / absmeta.ABS_FILENAME)
     )
-    return occupied or asin is not None, asin
+    return (occupied or held is not None) and held != asin
 
 
 #: :func:`apply_plan` log prefixes the CLI and the menu show as warnings.
@@ -523,16 +544,14 @@ def _apply_one(
     else:
         d = out_root / e.dir
         dest = d / e.m4b_name
-        occupied, held = _held(d, dest)
-        if occupied and held != e.asin:
+        if _taken(d, dest, e.asin):
             # The folder already holds a *different* edition (the plan only
             # sees this batch), or a book that can't be identified: fall to
             # the ASIN rung rather than put this book's sidecars beside it.
             e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
             d = out_root / e.dir
             dest = d / e.m4b_name
-            occupied, held = _held(d, dest)
-            if occupied and held != e.asin:
+            if _taken(d, dest, e.asin):
                 log.append(f"{SKIPPED}{dest}")
                 return
         d.mkdir(parents=True, exist_ok=True)

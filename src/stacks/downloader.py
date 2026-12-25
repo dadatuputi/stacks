@@ -26,7 +26,7 @@ from pathlib import Path
 import audible
 import httpx
 
-from . import api, organizer
+from . import absmeta, api, organizer
 from .matcher import runtimes_agree
 from .utils import FF, NAME_BYTES, fit_bytes, https_client, mp4_tags, sanitize, valid_asin
 
@@ -69,7 +69,7 @@ def _dest_filename(item: dict, with_asin: bool = False) -> str:
     """``Author - Title.m4b``, or ``Author - Title_ASIN.m4b`` when two
     editions of a book would otherwise share a name (the ``_ASIN`` suffix is
     the form ``utils.ASIN_IN_NAME`` reads back)."""
-    author = sanitize((item.get("authors") or [{}])[0].get("name") or "Unknown Author", 60)
+    author = sanitize((absmeta.names(item.get("authors")) or ["Unknown Author"])[0], 60)
     title = sanitize(item.get("title") or item["asin"], 90)
     tail = (f"_{item['asin']}" if with_asin else "") + ".m4b"
     return fit_bytes(f"{author} - {title}", NAME_BYTES - len(tail)) + tail

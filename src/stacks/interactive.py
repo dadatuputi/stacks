@@ -31,6 +31,7 @@ from .ui import (
     render_auth_status,
     render_doctor,
     render_enrich,
+    render_ignored_aliases,
     render_imported,
     render_metadata,
     render_organize,
@@ -517,7 +518,7 @@ def run_downloads(
 
     if do_organize and downloaded:
         try:
-            aliases = organizer.load_aliases(dest_path / "author_aliases.json")
+            aliases = _load_aliases(dest_path / "author_aliases.json")
             files = {path: r.asin for r, path, _ in downloaded}
             by_asin_map = {item["asin"]: item for _, _, item in downloaded}
             entries = organizer.plan(by_asin_map, files, aliases)
@@ -582,6 +583,15 @@ def _run_enrich(files: list[Path], items: list[dict], dry_run: bool, force: bool
 
 # ------------------------------------------------------------------ organize
 
+
+def _load_aliases(path: Path) -> dict[str, str]:
+    """The author alias file's name pairs, warning about entries left out;
+    raises :class:`organizer.AliasFileError` for a file that can't be read."""
+    aliases, ignored = organizer.load_aliases(path)
+    render_ignored_aliases(ignored)
+    return aliases
+
+
 _FORCE_PROMPT = "Replace any metadata.json that differs from what stacks last wrote (e.g. edited in Audiobookshelf)?"
 
 
@@ -600,8 +610,11 @@ def _menu_organize(settings: Settings) -> None:
         warn("no cached library — run 'Refresh library cache' first")
         return
 
-    alias_path = src_dir / "author_aliases.json"
-    aliases = organizer.load_aliases(alias_path)
+    try:
+        aliases = _load_aliases(src_dir / "author_aliases.json")
+    except organizer.AliasFileError as e:
+        error(plain(e))
+        return
     if not aliases and _confirm("No author-alias file yet — suggest one now?", default=True):
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
