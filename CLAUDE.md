@@ -78,8 +78,10 @@ test account.
 
 ### Fast iteration title
 
-`stacks download "Ponzi Supernova"` (ASIN B06Y4G67WB, free, ~72 MB) is the
-quickest real download to test with.
+`stacks download "Ponzi Supernova"` (ASIN B06Y4G67WB, free, ~72 MB) was the
+quickest real download to test with, until Audible started denying its
+license (2026-12-25, see the live-audible note below). Use a short book the
+account bought instead.
 
 ## Running tests
 
@@ -239,8 +241,8 @@ when touching `absmeta.py`:
 
 - The live download path is tested by `.github/workflows/live-audible.yml`,
   run by hand (workflow_dispatch, main only). It downloads the book named
-  by its `asin` input (default 1524779261, a purchased book) with a CI-only device's auth file held as a `live-audible` environment
-  secret (`STACKS_AUTH_CI`, plus `STACKS_AUTH_CI_PASSWORD` if encrypted),
+  by its `asin` input (default 1524779261, a purchased book) with a
+  CI-only device's auth file held as a `live-audible` environment secret (`STACKS_AUTH_CI`, plus `STACKS_AUTH_CI_PASSWORD` if encrypted),
   then decodes the whole file. CI on pushes and PRs stays offline.
   Ponzi Supernova no longer works there: on 2026-12-25 Audible denied its
   license (`RequesterEligibility`/`Membership` and
