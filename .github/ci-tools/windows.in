@@ -1,0 +1,6 @@
+# Windows-only dependencies of packages in requirements-dev.txt. That lock
+# is compiled on Linux, so it leaves out what only Windows installs:
+# colorama (for typer, pytest and deptry) and pywin32-ctypes (for keyring).
+# CI's Windows job installs this beside the lock, both hash-checked.
+colorama
+pywin32-ctypes

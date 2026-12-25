@@ -122,6 +122,73 @@ jobs:
           stacks audit --help
           stacks doctor --help
 
+  # The move out of ~/.stacks has Windows- and macOS-only branches (an
+  # empty config folder removed before the rename; <config>\Cache being
+  # <config>/cache on a case-insensitive disk) that the Linux job can only
+  # simulate. Only the tests of the folders and the move run here.
+  platform-folders:
+    name: migration on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Intel macOS: the arm64 pool queued badly in Dec 2026.
+        os: [windows-latest, macos-26-intel]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            .github/ci-tools/windows.txt
+      # The same hash-checked lock as the test job. It is compiled on Linux,
+      # so Windows adds the few packages only Windows needs, hash-pinned in
+      # .github/ci-tools/windows.txt. cryptography ships no Intel macOS
+      # wheel, so there pip builds it from the locked sdist (Rust and
+      # Homebrew's OpenSSL are on the runner image).
+      - name: Install the locked dependencies
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            extra=(-r .github/ci-tools/windows.txt)
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            OPENSSL_DIR="$(brew --prefix openssl@3)"
+            export OPENSSL_DIR
+          fi
+          python -m pip install --require-hashes -r requirements-dev.txt "${extra[@]}"
+          python -m pip install --no-deps --no-build-isolation -e .
+      # A skip fails the job, as in the test job, except one whose reason
+      # starts with "platform:" (tests/conftest.py, PLATFORM_SKIP): a test
+      # that can't run on this OS, such as a POSIX mode or uid check on
+      # Windows. Those are listed in the log.
+      - name: pytest (only platform skips allowed)
+        run: |
+          pytest -q -rs tests/test_migration.py tests/test_home_dir.py tests/test_config.py \
+            --junitxml="$RUNNER_TEMP/junit.xml"
+          python - "$RUNNER_TEMP/junit.xml" <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          bad = 0
+          for case in ET.parse(sys.argv[1]).getroot().iter("testcase"):
+              for skip in case.iter("skipped"):
+                  name = f"{case.get('classname')}::{case.get('name')}"
+                  reason = skip.get("message", "")
+                  if reason.startswith("platform:"):
+                      print(f"allowed: {name} skipped ({reason})")
+                  else:
+                      bad += 1
+                      print(f"::error title=pytest::{name} skipped ({reason}); only platform skips are allowed")
+          sys.exit(1 if bad else 0)
+          EOF
+
   package:
     # What a user actually installs: build the sdist and wheel, check their
     # metadata renders, then install the wheel - not the source tree - into

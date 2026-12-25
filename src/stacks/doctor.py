@@ -390,7 +390,7 @@ def check_folders(
             f"{config_dir} could replace the login there; otherwise delete it",
         )
     old_cache = config_dir / "cache"
-    if os.path.lexists(old_cache) and not _same_folder(old_cache, cache_dir):
+    if os.path.lexists(old_cache) and not config.same_folder(old_cache, cache_dir):
         # The move's cache rename failed: the report said so once, and
         # organize looks for PDFs only in the new cache folder.
         return Check(
@@ -401,12 +401,6 @@ def check_folders(
             f"{config.leftover_cache_note(old_cache, cache_dir)}",
         )
     return Check("folders", "ok", detail)
-
-
-def _same_folder(a: Path, b: Path) -> bool:
-    """True when ``a`` and ``b`` resolve to one folder (Windows' cache is
-    ``<config>\\Cache``, the same folder as ``<config>\\cache``)."""
-    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
 def check_settings(problems: list) -> Check:

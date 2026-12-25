@@ -101,6 +101,19 @@ finding, and an unformatted file. `requirements-dev.txt` is pip-compile
 output from pyproject.toml; after changing a dependency, regenerate it with
 the command in README.md ("Development"), from Python 3.11.
 
+CI's `platform-folders` job runs only `tests/test_migration.py`,
+`tests/test_home_dir.py` and `tests/test_config.py` on Windows and Intel
+macOS, so the move's platform branches run for real. There a skip fails
+the job unless its reason starts with `platform:` (`PLATFORM_SKIP` in
+`tests/conftest.py`, used by the `posix_modes`, `posix_uids` and
+`needs_symlinks` markers there): use one of those markers for a test that
+can't run on an OS, never a bare `skipif`. The lock is compiled on Linux,
+so Windows also installs `.github/ci-tools/windows.txt` (colorama,
+pywin32-ctypes); regenerate it with `pip-compile --no-header
+--generate-hashes` in that folder if the lock gains a Windows-only
+dependency. cryptography has no Intel macOS wheel, so that runner builds it
+from the locked sdist.
+
 Typing notes: mypy type-checks calls into `audible`. Its `Client.get`/`post`
 annotate `**kwargs` as `dict[str, Any]`, so each query-parameter keyword line
 in `api.py` carries `# type: ignore[arg-type]` (`warn_unused_ignores` flags

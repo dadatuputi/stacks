@@ -165,6 +165,17 @@ def _has_config(folder: Path) -> bool:
     return bool(_config_files(folder))
 
 
+def same_folder(a: Path, b: Path) -> bool:
+    """True when ``a`` and ``b`` are one existing folder (links followed).
+    Compared by file identity, not by path: on a case-insensitive disk
+    (Windows, macOS) ``<config>/cache`` and ``<config>/Cache`` are the same
+    folder, and only Windows' ``realpath`` returns the case on disk."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _overlaps(a: Path, b: Path) -> bool:
     """True when ``a`` and ``b``, links resolved, are the same folder or one
     lies inside the other."""
@@ -265,7 +276,7 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
     old_cache = cfg / "cache"
     if os.path.lexists(old_cache):
         why = None
-        if os.path.realpath(old_cache) == os.path.realpath(cache):
+        if same_folder(old_cache, cache):
             report.cache_moved = True  # already there (Windows: the cache folder is <config>\\Cache)
         elif os.path.islink(cache) or os.path.islink(old_cache) or _overlaps(cache, old_cache):
             why = f"{cache} or {old_cache} is a link, or one lies inside the other"

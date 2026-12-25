@@ -3,12 +3,12 @@ import stat
 import sys
 
 import pytest
+from conftest import posix_modes, posix_uids
 
 from stacks import config
 
-posix = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership check")
 
-
+@posix_modes
 def test_new_override_is_created_owner_only(tmp_path, monkeypatch):
     home = tmp_path / "a" / "b"
     monkeypatch.setenv("STACKS_HOME", str(home))
@@ -16,6 +16,7 @@ def test_new_override_is_created_owner_only(tmp_path, monkeypatch):
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
 
 
+@posix_modes
 def test_existing_override_is_not_chmodded(tmp_path, monkeypatch):
     # e.g. STACKS_HOME pointed at a shared or synced folder: not ours to change
     home = tmp_path / "mine"
@@ -26,6 +27,7 @@ def test_existing_override_is_not_chmodded(tmp_path, monkeypatch):
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o750
 
 
+@posix_modes
 def test_existing_cache_inside_the_override_is_not_chmodded(tmp_path, monkeypatch):
     home = tmp_path / "mine"
     (home / "cache").mkdir(parents=True)
@@ -35,6 +37,7 @@ def test_existing_cache_inside_the_override_is_not_chmodded(tmp_path, monkeypatc
     assert stat.S_IMODE(os.stat(home / "cache").st_mode) == 0o750
 
 
+@posix_modes
 def test_new_cache_inside_the_override_is_created_owner_only(tmp_path, monkeypatch):
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "mine"))
     assert stat.S_IMODE(os.stat(config.cache_dir()).st_mode) == 0o700
@@ -48,7 +51,7 @@ def test_override_that_is_a_file_is_refused(tmp_path, monkeypatch):
         config.home_dir()
 
 
-@posix
+@posix_uids
 def test_home_owned_by_another_user_is_refused(tmp_path, monkeypatch):
     home = tmp_path / "theirs"
     home.mkdir()
