@@ -303,6 +303,7 @@ def test_an_asin_not_in_the_library_is_refused_but_stamp_still_replaces_it(book)
     assert _ff(book, "ASIN") == GENRE_ITEM["asin"] and "asin" in changed
 
 
+@needs_ffmpeg
 @pytest.mark.parametrize("title", ["The Long Book Of Many Things Volume", "Many Things The Long Book Of"])
 def test_a_foreign_asin_tag_is_refused_by_the_prefix_and_token_fallbacks_too(tmp_path, title):
     """A plain file name (no ``_ASIN``) used to let match_file retry the
