@@ -290,8 +290,15 @@ def render_audit(result, path) -> None:
             console.print(Text.assemble("    ", literal(f), style="dim"))
 
 
-def imported_message(path, profile: str) -> str:
-    return f"imported {plain(path)} into profile '{plain(profile)}'"
+def render_imported(path, profile: str) -> None:
+    """Report an ``auth import``, and that the source file was left in place:
+    it is a second copy of a long-lived login (refresh token and device
+    key), often unencrypted."""
+    success(f"imported {plain(path)} into profile '{plain(profile)}'")
+    warn(
+        f"the original file {plain(path)} still exists and holds the same Audible login "
+        "(refresh token and device key); delete it if nothing else uses it"
+    )
 
 
 def render_auth_status(status: dict) -> None:

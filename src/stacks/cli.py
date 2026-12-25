@@ -22,7 +22,6 @@ from .session import open_session
 from .ui import (
     console,
     error,
-    imported_message,
     info,
     literal,
     make_table,
@@ -33,6 +32,7 @@ from .ui import (
     render_auth_status,
     render_doctor,
     render_enrich,
+    render_imported,
     render_metadata,
     render_organize,
     render_organize_plan,
@@ -136,7 +136,7 @@ def auth_import(
     except auth_mod.AuthError as e:
         error(plain(e))
         raise typer.Exit(1) from None
-    success(imported_message(path, profile))
+    render_imported(path, profile)
 
 
 @auth_app.command("status")

@@ -21,7 +21,6 @@ from .ui import (
     detail_line,
     download_progress,
     error,
-    imported_message,
     info,
     literal,
     panel,
@@ -32,6 +31,7 @@ from .ui import (
     render_auth_status,
     render_doctor,
     render_enrich,
+    render_imported,
     render_metadata,
     render_organize,
     render_organize_plan,
@@ -720,7 +720,7 @@ def _menu_import(profile: str) -> bool:
     dest_password = _new_file_password(encrypt)
     path = Path(path).expanduser()
     auth_mod.import_file(path, profile, dest_password=dest_password)
-    success(imported_message(path, profile))
+    render_imported(path, profile)
     return True
 
 

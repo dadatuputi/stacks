@@ -411,3 +411,14 @@ def test_download_exits_one_cleanly_when_ffprobe_is_missing(tmp_path, monkeypatc
     text = " ".join((out.out + out.err).split())
     assert "ffprobe" in text and "not on your PATH" in text
     assert "unexpected error" not in text and "Traceback" not in text
+
+
+def test_auth_import_says_the_source_file_still_holds_the_login(tmp_path, monkeypatch):
+    src = tmp_path / "auth.txt"
+    src.write_text("{}")
+    monkeypatch.setattr(auth_mod, "import_file", lambda *a, **k: object())
+    r = CliRunner().invoke(cli.app, ["auth", "import", str(src), "--no-encrypt"])
+    assert r.exit_code == 0, r.output
+    out = " ".join(r.output.split())
+    assert "still exists" in out and "auth.txt" in out
+    assert src.exists()  # warned about, never deleted

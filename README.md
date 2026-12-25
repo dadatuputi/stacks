@@ -157,6 +157,9 @@ would leave the old device registered with Amazon. Run `stacks auth logout`
 first (it deregisters the device; if that fails for any reason other than an
 expired login it keeps the file and exits 1, and `--keep-device` just deletes
 it), or use another `--profile`. The same applies to `stacks auth import`.
+`stacks auth import` copies the login and leaves the file you imported in
+place, and says so: that file still holds the same refresh token and device
+key, so delete it once nothing else uses it.
 
 ### Exit status
 
