@@ -388,8 +388,9 @@ def _verify_runtime(path: Path, item: dict) -> None:
         raise DownloadError("couldn't read the downloaded book's length to check it is complete") from None
     if file_min < library_min and not runtimes_agree(library_min, file_min):
         raise DownloadError(
-            f"downloaded audio runs {file_min:.0f} min but the book is {library_min:.0f} min — "
-            "the download was likely cut short"
+            f"downloaded audio runs {file_min:.0f} min but the library says {library_min:.0f} min — "
+            "the download was likely cut short, or the library's runtime is wrong "
+            "(run `stacks library sync`, then try again)"
         )
 
 

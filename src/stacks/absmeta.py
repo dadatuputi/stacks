@@ -168,7 +168,7 @@ def series(item: dict) -> list[tuple[str, str]]:
         if isinstance(s, str):
             title, seq = _text(s), None
         elif isinstance(s, dict):
-            title, seq = _text(s.get("title") or s.get("name")), _text(s.get("sequence"))
+            title, seq = _text(s.get("title")), _text(s.get("sequence"))
         else:
             continue
         if title and (title, seq or "") not in out:

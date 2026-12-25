@@ -277,7 +277,11 @@ when touching `absmeta.py`:
   A response with no Content-Length can't be checked that way, so after the
   remux `_verify_runtime` refuses an output shorter than the item's
   `runtime_length_min` by more than `matcher.runtimes_agree`'s tolerance
-  (max of 3 min and 5%). An item with no runtime is not checked.
+  (max of 3 min and 5%). An item with no runtime is not checked. The 5%
+  is loose for a long book: a 30 h book can lose up to 90 min and still
+  pass, so this catches a stream cut off early, not a few missing minutes.
+  The failure message points at `stacks library sync`, since a stale or
+  wrong `runtime_length_min` in the cache fails the check too.
 - ~~No `stacks doctor`/preflight command~~ — done. `stacks doctor` (and the
   🩺 menu entry) checks ffmpeg presence + **AAXC decrypt support** (probes
   `ffmpeg -h demuxer=mov` for `-audible_key`, the accurate signal — note the
