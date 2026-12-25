@@ -1,3 +1,5 @@
+import os
+import tempfile
 from pathlib import Path
 
 import keyring
@@ -8,6 +10,33 @@ from keyring.backends import fail
 from stacks import api, config
 
 pytest_plugins = ["pytester"]
+
+# Tests that can't run on some platform. Every reason starts with
+# PLATFORM_SKIP: CI's Windows and macOS job (.github/workflows/ci.yml,
+# "migration on Windows and macOS") allows skips with that prefix and fails
+# on any other, and the Linux job allows none.
+PLATFORM_SKIP = "platform:"
+
+
+def _can_symlink() -> bool:
+    """Windows creates symlinks only with a privilege (admin or Developer Mode)."""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            os.symlink(d, os.path.join(d, "link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            return False
+    return True
+
+
+#: chmod on Windows sets only the read-only flag; stat reports 0o777/0o666.
+posix_modes = pytest.mark.skipif(
+    os.name == "nt", reason=f"{PLATFORM_SKIP} Windows has no POSIX permission bits to check"
+)
+#: Ownership checks need uids; Windows has none (``os.getuid`` is missing).
+posix_uids = pytest.mark.skipif(not hasattr(os, "getuid"), reason=f"{PLATFORM_SKIP} no uids on Windows")
+needs_symlinks = pytest.mark.skipif(
+    not _can_symlink(), reason=f"{PLATFORM_SKIP} can't create symlinks here (Windows without the privilege)"
+)
 
 
 @pytest.fixture(autouse=True)

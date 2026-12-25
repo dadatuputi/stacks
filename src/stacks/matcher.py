@@ -172,7 +172,9 @@ def match_file(path: Path, by_asin: dict, by_title: dict) -> MatchResult:
     tags = f.tags
     minutes = duration_minutes(f)
     result = match(path, tags, minutes, by_asin, by_title)
-    if result.item is None and not ASIN_IN_NAME.search(path.name):
+    # An ASIN in the tag or the file name says which book this is; when
+    # ``match`` refused it, a looser title guess must not override that.
+    if result.item is None and not existing_asin(tags) and not ASIN_IN_NAME.search(path.name):
         title = tags.get("\xa9nam", [""])[0] if tags is not None else ""
         for fallback in (match_prefix, match_tokens):
             fb = fallback(title, minutes, by_title)

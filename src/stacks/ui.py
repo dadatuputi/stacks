@@ -30,6 +30,7 @@ from rich.text import Text
 from rich.theme import Theme
 from rich.traceback import Traceback
 
+from . import config
 from .doctor import worst_status
 from .utils import INVISIBLE
 
@@ -207,6 +208,9 @@ def render_enrich(result, dry_run: bool, root: Path | None = None) -> None:
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
     for r in result.rows:
         shown = _shown_path(r.file, root)
+        if r.skipped:
+            table.add_row(literal(shown), "[warn]skipped[/warn]", literal(r.how[:40]))
+            continue
         if r.item is None:
             table.add_row(literal(shown), "[danger]no match[/danger]", literal(r.how[:40]))
             continue
@@ -216,13 +220,17 @@ def render_enrich(result, dry_run: bool, root: Path | None = None) -> None:
             changed = literal(", ".join(r.changes)[:60] or "-")
         table.add_row(literal(shown), literal(r.how, style="success"), changed)
     console.print(table)
-    total = len(result.rows)
+    total = len(result.rows) - len(result.skipped)
     (success if result.matched == total else warn)(f"{result.matched}/{total} matched")
     if result.failed:
         warn(f"{len(result.failed)} file(s) couldn't be tagged (read-only? disk full?)")
     if result.unmatched:
         warn(f"{len(result.unmatched)} unmatched:")
         for r in result.unmatched:
+            console.print(detail_line(_shown_path(r.file, root, width=None), r.how))
+    if result.skipped:
+        warn(f"{len(result.skipped)} skipped:")
+        for r in result.skipped:
             console.print(detail_line(_shown_path(r.file, root, width=None), r.how))
 
 
@@ -376,11 +384,7 @@ def render_migration(m) -> None:
         console.print(Text.assemble("  ", literal(m.config / "cache"), " → ", literal(m.cache)))
     for w in m.warnings:
         warn(plain(w))
-    info(
-        f"An older stacks still looks in {plain(m.legacy)} and won't find your login: upgrade it, "
-        f"or run it with STACKS_HOME={plain(m.config)}. That older stacks then keeps its library cache "
-        f"and PDFs in {plain(m.config / 'cache')}, separate from the new cache"
-    )
+    info(plain(config.older_stacks_note(m.legacy, m.config)))
 
 
 _TAGLINES = [

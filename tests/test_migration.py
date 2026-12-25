@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import needs_symlinks, posix_modes, posix_uids
 
 from stacks import config, doctor, ui
 
@@ -71,14 +72,8 @@ def test_first_run_moves_the_folder_and_its_cache(dirs):
     assert (cache / "pdfs" / "B0.pdf").is_file()
     assert config.Settings.load().workers == 2
 
-    # file modes kept; both folders owner-only
-    assert _mode(cfg / "auth-default.json") == 0o600
-    assert _mode(cfg / "settings.json") == 0o644
-    assert _mode(cfg) == 0o700 and _mode(cache) == 0o700
-
-    # ~/.stacks is back, owner-only, with only the note saying where things went
+    # ~/.stacks is back, with only the note saying where things went
     assert [p.name for p in legacy.iterdir()] == [config.MOVED_NOTE]
-    assert _mode(legacy) == 0o700
     note = (legacy / config.MOVED_NOTE).read_text()
     assert str(cfg) in note and str(cache) in note and f"STACKS_HOME={cfg}" in note
     assert f"library cache and PDFs in {cfg / 'cache'}" in note  # an older stacks' cache stays apart
@@ -87,6 +82,17 @@ def test_first_run_moves_the_folder_and_its_cache(dirs):
     assert report is not None and report.error is None and report.cache_moved and not report.warnings
     assert config.migrate() is None  # reported once
     assert config.fallback_reason() is None and config.legacy_auth_files() == []
+
+
+@posix_modes
+def test_the_move_keeps_file_modes_and_makes_the_folders_owner_only(dirs):
+    legacy, cfg, cache = dirs
+    _old_home(legacy)
+    assert config.home_dir() == cfg and config.cache_dir() == cache
+    assert _mode(cfg / "auth-default.json") == 0o600
+    assert _mode(cfg / "settings.json") == 0o644
+    assert _mode(cfg) == 0o700 and _mode(cache) == 0o700
+    assert _mode(legacy) == 0o700  # recreated for the note
 
 
 def test_a_note_left_from_an_earlier_move_starts_no_new_one(dirs, monkeypatch):
@@ -192,6 +198,7 @@ def test_a_move_made_by_another_stacks_at_the_same_moment_is_used(dirs, monkeypa
     assert config.Settings.load().workers == 2
 
 
+@needs_symlinks
 @pytest.mark.parametrize("target", ["empty", "dangling"])
 def test_a_link_with_no_login_behind_it_is_not_an_error(dirs, tmp_path, target):
     legacy, cfg, cache = dirs
@@ -207,6 +214,7 @@ def test_a_link_with_no_login_behind_it_is_not_an_error(dirs, tmp_path, target):
     assert legacy.is_symlink()
 
 
+@posix_uids
 def test_another_users_stacks_folder_is_named_and_never_offered(dirs, monkeypatch, capsys):
     legacy, cfg, cache = dirs
     _old_home(legacy)
@@ -224,6 +232,7 @@ def test_another_users_stacks_folder_is_named_and_never_offered(dirs, monkeypatc
     assert "belongs to another user" in capsys.readouterr().out
 
 
+@posix_uids
 def test_an_empty_folder_of_another_user_is_not_mentioned(dirs, monkeypatch):
     legacy, _cfg, _cache = dirs
     legacy.mkdir(parents=True)
@@ -250,6 +259,9 @@ def test_windows_removes_an_empty_config_folder_before_renaming(dirs, monkeypatc
 
 
 def test_a_cache_folder_inside_the_config_folder_windows_layout(dirs, monkeypatch):
+    """On a case-insensitive disk (CI's Windows and macOS job) the moved
+    <config>/cache already is <config>/Cache: nothing to rename. On Linux
+    the two names differ and the cache is really renamed."""
     legacy, cfg, _cache = dirs
     _old_home(legacy)
     import platformdirs
@@ -270,7 +282,7 @@ def test_an_empty_config_folder_is_moved_onto(dirs):
     assert (cfg / "auth-default.json").is_file()
 
 
-@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
+@needs_symlinks
 def test_a_linked_stacks_folder_is_never_moved(dirs, tmp_path):
     legacy, cfg, cache = dirs
     target = tmp_path / "Dropbox" / "stacks"
@@ -287,7 +299,7 @@ def test_a_linked_stacks_folder_is_never_moved(dirs, tmp_path):
     assert "is a link" in report.error and f"STACKS_HOME={target}" in report.error
 
 
-@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
+@needs_symlinks
 @pytest.mark.parametrize("which", ["config", "cache"])
 @pytest.mark.parametrize("into", [".", "cache"])
 def test_a_new_folder_linked_into_stacks_moves_and_deletes_nothing(dirs, which, into):
@@ -353,6 +365,25 @@ def test_a_failed_cache_rename_still_moves_the_login(dirs, monkeypatch, capsys):
     assert f"stayed in {cfg / 'cache'}" in out and "stacks library sync" in out and "can be deleted" in out
     # the old folder holds the PDFs too, which a library sync doesn't bring back
     assert "pdfs/" in out and "`stacks pdfs` again" in out, out
+
+    # MOVED.txt says where the cache really is, not where it was meant to go
+    note = (legacy / config.MOVED_NOTE).read_text()
+    assert f"Library cache and PDFs: still in {cfg / 'cache'}, not moved to {cache}" in note
+    assert f"Library cache and PDFs: {cache}\n" not in note
+
+    # and doctor keeps saying so on later runs, after the one-time report
+    _forget_this_run(monkeypatch)
+    assert config.migrate() is None
+    check = doctor.check_folders(cfg, cache, legacy, config.legacy_auth_files(), config.fallback_reason())
+    assert check.status == "warn" and str(cfg / "cache") in check.detail
+    assert "stacks library sync" in check.hint and "pdfs/" in check.hint and "can be deleted" in check.hint
+
+
+def test_doctor_is_quiet_when_the_cache_folder_is_the_config_cache_folder(tmp_path):
+    """STACKS_HOME and Windows keep the cache inside the config folder."""
+    (tmp_path / "c" / "cache").mkdir(parents=True)
+    check = doctor.check_folders(tmp_path / "c", tmp_path / "c" / "cache", tmp_path / ".stacks", [])
+    assert check.status == "ok"
 
 
 def test_a_cache_folder_with_files_is_not_moved_onto(dirs):
@@ -499,7 +530,7 @@ def test_the_loser_of_a_race_does_not_warn_about_a_folder_already_moved(dirs, mo
     assert config.fallback_reason() is None
 
 
-@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
+@needs_symlinks
 @pytest.mark.parametrize("target", ["empty", "dangling"])
 def test_a_config_folder_that_is_a_link_is_never_moved_onto(dirs, tmp_path, target):
     legacy, cfg, cache = dirs

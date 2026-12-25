@@ -4,6 +4,7 @@ import os
 import stat
 
 import pytest
+from conftest import posix_modes
 
 from stacks import catalog, config, ui
 
@@ -51,11 +52,13 @@ def test_invalid_profile_too_long_for_a_filename_is_still_a_valueerror(home):
         config.set_profile("a b" * 200)
 
 
+@posix_modes
 def test_home_dir_is_owner_only(home):
     config.home_dir()
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
 
 
+@posix_modes
 def test_existing_platform_config_dir_is_tightened(tmp_path, monkeypatch):
     # e.g. made by hand, or by another tool, with the umask's mode
     monkeypatch.delenv("STACKS_HOME", raising=False)
@@ -78,9 +81,12 @@ def test_unknown_quality_in_settings_falls_back():
 def test_default_download_dir_follows_the_home_folder_at_load_time(tmp_path, monkeypatch):
     # Read when Settings is made, not frozen at import: the import-time value
     # pointed every test run at the real ~/Audiobooks.
-    monkeypatch.setenv("HOME", str(tmp_path / "one"))
+    # Path.home() reads HOME on POSIX and USERPROFILE on Windows
+    for var in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(var, str(tmp_path / "one"))
     assert config.Settings().download_dir == str(tmp_path / "one" / "Audiobooks")
-    monkeypatch.setenv("HOME", str(tmp_path / "two"))
+    for var in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(var, str(tmp_path / "two"))
     assert config.Settings.load().download_dir == str(tmp_path / "two" / "Audiobooks")
 
 

@@ -213,3 +213,30 @@ def test_enrich_table_keeps_the_end_of_a_long_path():
     long = Path("/lib") / ("Author " * 10) / ("Title " * 10) / "the-file.m4b"
     shown = ui._shown_path(long, Path("/lib"))
     assert len(shown) == 50 and shown.startswith("…") and shown.endswith("the-file.m4b")
+
+
+def test_enrich_skips_a_symlinked_book_and_says_so(tmp_path, monkeypatch, capsys):
+    """A link in a library folder made enrich retag its target, even a file
+    outside the folder."""
+    outside = tmp_path / "outside" / "mine.m4b"
+    outside.parent.mkdir()
+    outside.write_bytes(b"x")
+    lib = tmp_path / "Lib"
+    (lib / "sub").mkdir(parents=True)
+    (lib / "sub" / "link.m4b").symlink_to(outside)
+    (lib / "real.m4b").write_bytes(b"x")
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [BOOK])
+    monkeypatch.setattr(matcher, "match_file", lambda *a: matcher.MatchResult(BOOK, "asin-tag"))
+    stamped = []
+    monkeypatch.setattr(tagger, "stamp", lambda f, item, opts: stamped.append(f) or [])
+    monkeypatch.setattr(ui.console, "width", 200)
+
+    r = CliRunner().invoke(cli.app, ["enrich", str(lib)])
+    assert r.exit_code == 0, r.output
+    _menu_answers(monkeypatch, [str(lib)], [False, False])
+    interactive._menu_enrich(interactive.Settings())
+    assert stamped == [lib / "real.m4b", lib / "real.m4b"]
+    for out in (r.output, capsys.readouterr().out):
+        text = " ".join(out.split())
+        assert "1/1 matched" in text and "1 skipped:" in text
+        assert "sub/link.m4b: symlink, not followed" in text

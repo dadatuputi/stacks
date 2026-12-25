@@ -303,6 +303,27 @@ def test_an_asin_not_in_the_library_is_refused_but_stamp_still_replaces_it(book)
     assert _ff(book, "ASIN") == GENRE_ITEM["asin"] and "asin" in changed
 
 
+@pytest.mark.parametrize("title", ["The Long Book Of Many Things Volume", "Many Things The Long Book Of"])
+def test_a_foreign_asin_tag_is_refused_by_the_prefix_and_token_fallbacks_too(tmp_path, title):
+    """A plain file name (no ``_ASIN``) used to let match_file retry the
+    refused file by title prefix or tokens, and enrich then overwrote the
+    file's own ASIN with the library's."""
+    from stacks import ops
+
+    book = _ffmpeg_book(tmp_path / "Some Book.m4b")
+    _edit(book, **{"\xa9nam": [title], f"----:{FF}:ASIN": [MP4FreeForm(b"B0OTHER001")]})
+    library = [{"asin": "B0LIBRARY1", "title": "The Long Book Of Many Things", "runtime_length_min": 1}]
+    refused = "ASIN tag B0OTHER001 not in library (run `stacks library sync` if you bought it recently)"
+
+    by_asin, by_title = build_index(library)
+    result = matcher.match_file(book, by_asin, by_title)
+    assert result.item is None and result.how == refused
+
+    rows = ops.enrich([book], library, NO_COVERS).rows
+    assert [(r.item, r.how) for r in rows] == [(None, refused)]
+    assert _ff(book, "ASIN") == "B0OTHER001"
+
+
 @needs_ffmpeg
 def test_hand_set_grouping_and_movement_are_kept_without_force(book):
     _edit(

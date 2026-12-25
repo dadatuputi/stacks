@@ -28,7 +28,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `absmeta.py` | Maps an Audible product dict onto Audiobookshelf's `metadata.json` schema, and writes it plus the raw dump as `audible.json`. Pure, no network. `names` and `series` are the one reader of an item's authors/narrators and of its series; every module goes through them. |
 | `audit.py` | Read-only ffprobe/mutagen report on a folder of `.m4b`s. |
 | `doctor.py` | Preflight diagnostics (ffmpeg+AAXC support, auth/device-identity, library cache, download-dir writability/space, optional live API probe). Pure/injectable check functions, testable without a real environment. |
-| `ops.py` | One implementation per shared operation (enrich, organize plan/apply, metadata, PDFs, audit), returning result objects. Never prompts, prints or exits; `cli.py` and `interactive.py` gather inputs, call it, and print with the `render_*` functions in `ui.py`. |
+| `ops.py` | One implementation per shared operation (enrich, organize plan/apply, metadata, PDFs, audit), returning result objects. `enrich` skips a symlinked file rather than retag its target (it writes in place); `utils.m4b_files` still lists links for the read-only callers. Never prompts, prints or exits; `cli.py` and `interactive.py` gather inputs, call it, and print with the `render_*` functions in `ui.py`. |
 | `catalog.py` | Presentation-layer search/labeling over the cached library, used by both `cli.py` and `interactive.py`. |
 | `ui.py` | Rich theme, banner, table/progress-bar factories — all the "snazzy" visuals live here — plus the shared renderers for `ops.py` results and doctor checks. |
 | `interactive.py` | The menu-driven flow. Two functions (`pick_books`, `run_downloads`) are deliberately public because `cli.py`'s `download` command reuses them when invoked without explicit ASINs. |
@@ -100,6 +100,19 @@ CI fails on any skipped test, any ruff, mypy, deptry or `pip check`
 finding, and an unformatted file. `requirements-dev.txt` is pip-compile
 output from pyproject.toml; after changing a dependency, regenerate it with
 the command in README.md ("Development"), from Python 3.11.
+
+CI's `platform-folders` job runs only `tests/test_migration.py`,
+`tests/test_home_dir.py` and `tests/test_config.py` on Windows and Intel
+macOS, so the move's platform branches run for real. There a skip fails
+the job unless its reason starts with `platform:` (`PLATFORM_SKIP` in
+`tests/conftest.py`, used by the `posix_modes`, `posix_uids` and
+`needs_symlinks` markers there): use one of those markers for a test that
+can't run on an OS, never a bare `skipif`. The lock is compiled on Linux,
+so Windows also installs `.github/ci-tools/windows.txt` (colorama,
+pywin32-ctypes); regenerate it with `pip-compile --no-header
+--generate-hashes` in that folder if the lock gains a Windows-only
+dependency. cryptography has no Intel macOS wheel, so that runner builds it
+from the locked sdist.
 
 Typing notes: mypy type-checks calls into `audible`. Its `Client.get`/`post`
 annotate `**kwargs` as `dict[str, Any]`, so each query-parameter keyword line
@@ -182,12 +195,16 @@ when touching `absmeta.py`:
   land in the next or previous year — but it means a year-disambiguated
   folder from an older stacks can get a different name on a new organize.
   Likewise, since 2026-12 `sanitize` and `fit_bytes` strip a trailing `.`
-  left by a cut (PR 47), so a book whose folder name used to end in `.`
-  gets a new folder on the next organize. The .m4b moves; its old folder is
-  left holding only `metadata.json`/`audible.json`/`.stacks-metadata.sha256`
-  (and cover). `apply_plan` reports such a folder as a `WARN` line
-  (`_sidecars_only`: nothing else in it, `audible.json` naming this ASIN)
-  and never deletes it.
+  left by a cut (PR 47). Existing folders keep their old names: organize
+  lists only the top level of the folder it is given, so `stacks organize
+  <library>` never sees a book already filed in `Author/Title./`, and a
+  redownload replaces the old copy where it is (`_old_copy`). Only new
+  placements get the new name. The one way an old folder is left behind is
+  organizing that single book folder on its own (`stacks organize
+  "Lib/Author/Title." --out Lib --apply`): the .m4b moves and the folder
+  keeps only `metadata.json`/`audible.json`/`.stacks-metadata.sha256` (and
+  cover). `apply_plan` reports that as a `WARN` line (`_sidecars_only`:
+  nothing else in it, `audible.json` naming this ASIN) and never deletes it.
 - Migration: renaming doesn't clean up files already on disk, so
   `stacks metadata <library>` (menu: 🧾) rewrites the sidecars for an existing
   tree, and `apply_plan` refreshes them even on its `SKIP (exists)` path.
@@ -284,49 +301,32 @@ A config folder that is a symlink (checked with `os.path.islink`, so a
 dangling one too) is refused the same way, naming its path: `rename` of a
 folder onto a link fails with a bare "Not a directory".
 
-The move itself is `os.rename(~/.stacks, config)` after a plain `mkdir` of
-the config folder's parent, then `os.rename(<config>/cache, cache)` when the
-cache folder is missing or empty and neither side is a link. **Why a single
-rename:** it can't half-finish, and nothing is copied or deleted, so there
-is no journal, resume or rollback to get wrong (an earlier per-file version
-of this PR had all three, and a `samefile` check that followed links could
-unlink the only copy). On POSIX `rename` won't replace a non-empty folder; on Windows it won't
-replace any, so there (`config._WINDOWS`) an empty config folder is
-`rmdir`ed first (a non-empty one stays, and the rename fails safely).
-Two stacks running the first move at once: when the rename fails with
-ENOENT, or any refusal or failure finds config in the config folder, the
-other process moved it, and this one uses the config folder without a
-report. Any other `OSError` (EXDEV across filesystems, ENOTEMPTY, EACCES)
-leaves everything in place and falls back for this run ("stacks is using
-`~/.stacks` for this run"); stacks never copies across
-filesystems, and the warning tells the user to move the folder by hand or
-set `STACKS_HOME`. A failed cache rename only warns: the old cache stays in
-`<config>/cache`, `stacks library sync` rebuilds it, and that folder can be
-deleted once its `pdfs/` is moved to the cache folder (or `stacks pdfs` is
-run again: a library sync doesn't bring PDFs back). Both folders are chmod'ed 0700 after the move (an older stacks
-made `~/.stacks` with the umask's mode). Last, `~/.stacks` is recreated
-(0700) holding only `MOVED.txt`; a failure there is a warning, not a failed
-move. A `~/.stacks` with only `MOVED.txt` has no login or settings, so it
-starts no new move. Relative symlinks inside `~/.stacks` that point
-outside it break after the move (the folder is one level deeper or
-elsewhere); stacks doesn't rewrite them. With `STACKS_HOME` set no migration runs,
-`fallback_reason()` is None and `legacy_auth_files()` is empty.
+The move is `os.rename(~/.stacks, config)`, then
+`os.rename(<config>/cache, cache)` when the cache folder is missing or
+empty and neither side is a link. **Why a single rename:** it can't
+half-finish, and nothing is copied or deleted, so there is no journal,
+resume or rollback to get wrong (an earlier per-file version had all three,
+and a `samefile` check that followed links could unlink the only copy).
+**Why no copy across filesystems:** a copy is exactly the half-finished,
+two-copies state the rename avoids; EXDEV and any other `OSError` leave
+everything in place and fall back to `~/.stacks` for that run. Windows'
+rename won't replace even an empty folder, so there (`config._WINDOWS`) an
+empty config folder is `rmdir`ed first. ENOENT, or config found in the
+config folder after a failure, means another stacks moved it at the same
+moment, and this one uses the config folder without a report. A failed
+cache rename is only a warning; `MOVED.txt` (left in a recreated, 0700
+`~/.stacks`) then names where the cache really is, and `doctor.check_folders`
+warns for as long as `<config>/cache` exists apart from the cache folder.
 
-The report is handed out once by `config.migrate()`, which the CLI's root
-callback calls before anything else and prints with `ui.render_migration`:
-the two renames, any warning, and that an older stacks still reads
-`~/.stacks` (upgrade it, or run it with `STACKS_HOME=<config folder>`, in
-which case that older stacks keeps its library cache and PDFs in
-`<config folder>/cache`, apart from the new cache; MOVED.txt, the doctor
-hint and the README say the same). For bare `stacks` the report goes into
-`interactive.run(migration=...)` and is printed after the banner, because
-the menu clears the screen first. `stacks doctor`'s "folders" check shows
-both paths and warns with the reason when this run fell back, or when
-`~/.stacks` holds an `auth-*.json` that stacks doesn't read (compared by
-realpath, so a fallback never counts). A refused folder (`HomeDirError`)
-names both fixes: set `STACKS_HOME`, or fix the folder (chown it back, or
-move a non-folder out of the way). `platformdirs>=4.6` is the floor: the
-first release that honours `XDG_*` on macOS.
+User-facing advice about the move lives in one place each:
+`config.older_stacks_note` (an older stacks still reading `~/.stacks`) and
+`config.leftover_cache_note` (a cache the move left behind). MOVED.txt,
+`ui.render_migration` and the doctor hint call them; README's "Moving from
+`~/.stacks`" explains the same for users. `config.migrate()` hands the
+report out once; the CLI's root callback prints it, and bare `stacks`
+prints it after the banner (the menu clears the screen first).
+`platformdirs>=4.6` is the floor: the first release that honours `XDG_*`
+on macOS.
 
 Tests never see the real folders: conftest sets `STACKS_HOME`, `HOME` and
 `USERPROFILE` (Windows' `Path.home()`) into `tmp_path`, pins

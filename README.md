@@ -32,7 +32,8 @@ your Audible library, downloaded · decrypted · tagged · shelved
   Audiobookshelf shows embedded tags to every user of a library; enrich
   removes the `PURCHASE_DATE` atom older versions of stacks wrote (run
   `stacks enrich <library>` once over a library they organized; enrich
-  searches subfolders). `stacks enrich` also tags files
+  searches subfolders, but skips a symlinked `.m4b` and lists it as
+  skipped, since it edits files in place). `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. A file whose ASIN tag names a book that isn't in
   your library (another account or region, or a book bought since the last
@@ -339,7 +340,8 @@ may empty; `stacks pdfs` fetches them again.
 > folder's `cache/` subfolder: `stacks library sync` rebuilds it in the new
 > place. That subfolder also holds your downloaded PDFs (`pdfs/`): move
 > them to the new cache folder first, or run `stacks pdfs` again; then the
-> old one can be deleted.
+> old one can be deleted. `MOVED.txt` then says the cache is still there,
+> and `stacks doctor` warns until that subfolder is gone.
 >
 > **An older stacks still looks in `~/.stacks`**, so after the move it no
 > longer finds your login. If you have more than one install (say, two
@@ -355,6 +357,10 @@ may empty; `stacks pdfs` fetches them again.
 > another profile name (`stacks --profile <name> auth import <file>`)
 > rather than moving it into the config folder, where it could replace the
 > login already there.
+>
+> stacks prints this advice itself, after the move, in `MOVED.txt` and in
+> `stacks doctor`. Its one copy in the code is `older_stacks_note` and
+> `leftover_cache_note` in `src/stacks/config.py`; change it there.
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by

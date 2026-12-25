@@ -110,6 +110,29 @@ def legacy_auth_files() -> list[Path]:
     return [p for p in _config_files(legacy) or [] if p.name != "settings.json"]
 
 
+def older_stacks_note(legacy: Path, cfg: Path) -> str:
+    """What to do about an older stacks that still reads ``legacy``
+    (``~/.stacks``). The one copy of this advice: MOVED.txt, the move's
+    report and ``stacks doctor`` all print it, and README's "Moving from
+    ~/.stacks" points here."""
+    return (
+        f"An older stacks still looks in {legacy} and won't find your login: upgrade it, "
+        f"or run it with STACKS_HOME={cfg}. That older stacks then keeps its library cache "
+        f"and PDFs in {cfg / 'cache'}, separate from the new cache"
+    )
+
+
+def leftover_cache_note(old_cache: Path, cache: Path) -> str:
+    """What to do with a cache the move left in ``<config>/cache``. The one
+    copy of this advice, printed by the move's report, MOVED.txt and
+    ``stacks doctor``."""
+    return (
+        f"`stacks library sync` rebuilds the library cache in {cache}. {old_cache} also holds downloaded "
+        f"PDFs (pdfs/): move that folder to {cache} first, or run `stacks pdfs` again; then {old_cache} "
+        "can be deleted"
+    )
+
+
 def _uid() -> int | None:
     return os.getuid() if hasattr(os, "getuid") else None
 
@@ -140,6 +163,17 @@ def _config_files(folder: Path) -> list[Path] | None:
 def _has_config(folder: Path) -> bool:
     """True when ``folder`` holds a login or settings."""
     return bool(_config_files(folder))
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    """True when ``a`` and ``b`` are one existing folder (links followed).
+    Compared by file identity, not by path: on a case-insensitive disk
+    (Windows, macOS) ``<config>/cache`` and ``<config>/Cache`` are the same
+    folder, and only Windows' ``realpath`` returns the case on disk."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def _overlaps(a: Path, b: Path) -> bool:
@@ -242,7 +276,7 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
     old_cache = cfg / "cache"
     if os.path.lexists(old_cache):
         why = None
-        if os.path.realpath(old_cache) == os.path.realpath(cache):
+        if same_folder(old_cache, cache):
             report.cache_moved = True  # already there (Windows: the cache folder is <config>\\Cache)
         elif os.path.islink(cache) or os.path.islink(old_cache) or _overlaps(cache, old_cache):
             why = f"{cache} or {old_cache} is a link, or one lies inside the other"
@@ -259,21 +293,23 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
                 why = e.strerror or str(e)
         if why:
             report.warnings.append(
-                f"the library cache stayed in {old_cache} ({why}). `stacks library sync` rebuilds it in "
-                f"{cache}. {old_cache} also holds downloaded PDFs (pdfs/): move that folder to {cache} "
-                f"first, or run `stacks pdfs` again; then {old_cache} can be deleted"
+                f"the library cache stayed in {old_cache} ({why}). {leftover_cache_note(old_cache, cache)}"
             )
+    if report.cache_moved or not os.path.lexists(old_cache):
+        cache_line = f"Library cache and PDFs: {cache}"
+    else:
+        cache_line = (
+            f"Library cache and PDFs: still in {old_cache}, not moved to {cache}.\n"
+            f"{leftover_cache_note(old_cache, cache)}."
+        )
 
     try:
         legacy.mkdir(mode=0o700)
         (legacy / MOVED_NOTE).write_text(
-            f"stacks moved its files out of this folder.\n\n"
+            "stacks moved its files out of this folder.\n\n"
             f"Login, settings and keyring files: {cfg}\n"
-            f"Library cache and PDFs: {cache}\n\n"
-            "An older stacks still looks here, so it won't find your login. Upgrade it,\n"
-            f"or run it with STACKS_HOME={cfg}\n"
-            f"(that older stacks then keeps its library cache and PDFs in {cfg / 'cache'},\n"
-            "separate from the new cache).\n",
+            f"{cache_line}\n\n"
+            f"{older_stacks_note(legacy, cfg)}.\n",
             encoding="utf-8",
         )
     except OSError as e:
