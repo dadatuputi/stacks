@@ -100,7 +100,12 @@ jobs:
           a.to_file(p, password=None, encryption=False)
           EOF
           fi
-          stacks doctor --online
+
+      # Its own step, so doctor and what it starts (ffmpeg, the audible
+      # client) never hold the secrets in their environment: it reads the
+      # file written above.
+      - name: stacks doctor
+        run: stacks doctor --online
 
       - name: Download the book
         run: stacks download "$ASIN" --out "$OUT" --no-organize --no-pdfs --workers 1
