@@ -340,7 +340,8 @@ may empty; `stacks pdfs` fetches them again.
 > folder's `cache/` subfolder: `stacks library sync` rebuilds it in the new
 > place. That subfolder also holds your downloaded PDFs (`pdfs/`): move
 > them to the new cache folder first, or run `stacks pdfs` again; then the
-> old one can be deleted.
+> old one can be deleted. `MOVED.txt` then says the cache is still there,
+> and `stacks doctor` warns until that subfolder is gone.
 >
 > **An older stacks still looks in `~/.stacks`**, so after the move it no
 > longer finds your login. If you have more than one install (say, two
@@ -356,6 +357,10 @@ may empty; `stacks pdfs` fetches them again.
 > another profile name (`stacks --profile <name> auth import <file>`)
 > rather than moving it into the config folder, where it could replace the
 > login already there.
+>
+> stacks prints this advice itself, after the move, in `MOVED.txt` and in
+> `stacks doctor`. Its one copy in the code is `older_stacks_note` and
+> `leftover_cache_note` in `src/stacks/config.py`; change it there.
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by

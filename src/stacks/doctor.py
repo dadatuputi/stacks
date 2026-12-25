@@ -14,6 +14,7 @@ Only `run_checks` reaches out to the real environment.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -383,13 +384,29 @@ def check_folders(
             "folders",
             "warn",
             f"{detail}; {legacy} still holds {names}",
-            hint=f"stacks doesn't read {legacy}. An older stacks may have written it there: upgrade that one, or "
-            f"run it with STACKS_HOME={config_dir}, which keeps its library cache and PDFs in "
-            f"{config_dir / 'cache'}, separate from the new cache. To use that login here, import it under "
+            hint=f"stacks doesn't read {legacy}; an older stacks may have written it there. "
+            f"{config.older_stacks_note(legacy, config_dir)}. To use that login here, import it under "
             f"another profile name (`stacks --profile <name> auth import <file>`), since moving it into "
             f"{config_dir} could replace the login there; otherwise delete it",
         )
+    old_cache = config_dir / "cache"
+    if os.path.lexists(old_cache) and not _same_folder(old_cache, cache_dir):
+        # The move's cache rename failed: the report said so once, and
+        # organize looks for PDFs only in the new cache folder.
+        return Check(
+            "folders",
+            "warn",
+            f"{detail}; {old_cache} is left from the move out of {legacy}",
+            hint=f"the library cache from before the move is still in {old_cache}. "
+            f"{config.leftover_cache_note(old_cache, cache_dir)}",
+        )
     return Check("folders", "ok", detail)
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    """True when ``a`` and ``b`` resolve to one folder (Windows' cache is
+    ``<config>\\Cache``, the same folder as ``<config>\\cache``)."""
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
 def check_settings(problems: list) -> Check:

@@ -354,6 +354,25 @@ def test_a_failed_cache_rename_still_moves_the_login(dirs, monkeypatch, capsys):
     # the old folder holds the PDFs too, which a library sync doesn't bring back
     assert "pdfs/" in out and "`stacks pdfs` again" in out, out
 
+    # MOVED.txt says where the cache really is, not where it was meant to go
+    note = (legacy / config.MOVED_NOTE).read_text()
+    assert f"Library cache and PDFs: still in {cfg / 'cache'}, not moved to {cache}" in note
+    assert f"Library cache and PDFs: {cache}\n" not in note
+
+    # and doctor keeps saying so on later runs, after the one-time report
+    _forget_this_run(monkeypatch)
+    assert config.migrate() is None
+    check = doctor.check_folders(cfg, cache, legacy, config.legacy_auth_files(), config.fallback_reason())
+    assert check.status == "warn" and str(cfg / "cache") in check.detail
+    assert "stacks library sync" in check.hint and "pdfs/" in check.hint and "can be deleted" in check.hint
+
+
+def test_doctor_is_quiet_when_the_cache_folder_is_the_config_cache_folder(tmp_path):
+    """STACKS_HOME and Windows keep the cache inside the config folder."""
+    (tmp_path / "c" / "cache").mkdir(parents=True)
+    check = doctor.check_folders(tmp_path / "c", tmp_path / "c" / "cache", tmp_path / ".stacks", [])
+    assert check.status == "ok"
+
 
 def test_a_cache_folder_with_files_is_not_moved_onto(dirs):
     legacy, cfg, cache = dirs

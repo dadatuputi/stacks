@@ -30,6 +30,7 @@ from rich.text import Text
 from rich.theme import Theme
 from rich.traceback import Traceback
 
+from . import config
 from .doctor import worst_status
 from .utils import INVISIBLE
 
@@ -383,11 +384,7 @@ def render_migration(m) -> None:
         console.print(Text.assemble("  ", literal(m.config / "cache"), " → ", literal(m.cache)))
     for w in m.warnings:
         warn(plain(w))
-    info(
-        f"An older stacks still looks in {plain(m.legacy)} and won't find your login: upgrade it, "
-        f"or run it with STACKS_HOME={plain(m.config)}. That older stacks then keeps its library cache "
-        f"and PDFs in {plain(m.config / 'cache')}, separate from the new cache"
-    )
+    info(plain(config.older_stacks_note(m.legacy, m.config)))
 
 
 _TAGLINES = [
