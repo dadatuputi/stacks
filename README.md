@@ -205,7 +205,8 @@ an unexpected error occurs. Some things are reported without changing the exit
 status: books skipped because they are already on disk, files that `enrich`
 couldn't match to a book, files that `organize` or `metadata` couldn't match
 while others did match, books `organize` left in place because their
-destination holds another book (`SKIP` lines), a `metadata.json` kept because
+destination holds another book or already holds the book under another name
+(`SKIP` lines), a `metadata.json` kept because
 it differs from what stacks last wrote (`KEPT` lines; `--force` replaces it),
 a book placed without its cover image or companion PDF because that file
 couldn't be written, a book placed whose original couldn't be removed after a

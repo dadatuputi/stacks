@@ -182,6 +182,14 @@ def test_forget_without_a_backend_reports_it_and_keeps_the_marker(home, ring):
     assert auth_mod.keyring_enabled("p")
 
 
+def test_off_without_a_backend_and_never_turned_on_reports_nothing_stored(home, ring):
+    auth_mod.keyring_store("other", "pw")  # writes the home's keyring id
+    keyring.set_keyring(fail.Keyring())
+    assert auth_mod.keyring_forget("p", always=True) is False
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "off"])
+    assert r.exit_code == 0 and "no password was stored" in " ".join(r.output.split())
+
+
 def test_forget_with_nothing_stored_turns_it_off(home, ring):
     auth_mod.keyring_store("p", "pw")
     ring.store.clear()  # PasswordDeleteError from the backend
@@ -337,6 +345,20 @@ def test_import_drops_a_deleted_files_keyring_password(home, ring, tmp_path):
     _real_auth().to_file(src, password=None, encryption=False)
     auth_mod.import_file(src, "p", dest_password="new-pw")
     assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+
+def test_a_failed_import_keeps_the_old_keyring_password(home, ring, tmp_path, monkeypatch):
+    auth_mod.keyring_store("p", "old-pw")
+    src = tmp_path / "auth.txt"
+    _real_auth().to_file(src, password=None, encryption=False)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(auth_mod, "_save", full)
+    with pytest.raises(OSError):
+        auth_mod.import_file(src, "p", dest_password="new-pw")
+    assert auth_mod.keyring_enabled("p") and auth_mod.keyring_get("p") == "old-pw"
 
 
 def test_login_drops_a_deleted_files_keyring_password(home, ring, monkeypatch):

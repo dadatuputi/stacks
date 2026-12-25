@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -121,8 +122,11 @@ def product_record(item: dict) -> dict:
 def _text(value: Any) -> str | None:
     """Unescaped, trimmed string — or None for anything that isn't one.
     Numbers are coerced (ABS coerces them too, but do it here so the file
-    is honest about its own types)."""
+    is honest about its own types). A float that isn't finite (NaN, inf)
+    is None, not ``"nan"``."""
     if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
         return None
     if isinstance(value, (int, float)):
         value = str(value)

@@ -253,8 +253,8 @@ def login(profile: str = "default", locale: str | None = None) -> audible.Authen
         status.stop()
 
     dest = config.auth_file(profile)
-    _forget_before_save(profile)
     _save(auth, dest, file_password)
+    _forget_old_password(profile)
     console.print(f"[success]✓ Signed in and saved to {plain(dest)}[/success]")
     offer_keyring(profile, file_password, lambda q: bool(questionary.confirm(q, default=False).ask()))
     return auth
@@ -293,8 +293,8 @@ def import_file(
     if dest_password == "":
         raise AuthError("an empty password can't protect the auth file — nothing saved")
     dest = config.auth_file(profile)
-    _forget_before_save(profile)
     _save(authenticator, dest, dest_password)
+    _forget_old_password(profile)
     return authenticator
 
 
@@ -424,7 +424,8 @@ def keyring_forget(profile: str, always: bool = False) -> bool | str:
     """Turn the keyring off for ``profile`` and delete its stored password.
     The keyring is only called when the profile had turned it on, or with
     ``always``. Returns True when a stored password was deleted, False
-    when there was none, or the exception's type name
+    when there was none (or there is no keyring backend and the profile
+    never turned it on), or the exception's type name
     when the keyring couldn't delete it; then the entry and the marker are
     both kept, so a retry can still find it. Never raises."""
     marker = keyring_marker(profile)
@@ -445,6 +446,12 @@ def keyring_forget(profile: str, always: bool = False) -> bool | str:
             except Exception:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
                 return type(e).__name__
             if left is not None:
+                return type(e).__name__
+        except keyring.errors.NoKeyringError as e:
+            # No backend at all. A profile that turned the keyring on stored
+            # its password in one that is unreachable now, so that is a
+            # failure; without the marker nothing was ever stored for it.
+            if marker.exists():
                 return type(e).__name__
         except Exception as e:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
             return type(e).__name__
@@ -471,9 +478,10 @@ def _forget_note(profile: str, deleted: str = " and its password from the system
     return ""
 
 
-def _forget_before_save(profile: str) -> None:
-    """A new login or import replaces the profile's file: an old marker and
-    password must not carry over to it."""
+def _forget_old_password(profile: str) -> None:
+    """A new login or import replaced the profile's file: an old marker and
+    password must not carry over to it. Called only after the save worked,
+    so a failed save leaves the old file and its keyring entry together."""
     result = keyring_forget(profile)
     if isinstance(result, str):
         warn(f"the old auth-file password: {keyring_forget_failed(result)}")

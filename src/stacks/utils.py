@@ -30,12 +30,16 @@ from mutagen.mp4 import MP4, MP4Tags
 FF = "com.apple.iTunes"
 
 # Audible's error text names the account ("customer [A3...]", "Customer id
-# [A3...]", '"customer_id": "A3..."', "customer_id=A3...",
+# [A3...]", '"customer_id": "A3..."', "customer_id: 'A3...'", "customer-id
+# A3...", "customer_id=A3...", URL-encoded "customer_id%3DA3...",
 # "amzn1.account.<id>"). Errors end up in logs, CI's included, so the id is
-# masked wherever Audible's text is shown.
+# masked wherever Audible's text is shown. Every quantifier is bounded, and
+# the amzn1 id has no end anchor to backtrack from: up to 512 characters of
+# it are masked, however long it is.
 _CUSTOMER_ID = re.compile(
-    r'(customer(?:[ _]?id)?"?\s{0,3}[:=]?\s{0,3}"?)(?:\[[^\]\s]{1,64}\]|\b(?-i:A[0-9A-Z]{9,64})\b)'
-    r"|(amzn1\.account\.)[0-9A-Z]{1,64}\b",
+    r"""(customer(?:[ _-]?id)?["']?\s{0,3}(?:[:=]|%3D)?\s{0,3}["']?)"""
+    r"(?:\[[^\]\s]{1,64}\]|(?:\b|(?<=%3D))(?-i:A[0-9A-Z]{9,64})\b)"
+    r"|(amzn1\.account\.)[0-9A-Z]{1,512}",
     re.IGNORECASE,
 )
 

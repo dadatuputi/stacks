@@ -224,6 +224,12 @@ when touching `absmeta.py`:
   is taken too, the book is skipped with
   `SKIP (destination holds another book)`, which `organize` (CLI and menu)
   prints as a warning and leaves out of the "organized N book(s)" count.
+- A folder that already holds the book under another file name (its
+  sidecars name this ASIN, and its .m4b has no ASIN of its own) is
+  `organizer._stray`: the book is skipped with
+  `SKIP (book already there under another name)` rather than placed in an
+  `[ASIN]` folder, which would make ABS show it twice. `--redownload` into
+  such a folder skips too: the untagged file isn't a copy it may replace.
 
 ## Where state lives (2026-12)
 
