@@ -299,9 +299,11 @@ fetches, library export and login, and it loads plugins from the
 - **Licence.** audible-cli is AGPL-3.0-only, so vendoring or importing it
   would bring AGPL terms into stacks, which is MIT. That is not a reason
   unique to audible-cli, though: the `audible` package stacks already
-  imports is AGPL-3.0-only too (checked in its 0.13.1 metadata). Whether
-  that is compatible with distributing stacks under MIT is an open question
-  for the owner, not settled here.
+  imports is AGPL-3.0-only too (checked in its 0.13.1 metadata). The owner
+  decided (2026-12-25) to keep stacks MIT with a README note on that
+  dependency: stacks doesn't bundle `audible`, and anyone redistributing the
+  two together takes on the AGPL terms. Don't vendor `audible` code into
+  stacks, which would change that.
 
 Revisit if audible-cli grows a documented download API, or if stacks'
 download code needs a fix audible-cli already has.

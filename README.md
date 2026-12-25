@@ -364,4 +364,10 @@ Built on [`audible`](https://github.com/mkb79/Audible) (API client and auth),
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). That covers stacks' own code.
+
+stacks depends on [`audible`](https://github.com/mkb79/Audible), which is
+licensed AGPL-3.0-only. pip installs it separately; stacks does not bundle or
+vendor it. If you redistribute stacks together with `audible` (for example in
+a frozen binary, container image or other bundle), that combined work is
+subject to the AGPL-3.0 as well, including its source-availability terms.
