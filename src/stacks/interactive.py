@@ -570,15 +570,17 @@ def _menu_enrich(settings: Settings) -> None:
 
     force = _confirm("Overwrite tags you've edited? (like --force)", default=False)
     dry_run = _confirm("Dry run first (show what would change, write nothing)?", default=True)
-    _run_enrich(files, items, dry_run, force)
+    _run_enrich(files, items, dry_run, force, root=d)
     if dry_run and _confirm("Apply for real now?", default=False):
-        _run_enrich(files, items, False, force)
+        _run_enrich(files, items, False, force, root=d)
 
 
-def _run_enrich(files: list[Path], items: list[dict], dry_run: bool, force: bool = False) -> None:
+def _run_enrich(
+    files: list[Path], items: list[dict], dry_run: bool, force: bool = False, root: Path | None = None
+) -> None:
     with ticking("enrich", len(files)) as tick:
         result = ops.enrich(files, items, tagger.TagOptions(dry_run=dry_run, force=force), on_item=tick)
-    render_enrich(result, dry_run)
+    render_enrich(result, dry_run, root=root)
 
 
 # ------------------------------------------------------------------ organize

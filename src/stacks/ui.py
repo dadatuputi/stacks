@@ -10,6 +10,7 @@ import random
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pyfiglet
 from rich.console import Console
@@ -190,17 +191,30 @@ def _names(names, limit: int = 5) -> str:
     return shown + (f" (+{len(names) - limit} more)" if len(names) > limit else "")
 
 
-def render_enrich(result, dry_run: bool) -> None:
+def _shown_path(p: Path, root: Path | None, width: int | None = 50) -> str:
+    """``p`` relative to ``root`` (its name when that fails), cut from the
+    left to ``width`` characters (if given) so the file name stays visible."""
+    try:
+        shown = p.relative_to(root).as_posix() if root is not None else p.name
+    except ValueError:
+        shown = p.name
+    return shown if width is None or len(shown) <= width else "…" + shown[-(width - 1) :]
+
+
+def render_enrich(result, dry_run: bool, root: Path | None = None) -> None:
+    """``root`` is the folder enriched: files are shown relative to it, since
+    books in an organized library often share a file name."""
     table = make_table("Enrichment plan" if dry_run else "Enrichment results", ["File", "Match", "Changes"])
     for r in result.rows:
+        shown = _shown_path(r.file, root)
         if r.item is None:
-            table.add_row(literal(r.file.name[:50]), "[danger]no match[/danger]", literal(r.how[:40]))
+            table.add_row(literal(shown), "[danger]no match[/danger]", literal(r.how[:40]))
             continue
         if r.error is not None:
             changed = literal(f"failed: {r.error[:50]}", style="danger")
         else:
             changed = literal(", ".join(r.changes)[:60] or "-")
-        table.add_row(literal(r.file.name[:50]), literal(r.how, style="success"), changed)
+        table.add_row(literal(shown), literal(r.how, style="success"), changed)
     console.print(table)
     total = len(result.rows)
     (success if result.matched == total else warn)(f"{result.matched}/{total} matched")
@@ -209,7 +223,7 @@ def render_enrich(result, dry_run: bool) -> None:
     if result.unmatched:
         warn(f"{len(result.unmatched)} unmatched:")
         for r in result.unmatched:
-            console.print(detail_line(r.file.name, r.how))
+            console.print(detail_line(_shown_path(r.file, root, width=None), r.how))
 
 
 def render_unmatched_files(unmatched, hint: str) -> None:

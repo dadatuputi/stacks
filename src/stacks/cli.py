@@ -423,7 +423,7 @@ def enrich(
     )
     with ticking("enrich", len(files)) as tick:
         result = ops.enrich(files, items, opts, on_item=tick)
-    render_enrich(result, dry_run)
+    render_enrich(result, dry_run, root=path)
     if result.failed:
         raise typer.Exit(1)
 

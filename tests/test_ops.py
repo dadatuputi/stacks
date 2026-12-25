@@ -182,3 +182,34 @@ def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monke
     targets, unmatched, _mixed = organizer.sidecar_targets(tmp_path, {"B000000003": BOOK})
     assert targets == [(tmp_path / "Author/Book", BOOK)]
     assert sorted(p.name for p in unmatched) == ["B.M4B", "a.m4b"]
+
+
+def test_enrich_table_shows_paths_relative_to_the_folder(tmp_path, monkeypatch, capsys):
+    """The table showed only file names, so two books with the same file name
+    in different folders of a library looked like one."""
+    lib = tmp_path / "Lib"
+    for sub in ("A/One", "B/Two"):
+        (lib / sub).mkdir(parents=True)
+        (lib / sub / "book.m4b").write_bytes(b"x")
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [BOOK])
+    monkeypatch.setattr(matcher, "match_file", lambda *a: matcher.MatchResult(None, "no title match"))
+    monkeypatch.setattr(ui.console, "width", 200)
+    r = CliRunner().invoke(cli.app, ["enrich", str(lib)])
+    _menu_answers(monkeypatch, [str(lib)], [False, False])
+    interactive._menu_enrich(interactive.Settings())
+    for out in (r.output, capsys.readouterr().out):
+        assert "A/One/book.m4b" in out and "B/Two/book.m4b" in out
+
+
+def test_enrich_table_falls_back_to_the_name_outside_the_root(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(ui.console, "width", 200)
+    result = ops.EnrichResult([ops.EnrichRow(file=tmp_path / "x" / "book.m4b", how="no title match")])
+    ui.render_enrich(result, dry_run=True, root=tmp_path / "elsewhere")
+    out = capsys.readouterr().out
+    assert "book.m4b" in out and "x/book.m4b" not in out
+
+
+def test_enrich_table_keeps_the_end_of_a_long_path():
+    long = Path("/lib") / ("Author " * 10) / ("Title " * 10) / "the-file.m4b"
+    shown = ui._shown_path(long, Path("/lib"))
+    assert len(shown) == 50 and shown.startswith("…") and shown.endswith("the-file.m4b")
