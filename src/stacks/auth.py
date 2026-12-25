@@ -397,7 +397,10 @@ def deregister_all(profile: str = "default") -> str:
     clear a pile-up of stale registrations that's causing API 403s. You'll need
     to sign back in everywhere afterward."""
     auth = load(profile)
-    auth.deregister_device(deregister_all=True)
+    try:
+        auth.deregister_device(deregister_all=True)
+    except Exception as e:  # noqa: BLE001 — the file is still the login that can retry this
+        raise AuthError(f"couldn't deregister the devices ({_describe_failure(e)}) — kept the auth file") from None
     config.auth_file(profile).unlink(missing_ok=True)
     return "deregistered all devices on the account and removed local auth"
 
