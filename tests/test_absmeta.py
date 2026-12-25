@@ -2,6 +2,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from stacks import absmeta
 
 MOSSFLOWER = {
@@ -434,3 +436,11 @@ def test_malformed_digest_counts_as_none(tmp_path):
     (tmp_path / absmeta.DIGEST_FILENAME).write_text("not a digest\n")
     (tmp_path / "metadata.json").write_text(json.dumps(absmeta.build_metadata(MOSS_WITH_SUMMARY)))
     assert absmeta.write_sidecars(tmp_path, MOSS_WITH_SUMMARY).metadata is not None
+
+
+@pytest.mark.parametrize("seq", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_float_sequence_is_dropped_not_written_as_text(seq):
+    # an item that wasn't cleaned can carry a float; "Redwall #nan" is wrong
+    item = {"series": [{"title": "Redwall", "sequence": seq}]}
+    assert absmeta.series_labels(item) == ["Redwall"]
+    assert absmeta._text(seq) is None and absmeta._text(2.5) == "2.5"
