@@ -8,14 +8,19 @@ password you supply.
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
+import re
+import secrets
 import sys
 import tempfile
 from pathlib import Path
 
 import audible
 import httpx
+import keyring
+import keyring.errors
 import questionary
 import typer
 from audible.exceptions import FileEncryptionError
@@ -248,8 +253,10 @@ def login(profile: str = "default", locale: str | None = None) -> audible.Authen
         status.stop()
 
     dest = config.auth_file(profile)
+    _forget_before_save(profile)
     _save(auth, dest, file_password)
     console.print(f"[success]✓ Signed in and saved to {plain(dest)}[/success]")
+    offer_keyring(profile, file_password, lambda q: bool(questionary.confirm(q, default=False).ask()))
     return auth
 
 
@@ -286,8 +293,233 @@ def import_file(
     if dest_password == "":
         raise AuthError("an empty password can't protect the auth file — nothing saved")
     dest = config.auth_file(profile)
+    _forget_before_save(profile)
     _save(authenticator, dest, dest_password)
     return authenticator
+
+
+# ------------------------------------------------------------------ keyring
+#
+# Opt-in, per profile: the auth-file password can be kept in the OS
+# credential store (macOS Keychain, Windows Credential Locker, the Secret
+# Service on Linux) through the `keyring` package, so an encrypted auth file
+# opens without a prompt. A marker file beside the auth file records that the
+# profile turned it on; without it stacks never calls the keyring, so a
+# profile that didn't opt in never sees an unlock dialog or a backend error.
+# Every keyring call is best-effort: any failure (no backend on a headless
+# box, a locked or refused store) degrades to the password prompt. Messages
+# name the exception type only, never its text or the password.
+#
+# Entries are stored under the service `stacks-cli` with the username
+# `<profile>@<home id>`. The home id is a random value kept in the stacks
+# home's `keyring-id` file, written once, on the first store. It names the
+# home, not a path: it moves with the folder, and two homes never share one.
+
+KEYRING_SERVICE = "stacks-cli"
+_HOME_ID_FILE = "keyring-id"
+_HOME_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _home_id(create: bool = False) -> str | None:
+    """This stacks home's keyring id, or None when it has none (nothing was
+    ever stored from it). ``create`` writes a new one; that raises OSError
+    when the file can't be written, and ValueError when it holds something
+    other than an id (the message says to delete it)."""
+    path = config.home_dir() / _HOME_ID_FILE
+    if create and not path.exists():
+        # Written in full to a temp file, then linked into place: the id
+        # appears complete or not at all, and a racing store keeps the first.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{_HOME_ID_FILE}-")
+        try:
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(secrets.token_hex(16) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            with contextlib.suppress(FileExistsError):
+                os.link(tmp, path)
+        finally:
+            os.unlink(tmp)
+    try:
+        value = path.read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        if create:
+            raise
+        return None
+    except UnicodeDecodeError:
+        value = ""
+    if _HOME_ID.fullmatch(value):
+        return value
+    if create:
+        raise ValueError(f"{path} doesn't hold a keyring id; delete it and try again")
+    return None
+
+
+def _keyring_user(profile: str, create: bool = False) -> str | None:
+    home_id = _home_id(create)
+    return f"{profile}@{home_id}" if home_id else None
+
+
+def keyring_marker(profile: str) -> Path:
+    """Present while ``profile`` keeps its password in the keyring."""
+    dest = config.auth_file(profile)
+    return dest.with_name(f"{dest.stem}.keyring")
+
+
+def keyring_enabled(profile: str) -> bool:
+    return keyring_marker(profile).exists()
+
+
+def keyring_backend_name() -> str:
+    try:
+        return str(keyring.get_keyring().name)
+    except Exception:  # noqa: BLE001 — backend discovery can fail in many ways
+        return "unavailable"
+
+
+def keyring_get(profile: str) -> str | None:
+    """The stored password, or None when there is none or the keyring can't
+    be reached (no backend, locked, refused). Never raises."""
+    user = _keyring_user(profile)
+    if user is None:
+        return None
+    try:
+        return keyring.get_password(KEYRING_SERVICE, user)
+    except Exception:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
+        return None
+
+
+def keyring_store(profile: str, password: str) -> str | None:
+    """Save ``password`` and turn the keyring on for ``profile``. Returns
+    None on success, else a short reason (the password is kept nowhere).
+    Reads the value back, since keyring's null backend accepts a write and
+    keeps nothing. Never raises."""
+    try:
+        user = _keyring_user(profile, create=True)
+    except OSError as e:
+        return f"couldn't write the stacks keyring id ({type(e).__name__})"
+    except ValueError as e:  # a damaged keyring-id file
+        return str(e)
+    if user is None:  # not reached: create=True returns an id or raises
+        return "couldn't write the stacks keyring id"
+    try:
+        keyring.set_password(KEYRING_SERVICE, user, password)
+        kept = keyring.get_password(KEYRING_SERVICE, user) == password
+    except Exception as e:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
+        return f"the system keyring refused it ({type(e).__name__})"
+    if not kept:
+        return f"the system keyring ({keyring_backend_name()}) didn't keep it"
+    try:
+        keyring_marker(profile).touch(mode=0o600, exist_ok=True)
+    except OSError as e:
+        # Without the marker stacks would never read the entry: take it back.
+        with contextlib.suppress(Exception):  # best effort; the reason below still stands
+            keyring.delete_password(KEYRING_SERVICE, user)
+        return f"couldn't record that the profile uses the keyring ({type(e).__name__})"
+    return None
+
+
+def keyring_forget(profile: str, always: bool = False) -> bool | str:
+    """Turn the keyring off for ``profile`` and delete its stored password.
+    The keyring is only called when the profile had turned it on, or with
+    ``always``. Returns True when a stored password was deleted, False
+    when there was none, or the exception's type name
+    when the keyring couldn't delete it; then the entry and the marker are
+    both kept, so a retry can still find it. Never raises."""
+    marker = keyring_marker(profile)
+    if not (marker.exists() or always):
+        return False
+    user = _keyring_user(profile)
+    result: bool | str = False
+    if user is not None:
+        try:
+            keyring.delete_password(KEYRING_SERVICE, user)
+            result = True
+        except keyring.errors.PasswordDeleteError as e:
+            # Backends raise this for "not found" and for real failures alike
+            # (macOS: any Keychain error, locked or denied; KWallet: a
+            # cancelled prompt). Only an entry that is really gone is "none".
+            try:
+                left = keyring.get_password(KEYRING_SERVICE, user)
+            except Exception:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
+                return type(e).__name__
+            if left is not None:
+                return type(e).__name__
+        except Exception as e:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
+            return type(e).__name__
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        pass  # load() then finds no password and asks for it, with a warning
+    return result
+
+
+def keyring_forget_failed(reason: str) -> str:
+    """The message for a keyring_forget that couldn't delete the password."""
+    return f"couldn't delete it from the system keyring ({reason}); it is still there — retry `stacks auth keyring off`"
+
+
+def _forget_note(profile: str, deleted: str = " and its password from the system keyring") -> str:
+    """keyring_forget, as a clause to append to a sign-out note. A failed
+    delete is printed as a warning instead, since the sign-out itself worked."""
+    result = keyring_forget(profile)
+    if result is True:
+        return deleted
+    if result is not False:
+        warn(f"the auth-file password for '{plain(profile)}': {keyring_forget_failed(str(result))}")
+    return ""
+
+
+def _forget_before_save(profile: str) -> None:
+    """A new login or import replaces the profile's file: an old marker and
+    password must not carry over to it."""
+    result = keyring_forget(profile)
+    if isinstance(result, str):
+        warn(f"the old auth-file password: {keyring_forget_failed(result)}")
+
+
+def offer_keyring(profile: str, password: str | None, ask) -> bool:
+    """After a login or import that encrypted the file, offer to keep its
+    password in the keyring. ``ask(question) -> bool`` asks the user; the
+    default answer is no. True when the password was saved."""
+    if not password or not ask("Save this password in the system keyring, so stacks doesn't ask for it each run?"):
+        return False
+    reason = keyring_store(profile, password)
+    if reason:
+        warn(f"not saved: {reason} — stacks will ask for the password each run")
+        return False
+    console.print(f"[success]✓ Saved in the system keyring ({plain(keyring_backend_name())})[/success]")
+    return True
+
+
+def _opens_without_password(dest: Path) -> bool:
+    try:
+        audible.Authenticator.from_file(dest)
+    except Exception:  # noqa: BLE001 — encrypted (FileEncryptionError) or damaged
+        return False
+    return True
+
+
+def enable_keyring(profile: str) -> str:
+    """Ask for the auth file's password, check that it opens the file, and
+    keep it in the keyring. Returns a note; raises AuthError."""
+    dest = config.auth_file(profile)
+    if not dest.exists():
+        raise AuthError(f"no saved login for profile '{profile}' — run `stacks auth login` first")
+    if _opens_without_password(dest):
+        raise AuthError(f"{dest.name} isn't password-protected, so there's no password to keep")
+    if not _stdin_is_tty():
+        raise AuthError("there's no terminal to ask for the password on — run this from an interactive shell")
+    pw = getpass.getpass(f"Password for auth file '{dest.name}': ")
+    try:
+        audible.Authenticator.from_file(dest, password=pw)
+    except Exception as e:  # noqa: BLE001 — never let a traceback carry the password
+        raise AuthError(f"couldn't open {dest.name} with that password: {type(e).__name__}") from None
+    reason = keyring_store(profile, pw)
+    if reason:
+        raise AuthError(f"not saved: {reason}")
+    return f"saved the password for '{profile}' in the system keyring ({keyring_backend_name()})"
 
 
 def _stdin_is_tty() -> bool:
@@ -305,6 +537,18 @@ def load(profile: str = "default") -> audible.Authenticator:
         pass  # encrypted: ask for the password below
     except Exception as e:  # noqa: BLE001 — a damaged or unreadable file: say so, don't ask for a password
         raise AuthError(f"couldn't open {dest.name} ({type(e).__name__}: {str(e)[:120]})") from None
+    if keyring_enabled(profile):
+        stored = keyring_get(profile)
+        if stored is None:
+            warn("couldn't read the auth-file password from the system keyring — asking instead")
+        else:
+            try:
+                return audible.Authenticator.from_file(dest, password=stored)
+            except Exception:  # noqa: BLE001 — never let a traceback carry the password
+                warn(
+                    f"the password saved in the system keyring doesn't open {dest.name} — asking instead "
+                    "(`stacks auth keyring on` replaces it)"
+                )
     if not _stdin_is_tty():
         raise AuthError(
             f"{dest.name} is password-protected, but there's no terminal to ask for the password on — "
@@ -356,7 +600,9 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
     authenticated'). Returns (removed_local, human-readable note)."""
     dest = config.auth_file(profile)
     if not dest.exists():
-        return False, "nothing to sign out of"
+        return False, "nothing to sign out of" + _forget_note(
+            profile, "; deleted a leftover password from the system keyring"
+        )
     note = "removed local auth"
     if deregister:
         try:
@@ -388,7 +634,7 @@ def logout(profile: str = "default", deregister: bool = True) -> tuple[bool, str
                     "file; try again, or `stacks auth logout --keep-device` to just delete it"
                 )
     dest.unlink()
-    return True, note
+    return True, note + _forget_note(profile)
 
 
 def deregister_all(profile: str = "default") -> str:
@@ -402,7 +648,7 @@ def deregister_all(profile: str = "default") -> str:
     except Exception as e:  # noqa: BLE001 — the file is still the login that can retry this
         raise AuthError(f"couldn't deregister the devices ({_describe_failure(e)}) — kept the auth file") from None
     config.auth_file(profile).unlink(missing_ok=True)
-    return "deregistered all devices on the account and removed local auth"
+    return "deregistered all devices on the account and removed local auth" + _forget_note(profile)
 
 
 def status(profile: str = "default") -> dict:

@@ -733,6 +733,7 @@ def _menu_import(profile: str) -> bool:
     path = Path(path).expanduser()
     auth_mod.import_file(path, profile, dest_password=dest_password)
     render_imported(path, profile)
+    auth_mod.offer_keyring(profile, dest_password, lambda q: _confirm(q, default=False))
     return True
 
 
