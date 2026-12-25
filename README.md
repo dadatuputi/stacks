@@ -34,7 +34,10 @@ your Audible library, downloaded · decrypted · tagged · shelved
   `stacks enrich <library>` once over a library they organized; enrich
   searches subfolders). `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
-  title, or title+runtime. The album tag is the book's own title, so players
+  title, or title+runtime. A file whose ASIN tag names a book that isn't in
+  your library (another account or region, or a book bought since the last
+  `stacks library sync`) is left alone, not matched by filename or title.
+  The album tag is the book's own title, so players
   that group by album keep each book separate; the series goes in the grouping
   tag as `"Redwall #2"`, the form Audiobookshelf uses. Re-running enrich
   without `--force` only fills in missing tags, so hand edits such as a
