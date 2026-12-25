@@ -137,6 +137,7 @@ def test_a_download_much_shorter_than_the_book_fails(tmp_path, fake_mp3_download
     dest = tmp_path / "out"
     r = downloader.download_one(None, None, {**DUNE, "runtime_length_min": 600}, dest, fix_chapters=False)
     assert not r.ok and "cut short" in r.error
+    assert "runtime is wrong" in r.error and "stacks library sync" in r.error
     assert list(dest.iterdir()) == []  # nothing placed, scratch removed
 
 
