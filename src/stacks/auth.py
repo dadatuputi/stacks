@@ -323,28 +323,36 @@ _HOME_ID = re.compile(r"[0-9a-f]{32}")
 def _home_id(create: bool = False) -> str | None:
     """This stacks home's keyring id, or None when it has none (nothing was
     ever stored from it). ``create`` writes a new one; that raises OSError
-    when the file can't be written, or holds something else."""
+    when the file can't be written, and ValueError when it holds something
+    other than an id (the message says to delete it)."""
     path = config.home_dir() / _HOME_ID_FILE
-    if create:
+    if create and not path.exists():
+        # Written in full to a temp file, then linked into place: the id
+        # appears complete or not at all, and a racing store keeps the first.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{_HOME_ID_FILE}-")
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="ascii") as f:
                 f.write(secrets.token_hex(16) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            with contextlib.suppress(FileExistsError):
+                os.link(tmp, path)
+        finally:
+            os.unlink(tmp)
     try:
         value = path.read_text(encoding="ascii").strip()
     except FileNotFoundError:
         return None
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         if create:
             raise
         return None
+    except UnicodeDecodeError:
+        value = ""
     if _HOME_ID.fullmatch(value):
         return value
     if create:
-        raise OSError(f"{path.name} doesn't hold a keyring id")
+        raise ValueError(f"{path} doesn't hold a keyring id; delete it and try again")
     return None
 
 
@@ -391,6 +399,8 @@ def keyring_store(profile: str, password: str) -> str | None:
         user = _keyring_user(profile, create=True)
     except OSError as e:
         return f"couldn't write the stacks keyring id ({type(e).__name__})"
+    except ValueError as e:  # a damaged keyring-id file
+        return str(e)
     if user is None:  # not reached: create=True returns an id or raises
         return "couldn't write the stacks keyring id"
     try:
@@ -426,8 +436,16 @@ def keyring_forget(profile: str, always: bool = False) -> bool | str:
         try:
             keyring.delete_password(KEYRING_SERVICE, user)
             result = True
-        except keyring.errors.PasswordDeleteError:
-            result = False
+        except keyring.errors.PasswordDeleteError as e:
+            # Backends raise this for "not found" and for real failures alike
+            # (macOS: any Keychain error, locked or denied; KWallet: a
+            # cancelled prompt). Only an entry that is really gone is "none".
+            try:
+                left = keyring.get_password(KEYRING_SERVICE, user)
+            except Exception:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
+                return type(e).__name__
+            if left is not None:
+                return type(e).__name__
         except Exception as e:  # noqa: BLE001 — keyring.errors plus whatever a backend leaks
             return type(e).__name__
     try:
@@ -443,13 +461,14 @@ def keyring_forget_failed(reason: str) -> str:
 
 
 def _forget_note(profile: str, deleted: str = " and its password from the system keyring") -> str:
-    """keyring_forget, as a clause to append to a sign-out note."""
+    """keyring_forget, as a clause to append to a sign-out note. A failed
+    delete is printed as a warning instead, since the sign-out itself worked."""
     result = keyring_forget(profile)
     if result is True:
         return deleted
-    if result is False:
-        return ""
-    return f"; its auth-file password: {keyring_forget_failed(str(result))}"
+    if result is not False:
+        warn(f"the auth-file password for '{plain(profile)}': {keyring_forget_failed(str(result))}")
+    return ""
 
 
 def _forget_before_save(profile: str) -> None:

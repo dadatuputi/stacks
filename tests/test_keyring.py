@@ -42,6 +42,14 @@ class RefusingKeyring(KeyringBackend):
     set_password = delete_password = get_password
 
 
+class DenyingKeyring(MemoryKeyring):
+    """Keeps what it stores, and raises PasswordDeleteError for any delete, as
+    macOS does for a locked or denied Keychain."""
+
+    def delete_password(self, service, username):
+        raise PasswordDeleteError("denied")
+
+
 class StuckKeyring(MemoryKeyring):
     """Keeps what it stores, and can't delete it (a locked store, say)."""
 
@@ -132,6 +140,33 @@ def test_store_that_cannot_write_the_marker_takes_the_entry_back(home, ring, tmp
     assert ring.store == {}
 
 
+@pytest.mark.parametrize("content", [b"", b"\n", b"not-an-id\n", "\u00e9t\u00e9".encode() * 8])
+def test_a_damaged_keyring_id_says_to_delete_it(home, ring, content):
+    auth_mod.keyring_store("x", "pw")  # creates the home and its id
+    (home / "keyring-id").write_bytes(content)
+    reason = auth_mod.keyring_store("p", "pw")
+    assert reason == f"{home / 'keyring-id'} doesn't hold a keyring id; delete it and try again"
+    assert not auth_mod.keyring_enabled("p") and auth_mod.keyring_get("x") is None
+
+    (home / "keyring-id").unlink()
+    assert auth_mod.keyring_store("p", "pw") is None and auth_mod.keyring_get("p") == "pw"
+
+
+def test_the_keyring_id_appears_complete_or_not_at_all(home, ring, monkeypatch):
+    def crash(src, dst):
+        raise KeyboardInterrupt
+
+    auth_mod.keyring_store("x", "pw")  # creates the home
+    (home / "keyring-id").unlink()
+    monkeypatch.setattr(auth_mod.os, "link", crash)
+    with pytest.raises(KeyboardInterrupt):
+        auth_mod.keyring_store("p", "pw")
+    assert not (home / "keyring-id").exists()
+    assert not [f.name for f in home.iterdir() if f.name.startswith(".keyring-id")]  # no temp file left
+    monkeypatch.undo()
+    assert auth_mod.keyring_store("p", "pw") is None and auth_mod.keyring_get("p") == "pw"
+
+
 @pytest.mark.parametrize("backend", [fail.Keyring, null.Keyring], ids=["no-backend", "null"])
 def test_store_without_a_working_keyring_reports_and_stays_off(home, backend):
     keyring.set_keyring(backend())
@@ -154,6 +189,22 @@ def test_forget_with_nothing_stored_turns_it_off(home, ring):
     assert not auth_mod.keyring_enabled("p")
 
 
+def test_forget_whose_delete_is_denied_keeps_the_entry_and_the_marker(home):
+    keyring.set_keyring(DenyingKeyring())
+    auth_mod.keyring_store("p", "pw")
+    assert auth_mod.keyring_forget("p") == "PasswordDeleteError"
+    assert auth_mod.keyring_enabled("p") and auth_mod.keyring_get("p") == "pw"
+
+
+def test_forget_whose_delete_and_read_both_fail_keeps_the_marker(home, monkeypatch):
+    kr = DenyingKeyring()
+    keyring.set_keyring(kr)
+    auth_mod.keyring_store("p", "pw")
+    monkeypatch.setattr(kr, "get_password", lambda service, username: (_ for _ in ()).throw(KeyringError("locked")))
+    assert auth_mod.keyring_forget("p") == "PasswordDeleteError"
+    assert auth_mod.keyring_enabled("p")
+
+
 def test_forget_that_cannot_delete_keeps_the_entry_and_the_marker(home):
     kr = StuckKeyring()
     keyring.set_keyring(kr)
@@ -168,19 +219,25 @@ def test_forget_that_cannot_delete_keeps_the_entry_and_the_marker(home):
     assert "retry `stacks auth keyring off`" in out and "no password was stored" not in out
 
 
-def test_logout_and_deregister_all_report_a_failed_delete(home, monkeypatch):
+def test_logout_and_deregister_all_warn_of_a_failed_delete(home, monkeypatch):
     keyring.set_keyring(StuckKeyring())
     _encrypted()
     auth_mod.keyring_store("p", "pw")
-    removed, note = auth_mod.logout("p", deregister=False)
-    assert removed and "couldn't delete it from the system keyring (KeyringError)" in note
-    assert "retry `stacks auth keyring off`" in note
+    monkeypatch.setattr(auth_mod, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": "pw")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "logout", "--keep-device"])
+    out = " ".join(r.output.split())
+    assert r.exit_code == 0 and "✓ removed local auth" in out
+    assert "! the auth-file password for 'p': couldn't delete it from the system keyring (KeyringError)" in out
+    assert "retry `stacks auth keyring off`" in out and "✓ removed local auth;" not in out
     assert auth_mod.keyring_enabled("p")
 
     _encrypted()
     monkeypatch.setattr(audible.Authenticator, "deregister_device", lambda self, **kw: None)
-    note = auth_mod.deregister_all("p")
-    assert "couldn't delete it from the system keyring (KeyringError)" in note
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "deregister-all"], input="y\n")
+    out = " ".join(r.output.split())
+    assert r.exit_code == 0 and "✓ deregistered all devices on the account and removed local auth" in out
+    assert "! the auth-file password for 'p': couldn't delete it from the system keyring (KeyringError)" in out
 
 
 def test_deregister_all_reports_the_deleted_password(home, ring, monkeypatch):
