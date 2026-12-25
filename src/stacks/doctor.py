@@ -363,18 +363,18 @@ def check_online(session_factory: Callable[[], AbstractContextManager[tuple[Any,
 
 
 def check_folders(
-    config_dir: Path, cache_dir: Path, legacy: Path, legacy_auth: list[Path], fell_back: bool = False
+    config_dir: Path, cache_dir: Path, legacy: Path, legacy_auth: list[Path], fallback: str | None = None
 ) -> Check:
-    """Where stacks keeps its files, a failed move out of ``~/.stacks``
-    (``fell_back``), and logins left behind there."""
+    """Where stacks keeps its files, why it still uses ``~/.stacks``
+    (``fallback``), and logins in ``~/.stacks`` it doesn't read."""
     detail = f"config {config_dir}; cache {cache_dir}"
-    if fell_back:
+    if fallback:
         return Check(
             "folders",
             "warn",
             detail,
-            hint=f"moving {legacy} to the standard folders failed (see the warning at startup); "
-            "stacks keeps using it until the move succeeds",
+            hint=f"stacks didn't move {legacy} to the standard folders ({fallback}); "
+            "it keeps using it until the move succeeds",
         )
     if legacy_auth:
         names = ", ".join(p.name for p in legacy_auth)
@@ -382,10 +382,10 @@ def check_folders(
             "folders",
             "warn",
             f"{detail}; {legacy} still holds {names}",
-            hint=f"stacks doesn't read {legacy}. Either an older stacks wrote it there (upgrade that one, or "
+            hint=f"stacks doesn't read {legacy}. An older stacks may have written it there: upgrade that one, or "
             f"run it with STACKS_HOME={config_dir}, which keeps its library cache and PDFs in "
-            f"{config_dir / 'cache'}, separate from the new cache), or a move out of {legacy} was interrupted "
-            f"or couldn't remove the original. Move the login into {config_dir} if you need it here",
+            f"{config_dir / 'cache'}, separate from the new cache. Move the login into {config_dir} if you need "
+            "it here",
         )
     return Check("folders", "ok", detail)
 
@@ -439,7 +439,7 @@ def run_checks(profile: str = "default", online: bool = False) -> list[Check]:
             config.cache_dir(),
             config.legacy_home(),
             config.legacy_auth_files(),
-            fell_back=config.fell_back(),
+            fallback=config.fallback_reason(),
         ),
     ]
     if online:

@@ -303,18 +303,22 @@ use.
 | `pdfs/` | cache | Downloaded companion PDFs |
 
 > **Moving from `~/.stacks`.** Versions before this one kept everything in
-> `~/.stacks`. The first run of a newer stacks, without `STACKS_HOME`, moves
-> those files into the config and cache folders, as long as the config
-> folder has no login or settings yet, and prints each file it moved and
-> where. `~/.stacks` is left with a `MOVED.txt` that says the same. A file
-> already present at its destination is never overwritten: it stays in
-> `~/.stacks` and is listed. If the move fails partway, or you press Ctrl-C,
-> everything moved so far is put back, stacks warns, and it uses `~/.stacks`
-> for that run; the next run tries again. If stacks is killed outright
-> partway through, the next run finishes the move. A `~/.stacks` that is a
-> link (to a synced or shared folder, say) is never moved: stacks keeps
-> using it and warns each run; set `STACKS_HOME` to the folder it points to
-> to keep that layout without the warning.
+> `~/.stacks`. The first run of a newer stacks, without `STACKS_HOME`,
+> renames that folder to the config folder, then renames its `cache/`
+> subfolder to the cache folder, and says so. Each is a single rename, so
+> nothing is copied or deleted, and a move can't stop halfway. `~/.stacks`
+> is then recreated holding only a `MOVED.txt` that says where things went.
+>
+> stacks leaves `~/.stacks` alone and keeps using it, with a warning each
+> run, when the move isn't safe or doesn't work: when `~/.stacks` is a link
+> (to a synced or shared folder, say), when the config or cache folder is a
+> link into it, when the config folder already exists and isn't empty (two
+> logins: you decide which to keep), or when the rename fails, for example
+> because the folders are on different filesystems. Move the folder
+> yourself, or set `STACKS_HOME` to keep using it. If only the cache can't
+> be moved, your login still moves, and the old cache stays in the config
+> folder's `cache/` subfolder: `stacks library sync` rebuilds it in the new
+> place, and the old one can then be deleted.
 >
 > **An older stacks still looks in `~/.stacks`**, so after the move it no
 > longer finds your login. If you have more than one install (say, two
@@ -323,8 +327,9 @@ use.
 > `STACKS_HOME="$HOME/Library/Application Support/stacks" stacks` on macOS.
 > That older stacks then keeps its library cache and PDFs in the config
 > folder's `cache/` subfolder, separate from the new cache folder.
-> If an older stacks writes a new login into `~/.stacks` afterwards,
-> `stacks doctor` warns about it.
+> If an older stacks writes a new login into `~/.stacks` afterwards, there
+> are two logins: stacks uses `~/.stacks` again and warns each run (and
+> `stacks doctor` warns) until you delete or move the one you don't want.
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by

@@ -248,60 +248,59 @@ a `STACKS_HOME` the user made. The library cache is account data, so the
 cache folder is 0700 too.
 
 `config._roots()` runs `_migrate` once per process (keyed by the three
-paths, so tests get a fresh one) when `~/.stacks` is a folder the user owns
-and the new config folder has no `auth-*.json` or `settings.json`, or holds
-the journal `.stacks-moving` of a move that was cut short. `~/.stacks` is
-checked with `lstat`: a `~/.stacks` that is a symlink is never moved
-(emptying it would empty its target, a Dropbox or shared folder), and the
-Migration comes back with `error` set, so stacks keeps using it, with a
-warning each run that names `STACKS_HOME=<its target>` as the quiet way to
-keep that layout. With `STACKS_HOME` set no migration runs and
-`legacy_auth_files()` is empty.
+paths, so tests get a fresh one). It moves `~/.stacks` only when
+`STACKS_HOME` is unset and `~/.stacks` is a real folder (checked with
+`lstat`, so never a link) owned by the user and holding an `auth-*.json` or
+`settings.json`. It refuses, and this run falls back to `~/.stacks` with
+`Migration.error` set (`config.fallback_reason()`), when the realpath of
+the config or cache folder is `~/.stacks`, lies inside it or contains it,
+or when the config folder exists and isn't empty (two logins: the user
+decides). A `~/.stacks` that is a symlink is refused the same way:
+renaming it would move the link, and its target (a Dropbox or shared
+folder) is the user's to place; the warning names `STACKS_HOME=<target>`.
 
-Every file is first placed without overwriting (`os.link`, which refuses
-an existing name; across filesystems or without hard links, `shutil.copy2`
-to a fresh `tempfile.mkstemp` name beside it, fsync, then `os.link`), and
-the originals are removed only after all are placed and the folders
-fsynced. Before the first placement the journal is written (fsynced) into
-the config folder; it is removed after the last original is gone. The
-files `_has_config` looks for (`auth-*.json`, `settings.json`) are placed
-last. A failure, or any `BaseException` (Ctrl-C), removes the copies made
-so far (and the journal, unless this run was itself a resume);
-`OSError`/`HomeDirError` then fall back to `~/.stacks` for that run
-(`config.fell_back()`), anything else is re-raised. A hard kill skips that
-cleanup, so the next run resumes: it sees the journal (or still no login),
-counts a destination that is the same file as its source (a hard link), or
-while resuming has the same bytes (a cross-filesystem copy), as already
-placed, places the rest and removes the originals. A kill can leave a
-`.<name>.*.stacks-move` temp file in the destination folder; it is never
-read. A file whose destination holds something else stays in `~/.stacks`
-and is reported. After the move `~/.stacks` holds `MOVED.txt` (and anything
-left behind). `os.replace` is not used: it would overwrite.
+The move itself is `os.rename(~/.stacks, config)` after a plain `mkdir` of
+the config folder's parent, then `os.rename(<config>/cache, cache)` when the
+cache folder is missing or empty and neither side is a link. **Why a single
+rename:** it can't half-finish, and nothing is copied or deleted, so there
+is no journal, resume or rollback to get wrong (an earlier per-file version
+of this PR had all three, and a `samefile` check that followed links could
+unlink the only copy). On POSIX `rename` won't replace a non-empty folder.
+Any `OSError` (EXDEV across filesystems, ENOTEMPTY, EACCES) leaves
+everything in place and falls back for this run; stacks never copies across
+filesystems, and the warning tells the user to move the folder by hand or
+set `STACKS_HOME`. A failed cache rename only warns: the old cache stays in
+`<config>/cache`, `stacks library sync` rebuilds it, and that folder can be
+deleted. Both folders are chmod'ed 0700 after the move (an older stacks
+made `~/.stacks` with the umask's mode). Last, `~/.stacks` is recreated
+(0700) holding only `MOVED.txt`; a failure there is a warning, not a failed
+move. A `~/.stacks` with only `MOVED.txt` has no login or settings, so it
+starts no new move. With `STACKS_HOME` set no migration runs,
+`fallback_reason()` is None and `legacy_auth_files()` is empty.
 
 The report is handed out once by `config.migrate()`, which the CLI's root
 callback calls before anything else and prints with `ui.render_migration`:
-each file moved and where, anything left behind, and that an older stacks
-still reads `~/.stacks` (upgrade it, or run it with
-`STACKS_HOME=<config folder>`, in which case that older stacks keeps its
-library cache and PDFs in `<config folder>/cache`, apart from the new
-cache; MOVED.txt, the doctor hint and the README say the same). For bare
-`stacks` the report goes into `interactive.run(migration=...)` and is
-printed after the banner, because the menu clears the screen first.
-`stacks doctor`'s "folders" check shows both paths and warns when the move
-failed or when `~/.stacks` holds an `auth-*.json` again (an older install
-wrote one, or a move was interrupted or couldn't remove an original). A
-refused folder (`HomeDirError`) names both fixes: set `STACKS_HOME`, or fix
-the folder (chown it back, or move a non-folder out of the way).
-`platformdirs>=4.6` is the floor: the first release that honours `XDG_*`
-on macOS.
+the two renames, any warning, and that an older stacks still reads
+`~/.stacks` (upgrade it, or run it with `STACKS_HOME=<config folder>`, in
+which case that older stacks keeps its library cache and PDFs in
+`<config folder>/cache`, apart from the new cache; MOVED.txt, the doctor
+hint and the README say the same). For bare `stacks` the report goes into
+`interactive.run(migration=...)` and is printed after the banner, because
+the menu clears the screen first. `stacks doctor`'s "folders" check shows
+both paths and warns with the reason when this run fell back, or when
+`~/.stacks` holds an `auth-*.json` that stacks doesn't read (compared by
+realpath, so a fallback never counts). A refused folder (`HomeDirError`)
+names both fixes: set `STACKS_HOME`, or fix the folder (chown it back, or
+move a non-folder out of the way). `platformdirs>=4.6` is the floor: the
+first release that honours `XDG_*` on macOS.
 
 Tests never see the real folders: conftest sets `STACKS_HOME`, `HOME` and
 `USERPROFILE` (Windows' `Path.home()`) into `tmp_path`, pins
 `config.legacy_home` there, replaces
 `platformdirs.user_config_path`/`user_cache_path` with `tmp_path` paths,
 and clears the migration state. `tests/test_migration.py` unsets
-`STACKS_HOME` to exercise the move; it simulates a hard kill by making
-every unlink a no-op while the move runs.
+`STACKS_HOME` to exercise the move, and monkeypatches `os.rename` to
+simulate a failed rename.
 
 ## Things a next pass might reasonably improve
 

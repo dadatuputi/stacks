@@ -348,22 +348,21 @@ def render_migration(m) -> None:
     """Report the move out of ``~/.stacks`` (a ``config.Migration``)."""
     if m.error:
         warn(
-            f"couldn't move {plain(m.legacy)} to {plain(m.config)} and {plain(m.cache)} "
-            f"({plain(m.error)}); nothing was moved, and stacks uses {plain(m.legacy)} for this run"
+            f"couldn't move {plain(m.legacy)} to {plain(m.config)}: {plain(m.error)}. "
+            f"Nothing was moved, and stacks uses {plain(m.legacy)} for this run"
         )
         return
-    if m.moved:
-        info(f"stacks moved its files out of {plain(m.legacy)}:")
-        for src, dest in m.moved:
-            console.print(Text.assemble("  ", literal(src), " → ", literal(dest)))
-    for src, why in m.kept:
-        warn(f"left in place: {plain(src)} ({plain(why)})")
-    if m.moved:
-        info(
-            f"An older stacks still looks in {plain(m.legacy)} and won't find these: upgrade it, "
-            f"or run it with STACKS_HOME={plain(m.config)}. That older stacks then keeps its library cache "
-            f"and PDFs in {plain(m.config / 'cache')}, separate from the new cache"
-        )
+    info("stacks moved its files to the standard folders:")
+    console.print(Text.assemble("  ", literal(m.legacy), " → ", literal(m.config)))
+    if m.cache_moved:
+        console.print(Text.assemble("  ", literal(m.config / "cache"), " → ", literal(m.cache)))
+    for w in m.warnings:
+        warn(plain(w))
+    info(
+        f"An older stacks still looks in {plain(m.legacy)} and won't find your login: upgrade it, "
+        f"or run it with STACKS_HOME={plain(m.config)}. That older stacks then keeps its library cache "
+        f"and PDFs in {plain(m.config / 'cache')}, separate from the new cache"
+    )
 
 
 _TAGLINES = [
