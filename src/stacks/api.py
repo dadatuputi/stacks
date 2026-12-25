@@ -22,7 +22,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
-from .utils import atomic_open, atomic_write, https_client, valid_asin
+from .utils import atomic_open, atomic_write, https_client, redact_customer_id, valid_asin
 
 # audible types Client.get's query parameters as ``**kwargs: dict[str, Any]``
 # (that annotates each keyword's value, not the mapping), so every parameter
@@ -137,7 +137,9 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
                 break
             except Exception as e:
                 if attempt == 2:
-                    raise ApiError(f"library sync failed while probing response group {g!r}: {e}") from e
+                    raise ApiError(
+                        redact_customer_id(f"library sync failed while probing response group {g!r}: {e}")
+                    ) from e
                 time.sleep(2 * (attempt + 1))
         time.sleep(0.2)
     return good
@@ -237,17 +239,6 @@ class DownloadTarget:
     activation_bytes: str | None = None  # AAX only
 
 
-# Audible's denial text names the account ("customer [A3...]", "Customer id
-# [A3...]"). Errors end up in logs, CI's included, so the id is masked.
-_CUSTOMER_ID = re.compile(
-    r"(customer(?:[ _]?id)?\s{0,3}:?\s{0,3})(?:\[[^\]\s]{1,64}\]|\b(?-i:A[0-9A-Z]{9,20})\b)", re.IGNORECASE
-)
-
-
-def _redact(text: str) -> str:
-    return _CUSTOMER_ID.sub(r"\1[customer]", text)
-
-
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
     require_asin(asin)
     body = {
@@ -259,7 +250,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     try:
         return client.post(f"content/{asin}/licenserequest", body=body)
     except Exception as e:
-        raise ApiError(_redact(f"license request failed for {asin}: {e}")) from e
+        raise ApiError(redact_customer_id(f"license request failed for {asin}: {e}")) from e
 
 
 def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
@@ -303,7 +294,7 @@ def resolve_download(
             if isinstance(r, dict)
         ]
         message = content_license.get("message")
-        detail = _redact("; ".join(str(x) for x in [message, *reasons] if x))
+        detail = redact_customer_id("; ".join(str(x) for x in [message, *reasons] if x))
         raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
     if not url:
         raise ApiError(

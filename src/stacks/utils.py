@@ -29,6 +29,19 @@ from mutagen.mp4 import MP4, MP4Tags
 #: stacks reads and writes: ASIN, SERIES, AUDIBLE_RATING and the rest.
 FF = "com.apple.iTunes"
 
+# Audible's error text names the account ("customer [A3...]", "Customer id
+# [A3...]"). Errors end up in logs, CI's included, so the id is masked
+# wherever Audible's text is shown.
+_CUSTOMER_ID = re.compile(
+    r"(customer(?:[ _]?id)?\s{0,3}:?\s{0,3})(?:\[[^\]\s]{1,64}\]|\b(?-i:A[0-9A-Z]{9,20})\b)", re.IGNORECASE
+)
+
+
+def redact_customer_id(text: object) -> str:
+    """``str(text)`` with any Audible customer id replaced by ``[customer]``."""
+    return _CUSTOMER_ID.sub(r"\1[customer]", str(text))
+
+
 AUDIBLE_BOILERPLATE = re.compile(
     r"\s*[:\-–—]?\s*\b(an?\s+)?audible\s+originals?\b"
     r"(\s+(drama|production|series|audio\s+drama))?\s*",

@@ -43,6 +43,7 @@ from .ui import (
     ticking,
     warn,
 )
+from .utils import redact_customer_id
 
 QMARK = "?"
 _STYLE = questionary.Style(
@@ -225,7 +226,7 @@ def run(profile: str = "default") -> None:
             # e.g. ffmpeg or ffprobe missing: a known failure, not a crash
             error(plain(e))
         except Exception as e:  # noqa: BLE001
-            error(f"unexpected error: {plain(e)}")
+            error(f"unexpected error: {plain(redact_customer_id(e))}")
             if os.environ.get("STACKS_DEBUG"):
                 print_traceback()
         console.print()

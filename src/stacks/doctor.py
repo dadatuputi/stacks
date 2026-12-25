@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config
+from .utils import redact_customer_id
 
 # Ordered worst-to-best; `worst_status` relies on this ranking.
 STATUS_RANK = {"ok": 0, "skip": 1, "warn": 2, "fail": 3}
@@ -322,7 +323,7 @@ def check_online(session_factory: Callable[[], AbstractContextManager[tuple[Any,
         return Check(
             "audible api",
             "fail",
-            f"live request failed: {str(e)[:80]}",
+            f"live request failed: {redact_customer_id(e)[:80]}",
             hint="your token may be expired — re-run `stacks auth login`",
         )
     return Check("audible api", "ok", "library request succeeded — auth token is live")

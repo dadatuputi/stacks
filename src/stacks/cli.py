@@ -43,7 +43,7 @@ from .ui import (
     ticking,
     warn,
 )
-from .utils import norm
+from .utils import norm, redact_customer_id
 
 # Typer's own traceback printer is off: it would print the exception text as
 # is, and that text can quote a book title, a path or ffmpeg's output. main()
@@ -538,7 +538,10 @@ def main() -> None:
     except Exception as e:  # noqa: BLE001 — a bug or an unforeseen failure
         # one line, with the message's control characters removed and its
         # newlines folded; the traceback only on request
-        error(f"unexpected error: {plain(type(e).__name__)}: {plain(' '.join(strip_control(e).split()))}")
+        error(
+            f"unexpected error: {plain(type(e).__name__)}: "
+            f"{plain(' '.join(strip_control(redact_customer_id(e)).split()))}"
+        )
         if os.environ.get("STACKS_DEBUG"):
             print_traceback()
         else:
