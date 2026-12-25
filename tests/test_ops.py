@@ -239,4 +239,4 @@ def test_enrich_skips_a_symlinked_book_and_says_so(tmp_path, monkeypatch, capsys
     for out in (r.output, capsys.readouterr().out):
         text = " ".join(out.split())
         assert "1/1 matched" in text and "1 skipped:" in text
-        assert "sub/link.m4b: symlink, not followed" in text
+        assert "sub/link.m4b: symlink, not followed: run enrich on the folder it points to" in text
