@@ -155,7 +155,17 @@ jobs:
           # The wheel carries a git-derived version, not the no-history fallback.
           v=$("$RUNNER_TEMP/wheel/bin/stacks" --version)
           echo "$v"
-          case "$v" in *0.0.0+unknown*) echo "::error title=package::built without a git version"; exit 1;; esac
+          # Once the repository has a v* tag, "+unknown" means the build
+          # didn't see it (a shallow clone): fail. Before the first tag
+          # every build reads that way, so it's only a warning.
+          case "$v" in
+            *+unknown*)
+              if [ -n "$(git -C "$GITHUB_WORKSPACE" tag --list 'v*')" ]; then
+                echo "::error title=package::built without its git version"; exit 1
+              fi
+              echo "::warning title=package::no v* tag yet; tag a release on main to give builds a version"
+              ;;
+          esac
 
   audit:
     # Known vulnerabilities in what `pip install stacks` resolves to today,

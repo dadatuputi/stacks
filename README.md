@@ -355,8 +355,9 @@ add `--upgrade` (or `--upgrade-package NAME`) to move them forward.
 The version comes from git tags through
 [setuptools-scm](https://setuptools-scm.readthedocs.io/): a build of the
 commit tagged `v0.2.0` is `0.2.0`, and a build three commits later reads
-like `0.2.1.dev3+g1a2b3c4`. `stacks --version` therefore names the commit an
-install came from. To release, tag a commit on `main` (`git tag v0.3.0 &&
+like `0.2.1.dev3+g1a2b3c4d5`. `stacks --version` therefore names the commit
+an install came from. `+unknown` in it means the build found no `v*` tag
+(a shallow clone, or no history at all). To release, tag a commit on `main` (`git tag v0.3.0 &&
 git push origin v0.3.0`). An editable install takes its version when it is
 installed, so reinstall it (`pip install --no-deps --no-build-isolation -e .`)
 to see a new one. A tool install (`uv tool`, `pipx`) keeps its own copy of
