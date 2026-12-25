@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from stacks import api, downloader
+from stacks import api, downloader, organizer
 from stacks.utils import sanitize
 
 
@@ -132,7 +132,7 @@ def test_plain_name_copy_of_same_book_is_not_fetched_again(tmp_path, monkeypatch
     item = {"asin": "B000000001", "title": "Dune", "authors": [{"name": "Frank Herbert"}]}
     plain = tmp_path / "Frank Herbert - Dune.m4b"
     plain.write_bytes(b"x")
-    monkeypatch.setattr(downloader, "_existing_asin", lambda p: "B000000001" if p == plain else None)
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B000000001" if p == plain else None)
     monkeypatch.setattr(api, "resolve_download", lambda *a, **k: pytest.fail("should not download"))
     r = downloader.download_one(None, None, item, tmp_path, filename="Frank Herbert - Dune_B000000001.m4b")
     assert r.error == "already downloaded" and r.path == plain

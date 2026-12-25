@@ -26,10 +26,9 @@ from pathlib import Path
 import audible
 import httpx
 
-from . import api
+from . import api, organizer
+from .matcher import runtimes_agree
 from .utils import FF, NAME_BYTES, fit_bytes, https_client, mp4_tags, sanitize, valid_asin
-
-AUDIBLE_UA = api.AUDIBLE_UA
 
 
 class DownloadError(RuntimeError):
@@ -99,12 +98,6 @@ def _tag_asin(path: Path, asin: str) -> None:
         pass
 
 
-def _existing_asin(path: Path) -> str | None:
-    from .organizer import file_asin
-
-    return file_asin(path)
-
-
 class _Truncated(Exception):
     """The connection ended before Content-Length bytes arrived."""
 
@@ -117,10 +110,6 @@ STREAM_BACKOFF_S = 2.0
 def _http_client(**kw) -> httpx.Client:
     """https only, redirects included: the audio URL is a signed, bearer-style link."""
     return https_client(DownloadError, timeout=httpx.Timeout(30, read=120), **kw)
-
-
-_host = api.host_of
-_describe = api.describe_http_error
 
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
@@ -159,7 +148,7 @@ def _stream_to_file(
     so without the length check a truncated book would be handed to ffmpeg,
     which happily remuxes whatever audio arrived."""
     if httpx.URL(url).scheme != "https":
-        raise DownloadError(f"refusing a non-https download URL (host {_host(url)})")
+        raise DownloadError(f"refusing a non-https download URL (host {api.host_of(url)})")
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.unlink(missing_ok=True)
     if cancel is not None and cancel.is_set():
@@ -172,14 +161,14 @@ def _stream_to_file(
         if attempt:
             time.sleep(backoff * (2 ** (attempt - 1)))
         # identity: Content-Length must count the same bytes we write
-        headers = {"User-Agent": AUDIBLE_UA, "Accept-Encoding": "identity"}
+        headers = {"User-Agent": api.AUDIBLE_UA, "Accept-Encoding": "identity"}
         if done:
             headers["Range"] = f"bytes={done}-"
         try:
             with _http_client() as c, c.stream("GET", url, headers=headers) as r:
                 r.raise_for_status()
                 if r.url.scheme != "https":  # belt and braces for a client without the hook
-                    raise DownloadError(f"refusing a non-https redirect (host {_host(r.url)})")
+                    raise DownloadError(f"refusing a non-https redirect (host {api.host_of(r.url)})")
                 if done and r.status_code != 206:
                     done = 0  # server ignored the Range header: start over
                 total = _expected_total(r, done) or total
@@ -198,12 +187,12 @@ def _stream_to_file(
                 raise DownloadError(f"received {done:,} bytes, more than the {total:,} announced")
             if done == 0:
                 tmp.unlink(missing_ok=True)
-                raise DownloadError(f"the server sent an empty file (host {_host(url)})")
+                raise DownloadError(f"the server sent an empty file (host {api.host_of(url)})")
             tmp.replace(dest)
             return
         except httpx.HTTPStatusError as e:
             if e.response.status_code < 500:
-                raise DownloadError(f"download refused: {_describe(e, url)}") from None
+                raise DownloadError(f"download refused: {api.describe_http_error(e, url)}") from None
             last_err = e
         except _RangeMismatch as e:
             done, total = 0, 0  # next attempt starts from byte 0
@@ -213,7 +202,7 @@ def _stream_to_file(
             last_err = e
 
     tmp.unlink(missing_ok=True)
-    reason = _describe(last_err, url) if last_err is not None else "no attempt was made"
+    reason = api.describe_http_error(last_err, url) if last_err is not None else "no attempt was made"
     raise DownloadError(f"download failed after {attempts} attempts: {reason}")
 
 
@@ -383,6 +372,27 @@ def _verify_decodes(path: Path, codec: str = "AAXC") -> None:
         raise DownloadError(f"downloaded audio doesn't decode cleanly (a damaged or unsupported file): {detail}")
 
 
+def _verify_runtime(path: Path, item: dict) -> None:
+    """Refuse an output clearly shorter than the book's runtime in the
+    library. ``_verify_decodes`` reads only the first ``VERIFY_SECONDS``, and
+    a stream sent without Content-Length is accepted at whatever length
+    arrived, so this is what catches a truncated book. A book whose item
+    states no runtime is not checked; nor is one that came out longer."""
+    library_min = item.get("runtime_length_min")
+    if isinstance(library_min, bool) or not isinstance(library_min, (int, float)) or library_min <= 0:
+        return
+    try:
+        proc = ffprobe(path, "-show_entries", "format=duration", "-of", "default=nw=1:nk=1")
+        file_min = float(proc.stdout.strip()) / 60
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        raise DownloadError("couldn't read the downloaded book's length to check it is complete") from None
+    if file_min < library_min and not runtimes_agree(library_min, file_min):
+        raise DownloadError(
+            f"downloaded audio runs {file_min:.0f} min but the book is {library_min:.0f} min — "
+            "the download was likely cut short"
+        )
+
+
 def _has_titled_chapters(path: Path) -> bool:
     try:
         proc = ffprobe(path, "-of", "json", "-show_chapters")
@@ -507,7 +517,7 @@ def download_one(
     out_path = dest_dir / (filename or _dest_filename(item))
 
     if out_path.exists() and out_path.stat().st_size > 0:
-        other = _existing_asin(out_path)
+        other = organizer.file_asin(out_path)
         if other and other != asin:
             out_path = dest_dir / _dest_filename(item, with_asin=True)
     plain = dest_dir / _dest_filename(item)
@@ -516,7 +526,7 @@ def download_one(
         and plain != out_path
         and plain.exists()
         and plain.stat().st_size > 0
-        and _existing_asin(plain) == asin
+        and organizer.file_asin(plain) == asin
     ):
         # downloaded earlier under the plain name, before a colliding edition
         # joined the batch: don't fetch it a second time under the _ASIN name
@@ -533,6 +543,7 @@ def download_one(
             tmp_out = Path(td) / out_path.name
             _decrypt_and_remux(target, raw_path, tmp_out)
             _verify_decodes(tmp_out, target.codec)
+            _verify_runtime(tmp_out, item)
 
             if fix_chapters and not _has_titled_chapters(tmp_out):
                 try:

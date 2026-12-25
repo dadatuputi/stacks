@@ -129,3 +129,24 @@ def test_download_many_dedupes_and_names_editions(tmp_path, fake_mp3_download, m
         "Frank Herbert - Dune_B000000002.m4b",
     ]
     assert sorted(fake_mp3_download) == ["B000000001", "B000000002"]
+
+
+def test_a_download_much_shorter_than_the_book_fails(tmp_path, fake_mp3_download):
+    """The stream may arrive without Content-Length and only the first 30 s
+    are decoded, so a cut-short book is caught by its runtime."""
+    dest = tmp_path / "out"
+    r = downloader.download_one(None, None, {**DUNE, "runtime_length_min": 600}, dest, fix_chapters=False)
+    assert not r.ok and "cut short" in r.error
+    assert list(dest.iterdir()) == []  # nothing placed, scratch removed
+
+
+def test_a_download_matching_the_book_runtime_passes(tmp_path, fake_mp3_download):
+    # the fake book is 1 s long: within the 3-minute tolerance of a 2-minute runtime
+    r = downloader.download_one(None, None, {**DUNE, "runtime_length_min": 2}, tmp_path, fix_chapters=False)
+    assert r.ok and r.error is None
+
+
+@pytest.mark.parametrize("runtime", [None, 0, "600", True])
+def test_no_usable_runtime_means_no_length_check(tmp_path, fake_mp3_download, runtime):
+    r = downloader.download_one(None, None, {**DUNE, "runtime_length_min": runtime}, tmp_path, fix_chapters=False)
+    assert r.ok and r.error is None

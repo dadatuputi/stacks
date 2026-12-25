@@ -268,6 +268,10 @@ when touching `absmeta.py`:
 - `_stream_to_file` checks the byte count against Content-Length and resumes
   with Range after a drop. An early close does NOT raise in httpx — the
   iterator just ends — so without the check a truncated book remuxes cleanly.
+  A response with no Content-Length can't be checked that way, so after the
+  remux `_verify_runtime` refuses an output shorter than the item's
+  `runtime_length_min` by more than `matcher.runtimes_agree`'s tolerance
+  (max of 3 min and 5%). An item with no runtime is not checked.
 - ~~No `stacks doctor`/preflight command~~ — done. `stacks doctor` (and the
   🩺 menu entry) checks ffmpeg presence + **AAXC decrypt support** (probes
   `ffmpeg -h demuxer=mov` for `-audible_key`, the accurate signal — note the
