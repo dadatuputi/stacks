@@ -265,6 +265,11 @@ def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
     return None
 
 
+# Audible's denial text names the account ("customer [A3...]", "Customer id
+# [A3...]"). Errors end up in logs, CI's included, so the id is masked.
+_CUSTOMER_ID = re.compile(r"(customer(?: id)?\s*)\[[^\]]*\]", re.IGNORECASE)
+
+
 def resolve_download(
     auth: audible.Authenticator, client: audible.Client, asin: str, quality: str = "high"
 ) -> DownloadTarget:
@@ -292,7 +297,7 @@ def resolve_download(
             if isinstance(r, dict)
         ]
         message = content_license.get("message")
-        detail = "; ".join(str(x) for x in [message, *reasons] if x)
+        detail = _CUSTOMER_ID.sub(r"\1[customer]", "; ".join(str(x) for x in [message, *reasons] if x))
         raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
     if not url:
         raise ApiError(

@@ -132,3 +132,26 @@ def test_a_license_with_a_url_downloads_whatever_its_status(voucher, status):
     lr = _license()
     lr["content_license"]["status_code"] = status
     assert api.resolve_download(FakeAuth(), FakeClient(lr), ASIN).codec == "AAXC"
+
+
+def test_denial_text_masks_the_customer_id():
+    # Real wording from a denied license (id replaced); errors reach CI logs.
+    denied = {
+        "content_license": {
+            "status_code": "Denied",
+            "message": f"License not granted to customer [A1B2C3D4E5F6G7] for asin [{ASIN}]",
+            "license_denial_reasons": [
+                {
+                    "message": "Customer id [A1B2C3D4E5F6G7] being throttled",
+                    "rejectionReason": "CustomerThrottled",
+                    "validationType": "Ownership",
+                }
+            ],
+        }
+    }
+    with pytest.raises(api.ApiError) as e:
+        api.resolve_download(FakeAuth(), FakeClient(denied), ASIN)
+    msg = str(e.value)
+    assert "A1B2C3D4E5F6G7" not in msg
+    assert f"customer [customer] for asin [{ASIN}]" in msg
+    assert "Customer id [customer] being throttled / CustomerThrottled / Ownership" in msg
