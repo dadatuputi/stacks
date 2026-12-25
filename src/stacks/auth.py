@@ -23,6 +23,7 @@ from rich.console import Console
 
 from . import config
 from .ui import THEME, panel, plain, warn
+from .utils import redact_customer_id
 
 console = Console()
 
@@ -240,7 +241,7 @@ def login(profile: str = "default", locale: str | None = None) -> audible.Authen
         raise
     except Exception as e:  # any transport/API failure, presented as a clean message
         raise AuthError(
-            f"Audible sign-in didn't complete ({type(e).__name__}: {str(e)[:160]}). "
+            f"Audible sign-in didn't complete ({type(e).__name__}: {redact_customer_id(e)[:160]}). "
             "This is usually a mistyped/expired code or a network hiccup — try again."
         ) from e
     finally:
@@ -343,7 +344,7 @@ def _describe_failure(e: BaseException) -> str:
     Exception carrying the server's JSON error for a non-200 deregister)."""
     if isinstance(e, httpx.HTTPStatusError):
         return f"HTTP {e.response.status_code}"
-    detail = " ".join(str(e).split())[:120]
+    detail = " ".join(redact_customer_id(e).split())[:120]
     return f"{type(e).__name__}: {detail}" if detail else type(e).__name__
 
 
@@ -396,7 +397,10 @@ def deregister_all(profile: str = "default") -> str:
     clear a pile-up of stale registrations that's causing API 403s. You'll need
     to sign back in everywhere afterward."""
     auth = load(profile)
-    auth.deregister_device(deregister_all=True)
+    try:
+        auth.deregister_device(deregister_all=True)
+    except Exception as e:  # noqa: BLE001 — the file is still the login that can retry this
+        raise AuthError(f"couldn't deregister the devices ({_describe_failure(e)}) — kept the auth file") from None
     config.auth_file(profile).unlink(missing_ok=True)
     return "deregistered all devices on the account and removed local auth"
 

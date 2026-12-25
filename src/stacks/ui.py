@@ -155,7 +155,7 @@ def download_progress() -> Progress:
     )
 
 
-def step_progress(description: str) -> Progress:
+def step_progress() -> Progress:
     """A simple indeterminate/step progress bar for non-download work
     (tagging, moving files, probing audio, ...)."""
     return Progress(
@@ -172,7 +172,7 @@ def step_progress(description: str) -> Progress:
 def ticking(task: str, total: int) -> Iterator[Callable[[], None]]:
     """A :func:`step_progress` bar with one task of ``total`` steps; yields
     the function that advances it one step."""
-    with step_progress(task) as p:
+    with step_progress() as p:
         t = p.add_task(task, total=total)
         yield lambda: p.advance(t)
 
@@ -296,8 +296,15 @@ def render_audit(result, path) -> None:
             console.print(Text.assemble("    ", literal(f), style="dim"))
 
 
-def imported_message(path, profile: str) -> str:
-    return f"imported {plain(path)} into profile '{plain(profile)}'"
+def render_imported(path, profile: str) -> None:
+    """Report an ``auth import``, and that the source file was left in place:
+    it is a second copy of a long-lived login (refresh token and device
+    key), often unencrypted."""
+    success(f"imported {plain(path)} into profile '{plain(profile)}'")
+    warn(
+        f"the original file {plain(path)} still exists and holds the same Audible login "
+        "(refresh token and device key); delete it if nothing else uses it"
+    )
 
 
 def render_auth_status(status: dict) -> None:

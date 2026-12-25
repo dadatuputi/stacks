@@ -33,7 +33,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `ui.py` | Rich theme, banner, table/progress-bar factories — all the "snazzy" visuals live here — plus the shared renderers for `ops.py` results and doctor checks. |
 | `interactive.py` | The menu-driven flow. Two functions (`pick_books`, `run_downloads`) are deliberately public because `cli.py`'s `download` command reuses them when invoked without explicit ASINs. |
 | `cli.py` | Typer app; every subcommand is a thin wrapper calling into the modules above. |
-| `utils.py` | Shared helpers: name normalization and `sanitize`, atomic file writes, `m4b_files` (the one way books are listed), `https_client` (the one https-only HTTP client), `INVISIBLE` (bidi/zero-width characters kept out of names and output). |
+| `utils.py` | Shared helpers: name normalization and `sanitize`, atomic file writes, `m4b_files` (the one way books are listed), `https_client` (the one https-only HTTP client), `INVISIBLE` (bidi/zero-width characters kept out of names and output), `redact_customer_id` (masks the account id in any Audible error text before it is shown). |
 
 `matcher.py`/`tagger.py`/`organizer.py`/`audit.py` are near-verbatim ports of
 four standalone scripts that were run against a real 262-book Audible
@@ -274,6 +274,10 @@ when touching `absmeta.py`:
 - `_stream_to_file` checks the byte count against Content-Length and resumes
   with Range after a drop. An early close does NOT raise in httpx — the
   iterator just ends — so without the check a truncated book remuxes cleanly.
+  A response with no Content-Length can't be checked that way, so after the
+  remux `_verify_runtime` refuses an output shorter than the item's
+  `runtime_length_min` by more than `matcher.runtimes_agree`'s tolerance
+  (max of 3 min and 5%). An item with no runtime is not checked.
 - ~~No `stacks doctor`/preflight command~~ — done. `stacks doctor` (and the
   🩺 menu entry) checks ffmpeg presence + **AAXC decrypt support** (probes
   `ffmpeg -h demuxer=mov` for `-audible_key`, the accurate signal — note the

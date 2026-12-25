@@ -3,7 +3,7 @@ licenserequest responses."""
 
 import pytest
 
-from stacks import api
+from stacks import api, utils
 
 ASIN = "B06Y4G67WB"
 URL = "https://cds.audible.com/download?signed=1"
@@ -171,15 +171,15 @@ def test_denial_text_masks_the_customer_id():
     ],
 )
 def test_redact_masks_customer_ids_only(text, want):
-    assert api._redact(text) == want
+    assert utils.redact_customer_id(text) == want
 
 
 def test_redact_is_linear_on_hostile_input():
     import time
 
     t = time.perf_counter()
-    api._redact("customer[" * 50_000)
-    api._redact("customer id " * 50_000)
+    utils.redact_customer_id("customer[" * 50_000)
+    utils.redact_customer_id("customer id " * 50_000)
     assert time.perf_counter() - t < 1
 
 

@@ -170,6 +170,9 @@ would leave the old device registered with Amazon. Run `stacks auth logout`
 first (it deregisters the device; if that fails for any reason other than an
 expired login it keeps the file and exits 1, and `--keep-device` just deletes
 it), or use another `--profile`. The same applies to `stacks auth import`.
+`stacks auth import` copies the login and leaves the file you imported in
+place, and says so: that file still holds the same refresh token and device
+key, so delete it once nothing else uses it.
 
 ### Exit status
 
@@ -281,8 +284,9 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
-its default with a warning from `stacks download` and the menu; `stacks doctor`
-lists such values too.
+its default, and a `workers` above 16 by 16, with a warning from
+`stacks download` and the menu; `stacks doctor` lists such values too.
+`stacks download --workers` takes 1 to 16 and refuses anything else.
 
 ### Errors and debugging
 
@@ -378,8 +382,10 @@ stacks and its dependencies; upgrade it separately.
 
 The test suite covers the pure logic (title/author matching, filename
 sanitization, alias merging, folder-collision disambiguation, preflight
-checks, and auth-prompt handling) with synthetic data. No network or ffmpeg is
-required to run it.
+checks, and auth-prompt handling) with synthetic data. It needs no network.
+The ffmpeg round-trip tests (decrypt, decode check, chapter injection) need
+`ffmpeg` and `ffprobe` on the PATH and are skipped without them; CI fails on
+any skipped test, so a full, CI-equivalent run needs ffmpeg installed.
 
 ## Acknowledgements
 

@@ -413,6 +413,23 @@ def test_download_exits_one_cleanly_when_ffprobe_is_missing(tmp_path, monkeypatc
     assert "unexpected error" not in text and "Traceback" not in text
 
 
+def test_auth_import_says_the_source_file_still_holds_the_login(tmp_path, monkeypatch):
+    src = tmp_path / "auth.txt"
+    src.write_text("{}")
+    monkeypatch.setattr(auth_mod, "import_file", lambda *a, **k: object())
+    r = CliRunner().invoke(cli.app, ["auth", "import", str(src), "--no-encrypt"])
+    assert r.exit_code == 0, r.output
+    out = " ".join(r.output.split())
+    assert "still exists" in out and "auth.txt" in out
+    assert src.exists()  # warned about, never deleted
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "17", "400"])
+def test_workers_out_of_range_is_refused(value):
+    # 0 used to mean "use settings.json" through a falsy fallback
+    assert CliRunner().invoke(cli.app, ["download", "B000000001", "--workers", value]).exit_code == 2
+
+
 def _moss_inbox(tmp_path, monkeypatch):
     monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
     monkeypatch.setattr(catalog, "load_cached_items", lambda: [MOSS_WITH_SUMMARY])

@@ -130,3 +130,49 @@ def test_choose_file_password_requires_matching_entries(monkeypatch):
     answers = iter(["one", "two", "pw", "pw"])  # a mismatch is asked again
     monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": next(answers))
     assert auth_mod.choose_file_password() == "pw"
+
+
+class _DeregAuth:
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, []
+
+    def deregister_device(self, deregister_all=False):
+        self.calls.append(deregister_all)
+        if self.fail:
+            raise RuntimeError("HTTP 500 from api.amazon.com")
+
+
+def test_deregister_all_declined_changes_nothing(home, monkeypatch):
+    from typer.testing import CliRunner
+
+    from stacks import cli
+
+    config.auth_file("default").write_text("{}")
+    monkeypatch.setattr(auth_mod, "load", lambda profile: pytest.fail("loaded the login after a No"))
+    r = CliRunner().invoke(cli.app, ["auth", "deregister-all"], input="n\n")
+    assert r.exit_code == 0
+    assert config.auth_file("default").exists()
+
+
+def test_deregister_all_failure_keeps_the_auth_file(home, monkeypatch):
+    from typer.testing import CliRunner
+
+    from stacks import cli
+
+    config.auth_file("default").write_text("{}")
+    fake = _DeregAuth(fail=True)
+    monkeypatch.setattr(auth_mod, "load", lambda profile: fake)
+    with pytest.raises(auth_mod.AuthError, match="kept the auth file"):
+        auth_mod.deregister_all("default")
+    assert config.auth_file("default").exists() and fake.calls == [True]
+    r = CliRunner().invoke(cli.app, ["auth", "deregister-all"], input="y\n")
+    assert r.exit_code == 1 and "kept the auth file" in " ".join(r.output.split())
+    assert config.auth_file("default").exists()
+
+
+def test_deregister_all_success_removes_the_auth_file(home, monkeypatch):
+    config.auth_file("default").write_text("{}")
+    fake = _DeregAuth()
+    monkeypatch.setattr(auth_mod, "load", lambda profile: fake)
+    assert "deregistered all devices" in auth_mod.deregister_all("default")
+    assert fake.calls == [True] and not config.auth_file("default").exists()
