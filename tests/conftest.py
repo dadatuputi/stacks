@@ -17,6 +17,19 @@ def _isolated_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_platform_dirs(tmp_path, monkeypatch):
+    """Without STACKS_HOME, stacks uses platformdirs' config and cache
+    folders. Point them into tmp_path too, whatever XDG_* says, and forget
+    the previous test's migration."""
+    import platformdirs
+
+    monkeypatch.setattr(platformdirs, "user_config_path", lambda *a, **k: tmp_path / "home" / "cfg" / "stacks")
+    monkeypatch.setattr(platformdirs, "user_cache_path", lambda *a, **k: tmp_path / "home" / "cache" / "stacks")
+    monkeypatch.setattr(config, "_resolved", {})
+    monkeypatch.setattr(config, "_pending", [])
+
+
+@pytest.fixture(autouse=True)
 def _no_real_keyring():
     """No test may reach the machine's real credential store: every test
     starts with keyring's no-backend backend, which raises on any call. A

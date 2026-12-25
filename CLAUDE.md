@@ -16,7 +16,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 
 | File | Responsibility |
 |---|---|
-| `config.py` | Paths under `~/.stacks` (or `$STACKS_HOME`), `Settings` dataclass. No network. |
+| `config.py` | Config and cache folders (platformdirs, or `$STACKS_HOME`), the one-time move out of `~/.stacks`, `Settings` dataclass. No network. |
 | `auth.py` | Interactive login wizard, auth-file import, status/logout, the opt-in keyring for the file's password. Wraps `audible.Authenticator`. |
 | `session.py` | One-liner context manager: load auth -> open `audible.Client`. |
 | `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache; `valid_items`/`clean_item` drop items without a valid ASIN and fields of the wrong type, once, at load), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
@@ -225,17 +225,47 @@ when touching `absmeta.py`:
   `SKIP (destination holds another book)`, which `organize` (CLI and menu)
   prints as a warning and leaves out of the "organized N book(s)" count.
 
-## Things a next pass might reasonably improve
+## Where state lives (2026-12)
 
-- State lives under `~/.stacks` (or `$STACKS_HOME`): auth files, the
-  library cache, settings, all in one 0700 folder. The platform convention
-  would split it across `platformdirs`' `user_config_dir`/`user_cache_dir`
-  (`~/.config/stacks`, `~/.cache/stacks` on Linux, `~/Library/...` on
-  macOS). Moving there is a migration of users' files, credentials
-  included, so it was not done when the unused `platformdirs` dependency
-  was dropped (2026-12). If it is done: move on first run, keep reading
-  the old folder as a fallback, and keep the 0700/0600 modes on the new
-  config folder.
+`config.home_dir()` is the **config** folder: auth files, their
+`.keyring` markers, `keyring-id` and `settings.json`. `config.cache_dir()`
+is the **cache** folder: `library.json`, `profile-<name>/library.json` and
+`pdfs/`. Without `STACKS_HOME` they are platformdirs'
+`user_config_path("stacks", appauthor=False)` and `user_cache_path(...)`
+(`~/.config/stacks` and `~/.cache/stacks` on Linux,
+`~/Library/Application Support/stacks` and `~/Library/Caches/stacks` on
+macOS). With `STACKS_HOME` everything is under it as before (cache in
+`cache/`), and no migration runs; CI's live login relies on that. Both go
+through `_private_dir`: created 0700, a non-folder or another user's folder
+refused (`HomeDirError`), and an existing folder tightened to 0700, except
+a `STACKS_HOME` the user made. The library cache is account data, so the
+cache folder is 0700 too.
+
+`config._roots()` runs `_migrate` once per process (keyed by the three
+paths, so tests get a fresh one) when `~/.stacks` is a folder the user owns
+and the new config folder has no `auth-*.json` or `settings.json`. Every
+file is first placed without overwriting (`os.link`, which refuses an
+existing name; across filesystems or without hard links, `shutil.copy2` to
+a temp name, fsync, then `os.link`), and the originals are removed only
+after all are placed and the folders fsynced. Any failure removes the
+copies made so far and falls back to `~/.stacks` for that run
+(`config.fell_back()`); the next run tries again. A file whose destination
+exists stays in `~/.stacks` and is reported. After the move `~/.stacks`
+holds `MOVED.txt` (and anything left behind). `os.replace` is not used: it
+would overwrite. The report is handed out once by `config.migrate()`, which
+the CLI's root callback calls before anything else and prints with
+`ui.render_migration`: each file moved and where, anything left behind, and
+that an older stacks still reads `~/.stacks` (upgrade it, or run it with
+`STACKS_HOME=<config folder>`). `stacks doctor`'s "folders" check shows both
+paths and warns when the move failed or when `~/.stacks` holds an
+`auth-*.json` again (an older install wrote one).
+
+Tests never see the real folders: conftest sets `STACKS_HOME` and `HOME`
+into `tmp_path`, replaces `platformdirs.user_config_path`/`user_cache_path`
+with `tmp_path` paths, and clears the migration state.
+`tests/test_migration.py` unsets `STACKS_HOME` to exercise the move.
+
+## Things a next pass might reasonably improve
 
 - `doctor.check_auth` relies on audible's `detect_file_encryption`, which
   returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
@@ -390,7 +420,7 @@ temp file and `os.link`, so it never exists half-written. An empty or
 otherwise malformed `keyring-id` fails the store with a message that says
 to delete it. It is not
 derived from a path, so the entry survives moving the home (or a later move
-of the auth files to platform folders: carry `keyring-id` along), and two
+to the platform folders, which carries `keyring-id` with the auth files), and two
 homes, relative `STACKS_HOME`s included, never share an entry. A copy of the
 home shares its id, and so its entries, with the original; delete
 `keyring-id` in the copy to give it its own. No `keyring-id` means nothing

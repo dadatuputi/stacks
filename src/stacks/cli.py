@@ -36,6 +36,7 @@ from .ui import (
     render_ignored_aliases,
     render_imported,
     render_metadata,
+    render_migration,
     render_organize,
     render_organize_plan,
     render_pdfs,
@@ -91,6 +92,9 @@ def root(
     ctx.obj = {"profile": profile}
     from . import config as _config
 
+    moved = _config.migrate()
+    if moved:
+        render_migration(moved)
     try:
         _config.set_profile(profile)
     except ValueError as e:

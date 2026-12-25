@@ -199,8 +199,8 @@ in these cases:
 
 `enrich`, `organize`, `metadata`, `pdfs` and `library list` also exit 1 when
 there is no cached library yet. Any command exits 1 when its saved login can't
-be opened (for example, a mistyped auth-file password), when the stacks home
-folder can't be used safely (for example, it belongs to another user), or when
+be opened (for example, a mistyped auth-file password), when the stacks config or
+cache folder can't be used safely (for example, it belongs to another user), or when
 an unexpected error occurs. Some things are reported without changing the exit
 status: books skipped because they are already on disk, files that `enrich`
 couldn't match to a book, files that `organize` or `metadata` couldn't match
@@ -276,16 +276,47 @@ stacks metadata ~/Library    # refresh the sidecars in place, no files moved
 
 ## Configuration
 
-Files live under `~/.stacks` (override with `STACKS_HOME`):
+stacks keeps its files in your system's standard folders, found with
+[platformdirs](https://pypi.org/project/platformdirs/):
 
-| Path | Contents |
-|---|---|
-| `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
-| `auth-<profile>.keyring` | Empty marker: this profile keeps its auth-file password in the system keyring |
-| `keyring-id` | Random id that names this stacks folder's entries in the system keyring |
-| `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
-| `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
-| `cache/pdfs/` | Downloaded companion PDFs |
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Config | `~/.config/stacks` | `~/Library/Application Support/stacks` | `%LOCALAPPDATA%\stacks` |
+| Cache | `~/.cache/stacks` | `~/Library/Caches/stacks` | `%LOCALAPPDATA%\stacks\Cache` |
+
+On Linux, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move them when set (recent
+platformdirs releases honour them on macOS too). Set `STACKS_HOME`
+to keep everything in one folder instead: the config files go at its top
+level and the cache in its `cache/` subfolder. Both folders are owner-only
+(0700) and auth files are 0600. `stacks doctor` shows which folders are in
+use.
+
+| File | Folder | Contents |
+|---|---|---|
+| `auth-<profile>.json` | config | Saved login, optionally password-encrypted at rest |
+| `auth-<profile>.keyring` | config | Empty marker: this profile keeps its auth-file password in the system keyring |
+| `keyring-id` | config | Random id that names this stacks folder's entries in the system keyring |
+| `settings.json` | config | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
+| `library.json` | cache | Library metadata, refreshed by `stacks library sync` |
+| `pdfs/` | cache | Downloaded companion PDFs |
+
+> **Moving from `~/.stacks`.** Versions before this one kept everything in
+> `~/.stacks`. The first run of a newer stacks, without `STACKS_HOME`, moves
+> those files into the config and cache folders, as long as the config
+> folder has no login or settings yet, and prints each file it moved and
+> where. `~/.stacks` is left with a `MOVED.txt` that says the same. A file
+> already present at its destination is never overwritten: it stays in
+> `~/.stacks` and is listed. If the move fails partway, everything moved so
+> far is put back, stacks warns, and it uses `~/.stacks` for that run; the
+> next run tries again.
+>
+> **An older stacks still looks in `~/.stacks`**, so after the move it no
+> longer finds your login. If you have more than one install (say, two
+> environments on one machine), upgrade them all, or run the older one with
+> `STACKS_HOME` set to the new config folder, for example
+> `STACKS_HOME="$HOME/Library/Application Support/stacks" stacks` on macOS.
+> If an older stacks writes a new login into `~/.stacks` afterwards,
+> `stacks doctor` warns about it.
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
@@ -325,8 +356,8 @@ stacks auth keyring off    # deletes it from the keyring
 encryption, and `stacks auth import --keyring` does it non-interactively.
 The entry is stored under the service name `stacks-cli`, as
 `<profile>@<id>`, where the id is a random value stacks keeps in the
-`keyring-id` file in its home folder (so the entry follows the folder if you
-move it).
+`keyring-id` file in its config folder (so the entry follows the folder if
+you move it).
 `stacks auth logout` deletes it along with the auth file, and `stacks doctor`
 shows whether a profile uses it and whether the stored password still opens
 the file.
@@ -341,12 +372,12 @@ keyring's own protection.
 
 Use multiple accounts with `stacks --profile <name> ...`. Each profile other
 than `default` keeps its own library cache under
-`cache/profile-<name>/`, so two accounts never overwrite each other's library.
+`profile-<name>/` in the cache folder, so two accounts never overwrite each other's library.
 
 Older versions also cached the account's activation bytes in
 `activation_bytes` / `activation_bytes-<profile>`. Nothing reads those any
 more, and since they are account key material stacks deletes them the next
-time it opens an existing home folder.
+time it opens the config folder or `~/.stacks`.
 
 ## How decryption works
 

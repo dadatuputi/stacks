@@ -1,36 +1,240 @@
 """Paths and persistent settings for stacks.
 
-Everything lives under ``~/.stacks`` by default (override with the
-``STACKS_HOME`` environment variable). Nothing here talks to the network —
-it just knows where things go.
+Config files (logins, settings, keyring markers) live in the platform's
+config folder and the library cache in its cache folder, as ``platformdirs``
+names them: ``~/.config/stacks`` and ``~/.cache/stacks`` on Linux,
+``~/Library/Application Support/stacks`` and ``~/Library/Caches/stacks`` on
+macOS. ``STACKS_HOME`` puts everything under one folder instead, as before.
+Versions before that used ``~/.stacks``; the first run moves its files
+across (``migrate``). Nothing here talks to the network.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import shutil
 import stat
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
 
+import platformdirs
+
+APP_NAME = "stacks"
+#: Left in ``~/.stacks`` after its files have moved.
+MOVED_NOTE = "MOVED.txt"
+
 
 class HomeDirError(RuntimeError):
-    """The stacks home folder can't be used safely."""
+    """The stacks config or cache folder can't be used safely."""
 
 
-def home_dir() -> Path:
-    """The stacks home folder, created owner-only (0700) if missing: it holds
-    auth files with account tokens.
+def legacy_home() -> Path:
+    """``~/.stacks``, where versions before the platformdirs layout kept everything."""
+    return Path.home() / ".stacks"
 
-    Only a folder stacks owns is tightened: one it just created, or the
-    default ``~/.stacks`` (older versions created it with the umask's mode).
-    An existing ``STACKS_HOME`` is the user's choice and is left as it is,
-    and one owned by another user is refused outright, since its owner could
-    read or replace the auth files in it."""
+
+@dataclass
+class Migration:
+    """What ``migrate`` did with ``~/.stacks``. ``error`` set means nothing
+    moved and ``~/.stacks`` stays in use for this run."""
+
+    legacy: Path
+    config: Path
+    cache: Path
+    moved: list[tuple[Path, Path]] = field(default_factory=list)
+    kept: list[tuple[Path, str]] = field(default_factory=list)  # left in ~/.stacks, and why
+    error: str | None = None
+
+
+#: (config, cache) folders by (legacy, new config, new cache): the migration
+#: runs once per process, and a test's other paths get their own entry.
+_resolved: dict[tuple[Path, Path, Path], tuple[Path, Path]] = {}
+#: A migration report not yet handed to ``migrate``'s caller.
+_pending: list[Migration] = []
+
+
+def _roots() -> tuple[Path, Path]:
+    """The (config, cache) folders for this run, moving ``~/.stacks`` across
+    the first time."""
     override = os.environ.get("STACKS_HOME")
-    root = Path(override).expanduser() if override else Path.home() / ".stacks"
+    if override:
+        root = Path(override).expanduser()
+        return root, root / "cache"
+    legacy = legacy_home()
+    cfg = platformdirs.user_config_path(APP_NAME, appauthor=False)
+    cache = platformdirs.user_cache_path(APP_NAME, appauthor=False)
+    key = (legacy, cfg, cache)
+    if key not in _resolved:
+        report = _migrate(legacy, cfg, cache)
+        if report is not None:
+            _pending.append(report)
+        _resolved[key] = (legacy, legacy / "cache") if report is not None and report.error else (cfg, cache)
+    return _resolved[key]
+
+
+def migrate() -> Migration | None:
+    """Run the move from ``~/.stacks`` if it hasn't run yet, and return its
+    report once (None when nothing moved or this run already reported)."""
+    _roots()
+    return _pending.pop() if _pending else None
+
+
+def _has_config(folder: Path) -> bool:
+    """True when ``folder`` holds a login or settings."""
+    try:
+        return any(
+            p.name == "settings.json" or (p.name.startswith("auth-") and p.suffix == ".json") for p in folder.iterdir()
+        )
+    except OSError:
+        return False
+
+
+def fell_back() -> bool:
+    """True when the move out of ``~/.stacks`` failed and this run uses it."""
+    return not os.environ.get("STACKS_HOME") and _roots()[0] == legacy_home()
+
+
+def legacy_auth_files() -> list[Path]:
+    """Logins still in ``~/.stacks`` while stacks uses another folder."""
+    legacy = legacy_home()
+    if _roots()[0] == legacy:
+        return []
+    try:
+        return sorted(legacy.glob("auth-*.json"))
+    except OSError:
+        return []
+
+
+def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
+    """Move ``~/.stacks`` into the config and cache folders, when it holds
+    files and the config folder has no login or settings yet.
+
+    Never overwrites and never loses a file: every file is first linked (or,
+    across filesystems, copied with its mode, fsynced and linked) into place,
+    which fails rather than replace a file already there. Only when all of
+    them are in place are the originals removed. A failure before that
+    removes the new copies again and reports ``error``, and ``~/.stacks``
+    stays in use for this run. A file already at its destination is left in
+    ``~/.stacks`` and listed in ``kept``."""
+    try:
+        st = legacy.stat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+        return None  # not ours to empty; home_dir would have refused it too
+    if _has_config(cfg):
+        return None
+    _remove_legacy_key_files(legacy)
+    report = Migration(legacy, cfg, cache)
+    files: list[tuple[Path, Path]] = []
+    try:
+        for dirpath, dirs, names in os.walk(legacy, onerror=_reraise):  # an unreadable folder fails the move
+            report.kept += [(Path(dirpath) / d, "a link to a folder") for d in dirs if Path(dirpath, d).is_symlink()]
+            for name in sorted(names):
+                src = Path(dirpath) / name
+                rel = src.relative_to(legacy).parts
+                if rel == (MOVED_NOTE,):
+                    continue
+                dest = cache.joinpath(*rel[1:]) if rel[0] == "cache" and len(rel) > 1 else cfg.joinpath(*rel)
+                if not stat.S_ISREG(src.lstat().st_mode):
+                    report.kept.append((src, "not a regular file"))
+                elif os.path.lexists(dest):
+                    report.kept.append((src, f"{dest} already exists"))
+                else:
+                    files.append((src, dest))
+    except OSError as e:
+        report.error = f"{type(e).__name__}: {e}"
+        return report
+    if not files:
+        return report if report.kept else None
+
+    placed: list[Path] = []
+    try:
+        _private_dir(cfg, tighten=True)
+        _private_dir(cache, tighten=True)
+        for src, dest in files:
+            dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _place(src, dest)
+            placed.append(dest)
+        for d in {dest.parent for _, dest in files}:
+            _fsync_dir(d)
+    except (OSError, HomeDirError) as e:
+        for dest in placed:
+            with contextlib.suppress(OSError):
+                dest.unlink()
+        report.error = f"{type(e).__name__}: {e}"
+        return report
+
+    for src, dest in files:
+        try:
+            src.unlink()
+        except OSError as e:
+            report.kept.append((src, f"moved to {dest}, but the original couldn't be removed ({e.strerror})"))
+            continue
+        report.moved.append((src, dest))
+    for dirpath, _dirs, _names in sorted(os.walk(legacy), key=lambda w: -len(w[0])):
+        if Path(dirpath) != legacy:
+            with contextlib.suppress(OSError):
+                os.rmdir(dirpath)
+    with contextlib.suppress(OSError):
+        (legacy / MOVED_NOTE).write_text(
+            f"stacks moved its files out of this folder.\n\n"
+            f"Login, settings and keyring files: {cfg}\n"
+            f"Library cache and PDFs: {cache}\n\n"
+            "An older stacks still looks here, so it won't find your login. Upgrade it,\n"
+            f"or run it with STACKS_HOME={cfg}\n",
+            encoding="utf-8",
+        )
+    return report
+
+
+def _reraise(e: OSError) -> None:
+    raise e
+
+
+def _place(src: Path, dest: Path) -> None:
+    """Put a copy of ``src`` at ``dest`` without overwriting anything there:
+    a hard link on the same filesystem, else a copy (mode and times kept),
+    fsynced, then linked into place. Raises OSError, FileExistsError included."""
+    try:
+        os.link(src, dest)
+        return
+    except FileExistsError:
+        raise
+    except OSError:
+        pass  # another filesystem, or one without hard links
+    tmp = dest.with_name(f".{dest.name}.stacks-move")
+    try:
+        shutil.copy2(src, tmp)
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
+        os.link(tmp, dest)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def _fsync_dir(d: Path) -> None:
+    try:
+        fd = os.open(d, os.O_RDONLY)
+    except OSError:
+        return  # Windows can't open a folder
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _private_dir(root: Path, tighten: bool) -> Path:
+    """Create ``root`` owner-only (0700) if missing, and check it: refuse a
+    non-folder or a folder owned by another user, who could read or replace
+    the files in it. An existing folder is tightened to 0700 when ``tighten``."""
     try:
         root.mkdir(mode=0o700, parents=True)
         created = True
@@ -39,21 +243,31 @@ def home_dir() -> Path:
     try:
         st = root.stat()
     except OSError as e:
-        raise HomeDirError(f"can't use {root} as the stacks home folder: {e.strerror}") from None
+        raise HomeDirError(f"can't use {root} as a stacks folder: {e.strerror}") from None
     if not stat.S_ISDIR(st.st_mode):
         raise HomeDirError(f"{root} isn't a folder — set STACKS_HOME to a folder you own")
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
         raise HomeDirError(
             f"{root} belongs to another user (uid {st.st_uid}), who could read or replace your Audible "
-            "login there — set STACKS_HOME to a folder you own"
+            "login or library there — set STACKS_HOME to a folder you own"
         )
-    if (created or not override) and st.st_mode & 0o077:
-        try:
+    if (created or tighten) and st.st_mode & 0o077:
+        with contextlib.suppress(OSError):
             root.chmod(0o700)
-        except OSError:
-            pass
-    if not created:
-        _remove_legacy_key_files(root)
+    return root
+
+
+def home_dir() -> Path:
+    """The stacks config folder (logins, settings, keyring files), created
+    owner-only (0700) if missing: it holds auth files with account tokens.
+
+    Only a folder stacks owns is tightened: one it just created, the
+    platform config folder, or ``~/.stacks`` when the move out of it failed
+    (older versions created it with the umask's mode). An existing
+    ``STACKS_HOME`` is the user's choice and is left as it is, and one owned
+    by another user is refused outright."""
+    root = _private_dir(_roots()[0], tighten=not os.environ.get("STACKS_HOME"))
+    _remove_legacy_key_files(root)
     return root
 
 
@@ -88,9 +302,10 @@ def auth_file(profile: str = "default") -> Path:
 
 
 def cache_dir() -> Path:
-    d = home_dir() / "cache"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """The cache folder (library cache, PDFs): owner-only like the config
+    folder, since the library cache is account data."""
+    home_dir()  # STACKS_HOME's checks; the cache is inside it there
+    return _private_dir(_roots()[1], tighten=True)
 
 
 #: The profile whose per-account files (the library cache)

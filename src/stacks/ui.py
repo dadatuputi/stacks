@@ -344,6 +344,27 @@ def render_doctor(checks) -> str:
     return overall
 
 
+def render_migration(m) -> None:
+    """Report the move out of ``~/.stacks`` (a ``config.Migration``)."""
+    if m.error:
+        warn(
+            f"couldn't move {plain(m.legacy)} to {plain(m.config)} and {plain(m.cache)} "
+            f"({plain(m.error)}); nothing was moved, and stacks uses {plain(m.legacy)} for this run"
+        )
+        return
+    if m.moved:
+        info(f"stacks moved its files out of {plain(m.legacy)}:")
+        for src, dest in m.moved:
+            console.print(Text.assemble("  ", literal(src), " → ", literal(dest)))
+    for src, why in m.kept:
+        warn(f"left in place: {plain(src)} ({plain(why)})")
+    if m.moved:
+        info(
+            f"An older stacks still looks in {plain(m.legacy)} and won't find these: upgrade it, "
+            f"or run it with STACKS_HOME={plain(m.config)}"
+        )
+
+
 _TAGLINES = [
     "shelving your books, one ASIN at a time",
     "no more mystery-meat filenames",

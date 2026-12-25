@@ -56,13 +56,12 @@ def test_home_dir_is_owner_only(home):
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
 
 
-def test_existing_default_home_dir_is_tightened(tmp_path, monkeypatch):
-    # an older stacks created ~/.stacks with the umask's mode
-    home = tmp_path / ".stacks"
-    home.mkdir(mode=0o755)
-    os.chmod(home, 0o755)
+def test_existing_platform_config_dir_is_tightened(tmp_path, monkeypatch):
+    # e.g. made by hand, or by another tool, with the umask's mode
     monkeypatch.delenv("STACKS_HOME", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home = tmp_path / "home" / "cfg" / "stacks"  # conftest's platformdirs stand-in
+    home.mkdir(parents=True, mode=0o755)
+    os.chmod(home, 0o755)
     assert config.home_dir() == home
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o700
 
