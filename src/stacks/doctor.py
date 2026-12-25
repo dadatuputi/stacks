@@ -368,7 +368,8 @@ def check_folders(
     config_dir: Path, cache_dir: Path, legacy: Path, legacy_auth: list[Path], fallback: str | None = None
 ) -> Check:
     """Where stacks keeps its files, why it still uses ``~/.stacks``
-    (``fallback``), and logins in ``~/.stacks`` it doesn't read."""
+    (``fallback``), logins in ``~/.stacks`` it doesn't read, and a cache the
+    move left in ``<config>/cache``."""
     detail = f"config {config_dir}; cache {cache_dir}"
     if fallback:
         return Check(
@@ -378,28 +379,28 @@ def check_folders(
             hint=f"stacks didn't move {legacy} to the standard folders ({fallback}); "
             "it keeps using it until the move succeeds",
         )
+    notes: list[str] = []  # each problem, all reported together
+    hints: list[str] = []
     if legacy_auth:
         names = ", ".join(p.name for p in legacy_auth)
-        return Check(
-            "folders",
-            "warn",
-            f"{detail}; {legacy} still holds {names}",
-            hint=f"stacks doesn't read {legacy}; an older stacks may have written it there. "
-            f"{config.older_stacks_note(legacy, config_dir)}. To use that login here, import it under "
-            f"another profile name (`stacks --profile <name> auth import <file>`), since moving it into "
-            f"{config_dir} could replace the login there; otherwise delete it",
+        notes.append(f"{legacy} still holds {names}")
+        hints.append(
+            f"stacks doesn't read {legacy}; an older stacks may have written it there. "
+            f"{config.older_stacks_note(legacy, config_dir, login_moved=False)}. To use that login here, import it "
+            f"under another profile name (`stacks --profile <name> auth import <file>`), since moving it into "
+            f"{config_dir} could replace the login there; otherwise delete it"
         )
     old_cache = config_dir / "cache"
     if os.path.lexists(old_cache) and not config.same_folder(old_cache, cache_dir):
         # The move's cache rename failed: the report said so once, and
         # organize looks for PDFs only in the new cache folder.
-        return Check(
-            "folders",
-            "warn",
-            f"{detail}; {old_cache} is left from the move out of {legacy}",
-            hint=f"the library cache from before the move is still in {old_cache}. "
-            f"{config.leftover_cache_note(old_cache, cache_dir)}",
+        notes.append(f"{old_cache} is left from the move out of {legacy}")
+        hints.append(
+            f"the library cache from before the move is still in {old_cache}. "
+            f"{config.leftover_cache_note(old_cache, cache_dir)}"
         )
+    if notes:
+        return Check("folders", "warn", "; ".join([detail, *notes]), hint=". ".join(hints))
     return Check("folders", "ok", detail)
 
 

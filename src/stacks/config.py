@@ -110,16 +110,21 @@ def legacy_auth_files() -> list[Path]:
     return [p for p in _config_files(legacy) or [] if p.name != "settings.json"]
 
 
-def older_stacks_note(legacy: Path, cfg: Path) -> str:
+def older_stacks_note(legacy: Path, cfg: Path, *, login_moved: bool = True) -> str:
     """What to do about an older stacks that still reads ``legacy``
     (``~/.stacks``). The one copy of this advice: MOVED.txt, the move's
-    report and ``stacks doctor`` all print it, and README's "Moving from
-    ~/.stacks" points here."""
-    return (
-        f"An older stacks still looks in {legacy} and won't find your login: upgrade it, "
-        f"or run it with STACKS_HOME={cfg}. That older stacks then keeps its library cache "
-        f"and PDFs in {cfg / 'cache'}, separate from the new cache"
-    )
+    report, the warning about files left in ``~/.stacks`` and ``stacks
+    doctor`` all print it. ``login_moved=False`` when ``legacy`` still holds
+    a login, which an older stacks then does find. On Windows the old
+    ``<config>/cache`` is the new ``<config>\\Cache``, so the note says
+    nothing about a separate cache there."""
+    note = f"An older stacks still looks in {legacy}" + (" and won't find your login" if login_moved else "")
+    note += f": upgrade it, or run it with STACKS_HOME={cfg}"
+    if not _WINDOWS:
+        note += (
+            f". That older stacks then keeps its library cache and PDFs in {cfg / 'cache'}, separate from the new cache"
+        )
+    return note
 
 
 def leftover_cache_note(old_cache: Path, cache: Path) -> str:
@@ -235,7 +240,7 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
             return None
         report.warnings.append(
             f"{legacy} still holds {', '.join(p.name for p in found)}, which stacks doesn't read: it uses {cfg}. "
-            f"An older stacks may have written it there: upgrade that one, or run it with STACKS_HOME={cfg}. "
+            f"An older stacks may have written it there. {older_stacks_note(legacy, cfg, login_moved=False)}. "
             f"Deleting or moving {'that file' if len(found) == 1 else 'those files'} out of {legacy} stops this "
             "warning; `stacks doctor` shows it too"
         )
