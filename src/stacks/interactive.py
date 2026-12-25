@@ -38,6 +38,7 @@ from .ui import (
     render_organize,
     render_organize_plan,
     render_pdfs,
+    render_skipped_files,
     render_unmatched_files,
     strip_control,
     success,
@@ -633,6 +634,7 @@ def _menu_organize(settings: Settings) -> None:
 
     planned = ops.plan_organize(m4b_files(src_dir), items, aliases)
     render_unmatched_files(planned.unmatched, "run 'Enrich' first")
+    render_skipped_files(planned.skipped, src_dir)
     if not planned.entries:
         error("nothing to organize")
         return

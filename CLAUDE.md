@@ -22,13 +22,13 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache; `valid_items`/`clean_item` drop items without a valid ASIN and fields of the wrong type, once, at load), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
 | `crypto.py` | AAXC voucher decrypt: a thin wrapper over `audible.aescipher.decrypt_voucher_from_licenserequest` that types its errors (`VoucherDecryptError`). |
 | `downloader.py` | Stream-download the encrypted file, ffmpeg decrypt+remux to `.m4b`, best-effort chapter injection, concurrent batch orchestration. `ffprobe()` is the one ffprobe call (audit uses it too). |
-| `tagger.py` | Stamps an Audible library `item` dict onto an `.m4b`'s MP4 atoms + cover art. Pure — no matching, no network beyond cover image fetch. |
+| `tagger.py` | Stamps an Audible library `item` dict onto an `.m4b`'s MP4 atoms + cover art. Pure — no matching, no network beyond cover image fetch. `stamp` reads and saves through file objects opened without following a link (`_open_regular`), so the guard holds at the write, not only in callers. |
 | `matcher.py` | Fuzzy-matches an arbitrary local `.m4b` back to a library item (ASIN tag → filename → title → title+duration → tokens/prefix+duration; an ASIN in the tag or name that the library lacks is refused, not guessed past). Used by `enrich` for files that didn't come from `stacks download`. |
 | `organizer.py` | Folder-layout planning with narrator→year→ASIN disambiguation, author-alias clustering/suggestion. Writes the per-book sidecars via `absmeta`. |
 | `absmeta.py` | Maps an Audible product dict onto Audiobookshelf's `metadata.json` schema, and writes it plus the raw dump as `audible.json`. Pure, no network. `names` and `series` are the one reader of an item's authors/narrators and of its series; every module goes through them. |
 | `audit.py` | Read-only ffprobe/mutagen report on a folder of `.m4b`s. |
 | `doctor.py` | Preflight diagnostics (ffmpeg+AAXC support, auth/device-identity, library cache, download-dir writability/space, optional live API probe). Pure/injectable check functions, testable without a real environment. |
-| `ops.py` | One implementation per shared operation (enrich, organize plan/apply, metadata, PDFs, audit), returning result objects. `enrich` skips a symlinked file rather than retag its target (it writes in place); `utils.m4b_files` still lists links for the read-only callers. Never prompts, prints or exits; `cli.py` and `interactive.py` gather inputs, call it, and print with the `render_*` functions in `ui.py`. |
+| `ops.py` | One implementation per shared operation (enrich, organize plan/apply, metadata, PDFs, audit), returning result objects. `enrich` and `plan_organize` skip a symlinked file and list it (`SYMLINK`) rather than retag or move it; `utils.m4b_files` still lists links for the read-only callers. Never prompts, prints or exits; `cli.py` and `interactive.py` gather inputs, call it, and print with the `render_*` functions in `ui.py`. |
 | `catalog.py` | Presentation-layer search/labeling over the cached library, used by both `cli.py` and `interactive.py`. |
 | `ui.py` | Rich theme, banner, table/progress-bar factories — all the "snazzy" visuals live here — plus the shared renderers for `ops.py` results and doctor checks. |
 | `interactive.py` | The menu-driven flow. Two functions (`pick_books`, `run_downloads`) are deliberately public because `cli.py`'s `download` command reuses them when invoked without explicit ASINs. |
@@ -566,7 +566,11 @@ CI's `platform-folders` job runs on `macos-26-intel`, where cryptography
 ships no wheel, so pip builds it from the locked sdist. The sdist itself is
 hash-checked, but pip fetches its build backend (maturin, setuptools, cffi)
 into an isolated build environment that `--require-hashes` doesn't cover, so
-those arrive at whatever versions PyPI serves that day. Pinning them would
+those arrive at whatever versions PyPI serves that day. The build tools'
+own dependencies (pycparser for cffi, for example) arrive unpinned the same
+way. The job's `actions/setup-python` pip cache is keyed on the lock files,
+so a cryptography wheel built with that day's tools can be reused from the
+cache on later runs until the lock changes. Pinning them would
 mean a hash-locked build-deps file plus `--no-build-isolation`, which could
 not be tested on macOS when this was written. The gap affects only that CI
 job, which uses no secrets, has a read-only token and publishes nothing.

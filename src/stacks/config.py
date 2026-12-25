@@ -51,6 +51,8 @@ class Migration:
     error: str | None = None
     moved: bool = False
     cache_moved: bool = False
+    #: whether a login (``auth-*.json``) moved, not just settings.json
+    login_moved: bool = False
     warnings: list[str] = field(default_factory=list)
 
 
@@ -275,6 +277,7 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
             return None  # ~/.stacks is gone: another stacks moved it at the same moment
         return failed(f"{e.strerror or e}. {keep}")
     report.moved = True
+    report.login_moved = any(p.name != "settings.json" for p in found)
     with contextlib.suppress(OSError):
         cfg.chmod(0o700)  # older versions made ~/.stacks with the umask's mode
 
@@ -314,7 +317,7 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
             "stacks moved its files out of this folder.\n\n"
             f"Login, settings and keyring files: {cfg}\n"
             f"{cache_line}\n\n"
-            f"{older_stacks_note(legacy, cfg)}.\n",
+            f"{older_stacks_note(legacy, cfg, login_moved=report.login_moved)}.\n",
             encoding="utf-8",
         )
     except OSError as e:

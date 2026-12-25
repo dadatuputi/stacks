@@ -65,6 +65,10 @@ class EnrichResult:
         return [r for r in self.rows if r.error is not None]
 
 
+#: Why enrich and organize leave a symlinked .m4b alone.
+SYMLINK = "symlink, not followed"
+
+
 def enrich(files: list[Path], items: list[dict], opts: tagger.TagOptions, on_item: Tick = None) -> EnrichResult:
     """Match each file to a library item and stamp its tags. One file that
     can't be tagged (read-only, disk full) doesn't stop the run.
@@ -78,7 +82,9 @@ def enrich(files: list[Path], items: list[dict], opts: tagger.TagOptions, on_ite
     for f in files:
         if f.is_symlink():
             result.rows.append(
-                EnrichRow(file=f, how="symlink, not followed: run enrich on the folder it points to", skipped=True)
+                EnrichRow(
+                    file=f, how=f"{SYMLINK}: run enrich on the folder holding the file it points to", skipped=True
+                )
             )
             _tick(on_item)
             continue
@@ -102,18 +108,26 @@ class OrganizePlan:
     entries: list[organizer.PlanEntry]
     #: files whose ASIN (tag or filename) is missing or not in the library
     unmatched: list[Path]
+    #: symlinked files, left in place with their reason (as enrich does)
+    skipped: list[tuple[Path, str]] = field(default_factory=list)
 
 
 def plan_organize(files: list[Path], items: list[dict], aliases: dict) -> OrganizePlan:
+    """Plan where each matched file goes. A symlinked file is skipped, not
+    followed: moving the link would leave a relative one dangling in the
+    library, and the book reported as organized would have no audio."""
     by_asin = {i["asin"]: i for i in items}
-    matched, unmatched = {}, []
+    matched, unmatched, skipped = {}, [], []
     for p in files:
+        if p.is_symlink():
+            skipped.append((p, f"{SYMLINK}: organize the folder holding the file it points to"))
+            continue
         asin = organizer.file_asin(p)
         if asin and asin in by_asin:
             matched[p] = asin
         else:
             unmatched.append(p)
-    return OrganizePlan(organizer.plan(by_asin, matched, aliases) if matched else [], unmatched)
+    return OrganizePlan(organizer.plan(by_asin, matched, aliases) if matched else [], unmatched, skipped)
 
 
 @dataclass

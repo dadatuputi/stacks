@@ -1,7 +1,9 @@
+import os
 import shutil
 import subprocess
 
 import pytest
+from conftest import needs_symlinks
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
 from stacks import matcher, tagger
@@ -379,3 +381,48 @@ def test_album_follows_a_kept_hand_edited_title(book):
     tagger.stamp(book, dict(GENRE_ITEM, title="Mossflower (Retitled)"), FORCE)
     t = MP4(book).tags
     assert t["\xa9nam"] == ["Mossflower (Retitled)"] and t["\xa9alb"] == ["Mossflower (Retitled)"]
+
+
+@needs_symlinks
+def test_stamp_refuses_a_symlink(tmp_path, book):
+    """A link in a shared library folder could point at any file the user
+    can write; stamping it retagged that file as the book."""
+    link = tmp_path / "link.m4b"
+    link.symlink_to(book)
+    with pytest.raises(ValueError, match="symlink, not followed"):
+        tagger.stamp(link, ITEM, NO_COVERS)
+    assert _ff(book, "ASIN") is None
+
+
+@needs_symlinks
+def test_stamp_does_not_write_through_a_link_swapped_in_during_the_cover_fetch(tmp_path, book, monkeypatch):
+    victim = _ffmpeg_book(tmp_path / "mine.m4b", "title=My Own Book")
+
+    def swap(item, want):
+        # what another writer of the folder can do while the cover downloads
+        os.replace(book, tmp_path / "moved.m4b")
+        book.symlink_to(victim)
+
+    monkeypatch.setattr(tagger, "_best_cover", swap)
+    with pytest.raises(ValueError, match="symlink, not followed"):
+        tagger.stamp(book, ITEM, tagger.TagOptions())
+    t = MP4(victim).tags
+    assert t["\xa9nam"] == ["My Own Book"] and _ff(victim, "ASIN") is None
+
+
+def test_stamp_refuses_a_file_replaced_during_the_cover_fetch(tmp_path, book, monkeypatch):
+    other = _ffmpeg_book(tmp_path / "other.m4b", "title=Other")
+
+    def replace(item, want):
+        os.replace(other, book)
+
+    monkeypatch.setattr(tagger, "_best_cover", replace)
+    with pytest.raises(ValueError, match="replaced while it was being tagged"):
+        tagger.stamp(book, ITEM, tagger.TagOptions())
+    assert MP4(book).tags["\xa9nam"] == ["Other"] and _ff(book, "ASIN") is None
+
+
+def test_stamp_reads_a_read_only_file_that_needs_no_change(book):
+    tagger.stamp(book, ITEM, NO_COVERS)
+    book.chmod(0o444)
+    assert tagger.stamp(book, ITEM, NO_COVERS) == []

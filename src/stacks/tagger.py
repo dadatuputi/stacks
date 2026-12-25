@@ -9,10 +9,13 @@ list of tags written.
 from __future__ import annotations
 
 import math
+import os
 import re
+import stat
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from typing import BinaryIO
 
 import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
@@ -283,6 +286,30 @@ def _stacks_series(t, force: bool):
     return ours
 
 
+def _open_regular(path: Path, *, writable: bool, same_as: os.stat_result | None = None) -> BinaryIO:
+    """Open ``path`` without following a symlink and only if it is a regular
+    file, so the file checked is the file read or written.
+
+    O_NOFOLLOW refuses a link where the platform has it. Windows has none,
+    so there the open file is also compared with ``lstat`` of the name: a
+    link's own entry is never the same file as its target. ``same_as``
+    makes the open fail unless it is still the file opened earlier."""
+    if os.path.islink(path):
+        raise ValueError(f"{path.name} is a symlink, not followed")
+    flags = (os.O_RDWR if writable else os.O_RDONLY) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or not os.path.samestat(st, os.lstat(path)):
+            raise ValueError(f"{path.name} is not a regular file, not followed")
+        if same_as is not None and not os.path.samestat(st, same_as):
+            raise ValueError(f"{path.name} was replaced while it was being tagged, not written")
+        return os.fdopen(fd, "r+b" if writable else "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
     """Write every tag we can derive from `item` onto the .m4b at `path`.
     Returns a list of human-readable change descriptions.
@@ -299,8 +326,15 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
 
     When the book is no longer in a series, the series atoms are removed
     only if stacks wrote them (see :func:`_stacks_series`); a grouping or
-    movement the user set by hand is kept unless ``opts.force``."""
-    f = MP4(path)
+    movement the user set by hand is kept unless ``opts.force``.
+
+    A symlink or non-regular file is refused, not followed. The file is read
+    and saved through file objects opened by :func:`_open_regular`, and the
+    save goes only to the file that was read, so a link swapped in while the
+    cover downloads is not written through."""
+    with _open_regular(path, writable=False) as fh:
+        read_from = os.fstat(fh.fileno())
+        f = MP4(fh)
     t = mp4_tags(f)
 
     authors = names(item.get("authors"))
@@ -428,5 +462,6 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
                 changed.append(f"cover({w}x{h}, {len(data) // 1024}kB{was})")
 
     if changed and not opts.dry_run:
-        f.save()
+        with _open_regular(path, writable=True, same_as=read_from) as fh:
+            f.save(fh)
     return changed
