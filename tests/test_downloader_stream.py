@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from stacks import downloader
+from stacks import api, downloader
 
 BODY = bytes(range(256)) * 40  # 10,240 bytes
 
@@ -47,7 +47,7 @@ def test_plain_download(tmp_path, monkeypatch):
     assert (tmp_path / "a.aaxc").read_bytes() == BODY
     assert seen[-1] == (len(BODY), len(BODY))
     assert len(calls) == 1
-    assert calls[0].headers["user-agent"] == downloader.AUDIBLE_UA
+    assert calls[0].headers["user-agent"] == api.AUDIBLE_UA
     assert not (tmp_path / "a.aaxc.part").exists()
 
 

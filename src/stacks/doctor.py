@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config
+from .utils import redact_customer_id
 
 # Ordered worst-to-best; `worst_status` relies on this ranking.
 STATUS_RANK = {"ok": 0, "skip": 1, "warn": 2, "fail": 3}
@@ -152,10 +153,11 @@ def _detect_encryption(path: Path):
     """audible's own probe: False (plain auth JSON), "json" (JSON-wrapped
     encrypted), "bytes" (anything that isn't JSON — an encrypted file, but
     equally a garbage one: the probe can't tell them apart), or None (JSON
-    that is neither an auth file nor an encrypted one). "unknown" if the probe
-    itself can't be imported (it lives in a private ``audible`` module that a
-    future release may move): the file may well be encrypted, so it is not
-    called damaged on that account."""
+    that is neither an auth file nor an encrypted one). The probe is in the
+    public ``audible.aescipher`` module, beside the voucher decrypt that
+    ``crypto.py`` wraps, and audible is capped below 0.14 in pyproject.toml.
+    "unknown" covers a future release that moves it anyway: the file may well
+    be encrypted, so it is not called damaged on that account."""
     try:
         from audible.aescipher import detect_file_encryption
     except ImportError:
@@ -354,7 +356,7 @@ def check_online(session_factory: Callable[[], AbstractContextManager[tuple[Any,
         return Check(
             "audible api",
             "fail",
-            f"live request failed: {str(e)[:80]}",
+            f"live request failed: {redact_customer_id(e)[:80]}",
             hint="your token may be expired — re-run `stacks auth login`",
         )
     return Check("audible api", "ok", "library request succeeded — auth token is live")

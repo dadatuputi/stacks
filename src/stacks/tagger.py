@@ -18,6 +18,7 @@ import httpx
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from PIL import Image
 
+from . import absmeta
 from .absmeta import names
 from .api import BROWSER_UA
 from .utils import FF, https_client, mp4_tags, release_date, strip_audible, strip_html
@@ -153,7 +154,7 @@ def _seq(series: dict) -> str:
 
 
 def _pick_series(item: dict) -> dict:
-    series = [s for s in item.get("series") or [] if isinstance(s, dict)]
+    series = [{"title": title, "sequence": seq} for title, seq in absmeta.series(item)]
     seq = [s for s in series if _seq(s)]
     if seq:
         return seq[0]
@@ -330,7 +331,8 @@ def stamp(path: Path, item: dict, opts: TagOptions) -> list[str]:
             del t[key]
             changed.append(f"-{label}")
 
-    clean_title = strip_audible(item["title"]) or item["title"]
+    title = item.get("title") or item["asin"]
+    clean_title = strip_audible(title) or title
     clean_sub = strip_audible(item.get("subtitle") or "")
     setif("\xa9nam", [clean_title], "title")
     if clean_sub:

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import api, audit as audit_mod, matcher, organizer, tagger, utils
+from . import api, audit as audit_mod, matcher, organizer, tagger
 
 #: Called once per item processed, to advance a progress bar.
 Tick = Callable[[], None] | None
@@ -57,12 +57,6 @@ class EnrichResult:
     @property
     def failed(self) -> list[EnrichRow]:
         return [r for r in self.rows if r.error is not None]
-
-
-def m4b_files(directory: Path) -> list[Path]:
-    """The ``.m4b`` files directly in ``directory`` (enrich and organize work
-    on one folder, not a tree); see :func:`utils.m4b_files`."""
-    return utils.m4b_files(directory)
 
 
 def enrich(files: list[Path], items: list[dict], opts: tagger.TagOptions, on_item: Tick = None) -> EnrichResult:

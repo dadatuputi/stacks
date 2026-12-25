@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ import httpx
 
 from . import config
 from .crypto import decrypt_voucher
-from .utils import atomic_open, atomic_write, https_client, valid_asin
+from .utils import RELEASE_DATE_KEYS, atomic_open, atomic_write, https_client, redact_customer_id, valid_asin
 
 # audible types Client.get's query parameters as ``**kwargs: dict[str, Any]``
 # (that annotates each keyword's value, not the mapping), so every parameter
@@ -96,11 +97,91 @@ def require_asin(asin: Any) -> str:
     return asin
 
 
+#: Item fields stacks reads as text. Any other type in them is dropped at load.
+_TEXT_KEYS = (
+    "title",
+    "subtitle",
+    "publisher_name",
+    "publisher_summary",
+    "merchandising_summary",
+    "extended_product_description",
+    *RELEASE_DATE_KEYS,
+    "isbn",
+    "language",
+    "format_type",
+    "sku",
+    "copyright",
+    "publication_name",
+    "pdf_url",
+)
+
+
+def _text_list(value: Any, key: str) -> list[dict]:
+    """The entries of a contributor or series list that have a non-blank
+    string ``key``, a plain string becoming ``{key: string}``."""
+    entries = [{key: e} if isinstance(e, str) else e for e in value] if isinstance(value, list) else []
+    return [e for e in entries if isinstance(e, dict) and isinstance(e.get(key), str) and e[key].strip()]
+
+
+def clean_item(item: dict) -> dict:
+    """A copy of library ``item`` with every field stacks reads in the type
+    it expects, or left out: text fields are strings, ``runtime_length_min``
+    a finite number, ``authors``/``narrators`` lists of ``{"name": str}``,
+    ``series`` a list of ``{"title": str}`` whose ``sequence``, if any, is a
+    string, and ``product_images``, ``rating``, ``editorial_reviews`` and
+    ``category_ladders`` in the shapes their readers take. Library data comes
+    from the network or a cache file anyone may have edited, so one bad field
+    must not stop a batch."""
+    it = dict(item)
+    for key in _TEXT_KEYS:
+        if key in it and not isinstance(it[key], str):
+            del it[key]
+    runtime = it.get("runtime_length_min")
+    if "runtime_length_min" in it and not (
+        isinstance(runtime, (int, float)) and not isinstance(runtime, bool) and math.isfinite(runtime) and runtime >= 0
+    ):
+        del it["runtime_length_min"]
+    for key in ("authors", "narrators"):
+        if key in it:
+            it[key] = _text_list(it[key], "name")
+    if "series" in it:
+        series = [dict(s) for s in _text_list(it["series"], "title")]
+        for s in series:
+            seq = s.get("sequence")
+            if isinstance(seq, (int, float)) and not isinstance(seq, bool):
+                s["sequence"] = str(seq)
+            elif not isinstance(seq, str):
+                s.pop("sequence", None)
+        it["series"] = series
+    if "product_images" in it:
+        images = it["product_images"] if isinstance(it["product_images"], dict) else {}
+        it["product_images"] = {
+            k: v
+            for k, v in images.items()
+            if isinstance(k, str) and k.isascii() and k.isdigit() and isinstance(v, str) and v
+        }
+    rating = it.get("rating")
+    if "rating" in it and not (isinstance(rating, dict) and isinstance(rating.get("overall_distribution", {}), dict)):
+        del it["rating"]
+    if "editorial_reviews" in it:
+        reviews = it["editorial_reviews"]
+        it["editorial_reviews"] = [r for r in reviews if isinstance(r, str)] if isinstance(reviews, list) else []
+    if "category_ladders" in it:
+        ladders = it["category_ladders"]
+        it["category_ladders"] = [
+            lad
+            for lad in (ladders if isinstance(ladders, list) else [])
+            if isinstance(lad, dict) and isinstance(lad.get("ladder"), list)
+        ]
+    return it
+
+
 def valid_items(items: Any) -> list[dict]:
-    """The library items that are dicts with a valid ASIN; the rest are dropped."""
+    """The library items that are dicts with a valid ASIN, each through
+    :func:`clean_item`; the rest are dropped."""
     if not isinstance(items, list):
         return []
-    return [it for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
+    return [clean_item(it) for it in items if isinstance(it, dict) and valid_asin(it.get("asin"))]
 
 
 def load_cached_library(path: Path | None = None) -> list[dict] | None:
@@ -137,7 +218,9 @@ def probe_groups(client: audible.Client, groups: list[str]) -> list[str]:
                 break
             except Exception as e:
                 if attempt == 2:
-                    raise ApiError(f"library sync failed while probing response group {g!r}: {e}") from e
+                    raise ApiError(
+                        redact_customer_id(f"library sync failed while probing response group {g!r}: {e}")
+                    ) from e
                 time.sleep(2 * (attempt + 1))
         time.sleep(0.2)
     return good
@@ -237,17 +320,6 @@ class DownloadTarget:
     activation_bytes: str | None = None  # AAX only
 
 
-# Audible's denial text names the account ("customer [A3...]", "Customer id
-# [A3...]"). Errors end up in logs, CI's included, so the id is masked.
-_CUSTOMER_ID = re.compile(
-    r"(customer(?:[ _]?id)?\s{0,3}:?\s{0,3})(?:\[[^\]\s]{1,64}\]|\b(?-i:A[0-9A-Z]{9,20})\b)", re.IGNORECASE
-)
-
-
-def _redact(text: str) -> str:
-    return _CUSTOMER_ID.sub(r"\1[customer]", text)
-
-
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
     require_asin(asin)
     body = {
@@ -259,7 +331,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     try:
         return client.post(f"content/{asin}/licenserequest", body=body)
     except Exception as e:
-        raise ApiError(_redact(f"license request failed for {asin}: {e}")) from e
+        raise ApiError(redact_customer_id(f"license request failed for {asin}: {e}")) from e
 
 
 def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
@@ -303,7 +375,7 @@ def resolve_download(
             if isinstance(r, dict)
         ]
         message = content_license.get("message")
-        detail = _redact("; ".join(str(x) for x in [message, *reasons] if x))
+        detail = redact_customer_id("; ".join(str(x) for x in [message, *reasons] if x))
         raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
     if not url:
         raise ApiError(

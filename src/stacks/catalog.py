@@ -3,7 +3,7 @@ labels for pickers, and row formatting for tables."""
 
 from __future__ import annotations
 
-from . import api
+from . import absmeta, api
 from .utils import human_duration, norm, release_date
 
 
@@ -13,20 +13,11 @@ def load_cached_items() -> list[dict]:
 
 
 def author_of(item: dict) -> str:
-    # Library data is untrusted: an entry may lack a name or not be a dict.
-    for a in item.get("authors") or []:
-        if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip():
-            return a["name"]
-    return "Unknown"
+    return (absmeta.names(item.get("authors")) or ["Unknown"])[0]
 
 
 def series_of(item: dict) -> str:
-    series = item.get("series") or []
-    if not series:
-        return ""
-    s = series[0]
-    seq = f" #{s['sequence']}" if s.get("sequence") else ""
-    return f"{s.get('title', '')}{seq}"
+    return (absmeta.series_labels(item) or [""])[0]
 
 
 def year_of(item: dict) -> str:

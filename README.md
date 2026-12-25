@@ -134,6 +134,19 @@ part of a download (`stacks download --organize`, or the menu's "Move into
 Author/Title folders" question) is different: it files books into
 `Author/Title/` folders directly inside the download folder.
 
+Organize puts each book's companion PDF beside it when it finds one in the
+stacks cache folder, where `stacks pdfs` saves them by default. For PDFs
+saved elsewhere with `stacks pdfs --out DIR`, pass the same folder as
+`stacks organize --pdfs DIR`; the menu's Organize entry looks in the cache
+folder only.
+
+Author aliases are read from `author_aliases.json` in the folder being
+organized (or the file given with `--aliases`): a JSON object mapping each
+spelling to the name to use, such as `{"J. R. R. Tolkien": "J.R.R. Tolkien"}`.
+Entries that don't map a name to a name are ignored with a warning; a file that
+isn't such an object (invalid JSON, a symlink, or over 8 MB) stops the organize
+with an error. `stacks organize --suggest-aliases` writes a proposal to review.
+
 > **Changed after 0.1.0.** Up to 0.1.0, `stacks organize` without `--out`
 > built `Library` in the current working directory. It now builds it inside the
 > folder being organized. Scripts that relied on the old location should pass
@@ -158,6 +171,9 @@ would leave the old device registered with Amazon. Run `stacks auth logout`
 first (it deregisters the device; if that fails for any reason other than an
 expired login it keeps the file and exits 1, and `--keep-device` just deletes
 it), or use another `--profile`. The same applies to `stacks auth import`.
+`stacks auth import` copies the login and leaves the file you imported in
+place, and says so: that file still holds the same refresh token and device
+key, so delete it once nothing else uses it.
 
 ### Exit status
 
@@ -169,7 +185,7 @@ in these cases:
 |---|---|
 | `download` | a book failed to download; tagging, a companion PDF or organizing failed for a downloaded book (including a book folder whose sidecars couldn't be written); an ASIN or search term matched no book, or several books with none an exact title match (the books that did match are still downloaded first); no book was selected or matched at all |
 | `enrich` | a matched file couldn't be tagged, with or without `--force`; the folder has no `.m4b` files |
-| `organize` | no file matched a book in the library; with `--apply`, a book couldn't be moved or copied into place, or a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
+| `organize` | the author alias file can't be read; no file matched a book in the library; with `--apply`, a book couldn't be moved or copied into place, or a book folder's `metadata.json`/`audible.json` couldn't be written (an `ERROR` line) |
 | `auth status` | a saved login exists but can't be opened (a mistyped password, a damaged file) |
 | `auth logout` | the device couldn't be deregistered (or the auth file couldn't be opened), so the auth file was kept; `--keep-device` just deletes it |
 | `metadata` | no `.m4b` file under the folder matched a book in the library; a book folder's sidecars couldn't be written |
@@ -273,8 +289,9 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
-its default with a warning from `stacks download` and the menu; `stacks doctor`
-lists such values too.
+its default, and a `workers` above 16 by 16, with a warning from
+`stacks download` and the menu; `stacks doctor` lists such values too.
+`stacks download --workers` takes 1 to 16 and refuses anything else.
 
 ### Errors and debugging
 
@@ -400,8 +417,10 @@ stacks and its dependencies; upgrade it separately.
 
 The test suite covers the pure logic (title/author matching, filename
 sanitization, alias merging, folder-collision disambiguation, preflight
-checks, and auth-prompt handling) with synthetic data. No network or ffmpeg is
-required to run it.
+checks, and auth-prompt handling) with synthetic data. It needs no network.
+The ffmpeg round-trip tests (decrypt, decode check, chapter injection) need
+`ffmpeg` and `ffprobe` on the PATH and are skipped without them; CI fails on
+any skipped test, so a full, CI-equivalent run needs ffmpeg installed.
 
 ## Acknowledgements
 

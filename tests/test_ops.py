@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from stacks import api, auth as auth_mod, catalog, cli, interactive, matcher, ops, organizer, tagger, ui
+from stacks import api, auth as auth_mod, catalog, cli, interactive, matcher, ops, organizer, tagger, ui, utils
 
 BOOK = {"asin": "B000000001", "title": "One", "authors": [{"name": "A"}], "pdf_url": "https://x/one.pdf"}
 OTHER = {"asin": "B000000002", "title": "Two", "authors": [{"name": "B"}]}
@@ -36,7 +36,7 @@ def test_enrich_counts_matches_misses_and_failures(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tagger, "stamp", stamp)
     ticks = []
-    result = ops.enrich(ops.m4b_files(d), [BOOK, OTHER], tagger.TagOptions(), on_item=lambda: ticks.append(1))
+    result = ops.enrich(utils.m4b_files(d), [BOOK, OTHER], tagger.TagOptions(), on_item=lambda: ticks.append(1))
     assert len(ticks) == 3 and result.matched == 2
     assert [r.file.name for r in result.failed] == ["broken.m4b"]
     assert [(r.file.name, r.how) for r in result.unmatched] == [("stranger.m4b", "no title match")]
@@ -47,7 +47,7 @@ def test_plan_organize_splits_matched_from_unmatched(tmp_path, monkeypatch):
     d = _files(tmp_path, "a.m4b", "b.m4b", "c.m4b")
     asins = {"a.m4b": BOOK["asin"], "b.m4b": "B0NOTMINE0"}
     monkeypatch.setattr(organizer, "file_asin", lambda p: asins.get(p.name))
-    planned = ops.plan_organize(ops.m4b_files(d), [BOOK], {})
+    planned = ops.plan_organize(utils.m4b_files(d), [BOOK], {})
     assert [e.asin for e in planned.entries] == [BOOK["asin"]]
     assert [p.name for p in planned.unmatched] == ["b.m4b", "c.m4b"]
     assert ops.plan_organize([], [BOOK], {}).entries == []
@@ -136,7 +136,7 @@ def test_metadata_renderer_says_a_book_folder_with_subfolders_is_skipped(tmp_pat
 
 
 def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monkeypatch):
-    """ops.m4b_files picked up macOS's ._Book.m4b companions and ignored
+    """utils.m4b_files picked up macOS's ._Book.m4b companions and ignored
     Book.M4B; every listing of books now goes through utils.m4b_files."""
     from stacks import audit, utils
 
@@ -154,7 +154,7 @@ def test_every_book_listing_skips_appledouble_and_takes_any_case(tmp_path, monke
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"x")
     (tmp_path / "folder.m4b").mkdir()
-    assert [p.name for p in ops.m4b_files(tmp_path)] == ["B.M4B", "a.m4b"]
+    assert [p.name for p in utils.m4b_files(tmp_path)] == ["B.M4B", "a.m4b"]
     deep = ["c_B000000003.M4b", "B.M4B", "a.m4b"]
     assert [p.name for p in utils.m4b_files(tmp_path, recursive=True)] == deep
     monkeypatch.setattr(audit, "inspect", lambda p: {"file": p.name})

@@ -32,6 +32,11 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    # audible 0.13.1 requires httpx<0.29, so a 0.29 bump can't install
+    # (PR 29 failed pip check). Remove this once audible lifts that cap.
+    ignore:
+      - dependency-name: httpx
+        versions: [">=0.29"]
   - package-ecosystem: pip
     directory: /.github/ci-tools
     schedule:
