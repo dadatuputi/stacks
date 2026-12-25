@@ -330,3 +330,13 @@ def test_atomic_open_does_not_chown_a_new_file(tmp_path, monkeypatch):
     monkeypatch.setattr(utils.os, "fchown", lambda *a: calls.append(a), raising=False)
     utils.atomic_write(tmp_path / "fresh.json", "x")
     assert calls == []
+
+
+def test_truncation_never_leaves_a_trailing_dot_or_space():
+    # Windows and SMB shares drop a trailing dot, so the name on disk would
+    # differ from the planned one.
+    title = "The Very Long Collected Stories of Somebody With Extensive Notes and Commentary, Vol. 2 of 3"
+    assert sanitize(title, 85) == "The Very Long Collected Stories of Somebody With Extensive Notes and Commentary, Vol"
+    assert sanitize("Ann Author Jr. . . . x", 17) == "Ann Author Jr"
+    assert utils.fit_bytes("ab. cd", 3) == "ab"
+    assert utils.fit_bytes("ab . cd", 4) == "ab"

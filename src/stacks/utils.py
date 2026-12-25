@@ -357,7 +357,7 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     s = re.sub(r"(?<=\w)-\s+", " - ", s)
     s = re.sub(r"\s+", " ", s).strip(" .-")
     if len(s) > maxlen:
-        s = s[:maxlen].rstrip(" ,;:-")
+        s = s[:maxlen].rstrip(" ,;:-.")
     return s or "Unknown"
 
 
@@ -375,7 +375,7 @@ def fit_bytes(s: str, limit: int = NAME_BYTES) -> str:
     raw = s.encode("utf-8")
     if len(raw) <= limit:
         return s
-    return raw[:limit].decode("utf-8", errors="ignore").rstrip(" ,;:-")
+    return raw[:limit].decode("utf-8", errors="ignore").rstrip(" ,;:-.")
 
 
 def name_parts(name: str | None) -> tuple[str, list[str]]:
