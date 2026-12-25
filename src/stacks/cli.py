@@ -45,7 +45,7 @@ from .ui import (
     ticking,
     warn,
 )
-from .utils import m4b_files, norm, redact_customer_id
+from .utils import m4b_files, norm, redact_customer_id, write_json
 
 # Typer's own traceback printer is off: it would print the exception text as
 # is, and that text can quote a book title, a path or ffmpeg's output. main()
@@ -464,7 +464,7 @@ def organize(
     if suggest_aliases:
         suggested = organizer.suggest_aliases(items)
         dest = path / "author_aliases.suggested.json"
-        organizer.write_suggested_aliases(dest, suggested)
+        write_json(dest, suggested)
         success(f"wrote {len(suggested)} proposed merges to {plain(dest)}")
         return
 

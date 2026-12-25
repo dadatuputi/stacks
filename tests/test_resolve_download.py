@@ -168,6 +168,13 @@ def test_denial_text_masks_the_customer_id():
         ("Customer is not part of any plans", "Customer is not part of any plans"),
         ("customer Administrator", "customer Administrator"),
         (f"for asin [{ASIN}]", f"for asin [{ASIN}]"),
+        ('{"customer_id": "A1B2C3D4E5F6G7"}', '{"customer_id": "[customer]"}'),
+        ("?customer_id=A1B2C3D4E5F6G7&x=1", "?customer_id=[customer]&x=1"),
+        ("owner amzn1.account.AFAKEID0123456789ABCDEFGHIJ.", "owner amzn1.account.[customer]."),
+        ("customer A1B2C3D4E5F6G7H8I9J0K1L2M3", "customer [customer]"),  # longer than 21
+        ("customer_id=abc", "customer_id=abc"),  # not an id's shape
+        ("customers: AUDIBLE_PLUS", "customers: AUDIBLE_PLUS"),
+        ("amzn1.ask.account.X", "amzn1.ask.account.X"),
     ],
 )
 def test_redact_masks_customer_ids_only(text, want):

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from mutagen.mp4 import MP4
 
-from stacks import absmeta, catalog
+from stacks import absmeta, api, catalog
 
 
 @pytest.mark.parametrize(
@@ -61,8 +61,6 @@ HOSTILE = [
 
 
 def _hostile_items():
-    from stacks import api
-
     raw = [
         dict(h, asin=f"B0000000{i:02d}", **({} if "title" in h else {"title": "Same Title Here For All"}))
         for i, h in enumerate(HOSTILE)
@@ -86,6 +84,21 @@ def test_hostile_items_are_cleaned_at_load():
     assert "release_date" not in items["B000000016"]
 
 
+@pytest.mark.parametrize("seq", [float("nan"), float("inf"), float("-inf")])
+def test_a_series_sequence_that_is_not_finite_is_dropped(seq):
+    (item,) = api.valid_items([{"asin": "B000000001", "series": [{"title": "Redwall", "sequence": seq}]}])
+    assert item["series"] == [{"title": "Redwall"}]
+    assert absmeta.series_labels(item) == ["Redwall"]
+
+
+def test_cleaning_and_the_series_reader_agree_on_the_title_key():
+    # Audible names a series by "title"; an entry with only "name" is
+    # dropped at load and ignored by the reader alike
+    raw = {"asin": "B000000001", "series": [{"name": "Redwall", "sequence": "2"}]}
+    assert api.clean_item(raw)["series"] == []
+    assert absmeta.series(raw) == []
+
+
 def test_hostile_items_never_crash_a_batch(tmp_path):
     from stacks import downloader, matcher, organizer, tagger
 
@@ -107,22 +120,34 @@ def test_hostile_items_never_crash_a_batch(tmp_path):
         catalog.table_row(it)
 
 
-@pytest.mark.parametrize("item", HOSTILE)
-def test_readers_take_hostile_shapes_even_without_cleaning(item):
+@pytest.mark.parametrize(
+    "authors, series, author, label",
+    [
+        ([{"asin": "X"}], None, "Unknown", ""),
+        (["Plain"], ["Redwall"], "Plain", "Redwall"),
+        ("Ann", "Redwall", "Unknown", ""),  # not lists: never their characters
+        ([5, None, ["x"]], [{"sequence": "2"}, 3], "Unknown", ""),
+        (None, [{"title": "Redwall", "sequence": 2}], "Unknown", "Redwall #2"),
+        (None, [{"title": "Redwall", "sequence": {"x": 1}}], "Unknown", "Redwall"),
+    ],
+)
+def test_readers_take_hostile_shapes_even_without_cleaning(authors, series, author, label):
     # the one author and one series reader, for any caller handed a raw item
-    item = dict(item, asin="B000000001", title="T")
     from stacks import downloader, organizer
 
-    organizer.plan({"B000000001": item}, {Path("x.m4b"): "B000000001"}, {})
-    organizer.suggest_aliases([item])
-    downloader.dest_filenames([item])
-    catalog.author_of(item)
-    catalog.series_of(item)
-    absmeta.series_labels(item)
+    item = {"asin": "B000000001", "title": "T", "authors": authors, "series": series}
+    assert catalog.author_of(item) == author
+    assert catalog.series_of(item) == label
+    assert absmeta.series_labels(item) == ([label] if label else [])
+    (entry,) = organizer.plan({"B000000001": item}, {Path("x.m4b"): "B000000001"}, {})
+    folder_author = "Unknown Author" if author == "Unknown" else author
+    assert entry.author == folder_author
+    assert organizer.suggest_aliases([item]) == {}
+    assert downloader.dest_filenames([item]) == {"B000000001": f"{folder_author} - T.m4b"}
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
-def test_stamp_takes_every_cleaned_hostile_item(tmp_path):
+def test_stamp_does_not_raise_on_any_cleaned_hostile_item(tmp_path):
     from stacks import tagger
 
     book = tmp_path / "book.m4b"

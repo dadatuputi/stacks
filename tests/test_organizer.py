@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
+from mutagen.mp4 import MP4Cover
 
 from stacks import absmeta, organizer, utils
 from stacks.organizer import plan, suggest_aliases
@@ -278,13 +279,15 @@ def test_cover_pdf_and_aliases_are_written_atomically(tmp_path, monkeypatch):
         return real(path, **k)
 
     monkeypatch.setattr(utils, "atomic_open", spy)
-    organizer.write_suggested_aliases(tmp_path / "author_aliases.suggested.json", {"a": "b"})
+    utils.write_json(tmp_path / "author_aliases.suggested.json", {"a": "b"})
 
     class Art(bytes):
         imageformat = 13
 
     monkeypatch.setattr(organizer, "MP4", lambda p: type("M", (), {"tags": {"covr": [Art(b"jpg")]}})())
     assert organizer.extract_cover(tmp_path / "x.m4b", tmp_path / "cover").read_bytes() == b"jpg"
+    Art.imageformat = MP4Cover.FORMAT_PNG
+    assert organizer.extract_cover(tmp_path / "x.m4b", tmp_path / "cover").name == "cover.png"
 
     pdfs = tmp_path / "pdfs"
     _book(pdfs / f"{MOSS['asin']}.pdf", b"%PDF")
@@ -292,10 +295,9 @@ def test_cover_pdf_and_aliases_are_written_atomically(tmp_path, monkeypatch):
     monkeypatch.setattr(organizer, "file_asin", lambda p: None)
     entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
     organizer.apply_plan(entries, tmp_path / "lib", pdfs, write_cover=False, copy=True)
-    assert (tmp_path / "lib" / entries[0].dir / entries[0].pdf_name).read_bytes() == b"%PDF"
-    assert {"author_aliases.suggested.json", "cover.jpg", entries[0].pdf_name, "audible.json", "metadata.json"} <= set(
-        calls
-    )
+    pdf_name = f"{entries[0].book}.pdf"
+    assert (tmp_path / "lib" / entries[0].dir / pdf_name).read_bytes() == b"%PDF"
+    assert {"author_aliases.suggested.json", "cover.jpg", pdf_name, "audible.json", "metadata.json"} <= set(calls)
 
 
 def test_untagged_file_at_destination_is_not_treated_as_this_book(tmp_path, monkeypatch):
@@ -606,7 +608,7 @@ def test_a_cover_or_pdf_that_cant_be_written_is_only_a_warning(tmp_path, monkeyp
     pdfs = tmp_path / "pdfs"
     _book(pdfs / f"{moss.asin}.pdf", b"%PDF-1")
     lib = tmp_path / "lib"
-    _book(lib / moss.dir / moss.pdf_name / "in the way")  # a folder where the PDF goes
+    _book(lib / moss.dir / f"{moss.book}.pdf" / "in the way")  # a folder where the PDF goes
 
     def no_cover(m4b, dest):
         raise PermissionError(13, "Permission denied")
@@ -865,6 +867,42 @@ def test_an_unidentified_file_beside_the_book_skips_the_folder_too(tmp_path, mon
 
     assert log == [f"{organizer.SKIPPED}{lib / entries[0].dir / entries[0].m4b_name}"]
     assert not (have.parent / "audible.json").exists() and src.exists()
+
+
+def test_the_same_book_under_another_name_is_skipped_not_filed_twice(tmp_path, monkeypatch):
+    # review follow-up: the folder's sidecars name this book and its one .m4b
+    # has no ASIN, so it is this book already; an [ASIN] copy would show twice
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b", b"new")
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    folder = lib / entries[0].dir
+    _book(folder / "renamed by user.m4b", b"have")
+    (folder / absmeta.RAW_FILENAME).write_text(json.dumps({"asin": MOSS["asin"]}))
+    monkeypatch.setattr(organizer, "file_asin", lambda p: None)
+
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+
+    assert len(log) == 1 and log[0].startswith(f"{organizer.STRAY}{folder}")
+    assert log[0] in organizer.problems(log) and organizer.skipped_count(log) == 1
+    assert sorted(p.name for p in lib.rglob("*") if p.is_file()) == [absmeta.RAW_FILENAME, "renamed by user.m4b"]
+    assert src.exists()
+
+
+def test_a_tagged_other_book_beside_a_matching_sidecar_still_takes_the_folder(tmp_path, monkeypatch):
+    # the sidecar alone never makes a folder this book's: a file there with
+    # another ASIN is another book, so this one goes to its [ASIN] folder
+    lib = tmp_path / "lib"
+    src = _book(tmp_path / "in.m4b", b"new")
+    entries = organizer.plan({MOSS["asin"]: MOSS}, {src: MOSS["asin"]}, {})
+    folder = lib / entries[0].dir
+    other = _book(folder / "other.m4b", b"other")
+    (folder / absmeta.RAW_FILENAME).write_text(json.dumps({"asin": MOSS["asin"]}))
+    monkeypatch.setattr(organizer, "file_asin", lambda p: "B000000002" if p == other else None)
+
+    organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+
+    assert entries[0].why == "asin (folder taken)"
+    assert (lib / entries[0].dir / entries[0].m4b_name).read_bytes() == b"new"
 
 
 def test_load_aliases_keeps_only_name_pairs(tmp_path):
