@@ -274,6 +274,17 @@ def resolve_download(
     content_license = lr.get("content_license") or {}
     metadata = content_license.get("content_metadata") or {}
 
+    status = content_license.get("status_code")
+    if status and status != "Granted":
+        # Audible says why in the body (audible-cli reads the same fields).
+        reasons = [
+            " / ".join(str(r[k]) for k in ("message", "rejectionReason", "validationType") if r.get(k))
+            for r in content_license.get("license_denial_reasons") or []
+            if isinstance(r, dict)
+        ]
+        detail = "; ".join(x for x in [content_license.get("message"), *reasons] if x)
+        raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
+
     reported_format = _dig(metadata, ("content_reference", "content_format")) or ""
     url = _dig(
         metadata,
@@ -284,7 +295,7 @@ def resolve_download(
     if not url:
         raise ApiError(
             f"couldn't find a download URL in the license response for {asin} "
-            f"(format reported as {reported_format!r}) — Audible may have changed its API shape"
+            f"(status {status!r}, format reported as {reported_format!r}) — Audible may have changed its API shape"
         )
 
     # Modern Audible serves AAXC (voucher-encrypted) even when content_format is

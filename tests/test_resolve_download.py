@@ -83,8 +83,25 @@ def test_license_denied_is_an_api_error():
 
 def test_denied_license_body_without_content_is_an_api_error():
     denied = {"content_license": {"asin": ASIN, "status_code": "Denied", "message": "not owned"}}
-    with pytest.raises(api.ApiError):
+    with pytest.raises(api.ApiError, match=r"refused the license .*\(Denied\): not owned"):
         api.resolve_download(FakeAuth(), FakeClient(denied), ASIN)
+
+
+def test_denied_license_reports_audibles_reasons(voucher):
+    # A denial can still carry content_reference, so it must not read as a
+    # missing URL: the status and reasons are what tell the user why.
+    lr = _license()
+    lr["content_license"].update(
+        status_code="Denied",
+        message="License not granted",
+        license_denial_reasons=[
+            {"message": "Device limit", "rejectionReason": "DeviceLimitReached", "validationType": "Device"},
+            "not a dict",
+        ],
+    )
+    with pytest.raises(api.ApiError) as e:
+        api.resolve_download(FakeAuth(), FakeClient(lr), ASIN)
+    assert "(Denied): License not granted; Device limit / DeviceLimitReached / Device" in str(e.value)
 
 
 @pytest.mark.parametrize(
