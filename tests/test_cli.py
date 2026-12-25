@@ -311,8 +311,10 @@ def test_unknown_asin_suggests_a_sync(monkeypatch):
 
 
 def test_version_flag():
+    from stacks import __version__
+
     r = CliRunner().invoke(cli.app, ["--version"])
-    assert r.exit_code == 0 and r.output.startswith("stacks ")
+    assert r.exit_code == 0 and r.output == f"stacks {__version__}\n"
 
 
 def test_organize_defaults_to_src_library(monkeypatch, tmp_path):

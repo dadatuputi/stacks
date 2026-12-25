@@ -7,7 +7,6 @@ Makefiles, or your own automation.
 
 from __future__ import annotations
 
-import importlib.metadata
 import json
 import os
 import re
@@ -75,11 +74,7 @@ _ASIN_SHAPE = re.compile(r"B0[A-Z0-9]{8}|\d{9}[\dX]", re.IGNORECASE)
 def _version_callback(value: bool) -> None:
     if not value:
         return
-    try:
-        version = importlib.metadata.version("stacks-cli")
-    except importlib.metadata.PackageNotFoundError:  # running from a source tree
-        version = __version__
-    typer.echo(f"stacks {version}")
+    typer.echo(f"stacks {__version__}")
     raise typer.Exit()
 
 

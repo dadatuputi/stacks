@@ -1,10 +1,12 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "stacks-cli"
-version = "0.1.0"
+# From git tags (vX.Y.Z) via setuptools-scm; between tags it reads like
+# 0.2.1.dev3+g1a2b3c4, so every install names the commit it was built from.
+dynamic = ["version"]
 description = "A snazzy interactive CLI to download, decrypt, tag, and organize your Audible library."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -51,6 +53,7 @@ dev = [
     # --no-build-isolation from the lock instead of fetching it unpinned.
     # Keep in step with [build-system] requires.
     "setuptools>=77",
+    "setuptools-scm>=8",
 ]
 
 [project.scripts]
@@ -58,6 +61,11 @@ stacks = "stacks.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools_scm]
+# A build from a tree with no git history (an unpacked archive) still works,
+# and says plainly that its version is unknown.
+fallback_version = "0.0.0+unknown"
 
 [tool.deptry]
 # The dev extra holds tools, not imports of the package.
