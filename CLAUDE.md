@@ -370,7 +370,9 @@ because:
 Only product data goes into the `.m4b`. Embedded tags are served by ABS to
 every user of a library, so account data stays out: until 2026-12 the
 tagger wrote a `----:com.apple.iTunes:PURCHASE_DATE` atom, and `stamp` now
-removes it from any file that carries stacks' ASIN atom. The `SKU` atom
+removes it from any file that carries stacks' ASIN atom (`enrich` lists
+books recursively, like `audit` and `metadata`, so one run covers an
+organized library). The `SKU` atom
 stays: it is the catalog's id for the edition (`BK_RECO_000123`-style), the
 same for every buyer, not an order or account value.
 

@@ -30,7 +30,9 @@ your Audible library, downloaded · decrypted · tagged · shelved
   catalog id of the edition), publisher, and rating as freeform atoms. Nothing
   about your account (such as the purchase date) goes into the file, since
   Audiobookshelf shows embedded tags to every user of a library; enrich
-  removes the `PURCHASE_DATE` atom older versions of stacks wrote. `stacks enrich` also tags files
+  removes the `PURCHASE_DATE` atom older versions of stacks wrote (run
+  `stacks enrich <library>` once over a library they organized; enrich
+  searches subfolders). `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. The album tag is the book's own title, so players
   that group by album keep each book separate; the series goes in the grouping
@@ -118,7 +120,7 @@ stacks download B002V1O3XG B00ABCXYZ0      # specific ASINs
 stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
-stacks enrich ~/Audiobooks                 # tag files from any source
+stacks enrich ~/Audiobooks                 # tag files from any source, subfolders too
 stacks organize ~/Audiobooks --out ~/Library --apply   # without --out: ~/Audiobooks/Library
 stacks metadata ~/Library                  # refresh Audiobookshelf sidecars in place
 stacks pdfs

@@ -94,6 +94,24 @@ def test_menu_enrich_lists_unmatched_files_like_the_cli(tmp_path, monkeypatch, c
         assert "1 unmatched:" in text and "stranger.m4b: no title match for 'X'" in text
 
 
+def test_enrich_reaches_books_in_an_organized_library(tmp_path, monkeypatch):
+    """enrich listed only the folder's top level, so it found nothing in an
+    Author/Title/ library (where old PURCHASE_DATE atoms need removing)."""
+    lib = tmp_path / "Lib"
+    book = lib / "Ann Author" / "Ann Author - Book" / "Ann Author - Book.m4b"
+    book.parent.mkdir(parents=True)
+    book.write_bytes(b"x")
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [BOOK])
+    monkeypatch.setattr(matcher, "match_file", lambda *a: matcher.MatchResult(BOOK, "asin-tag"))
+    stamped = []
+    monkeypatch.setattr(tagger, "stamp", lambda f, item, opts: stamped.append(f) or [])
+    r = CliRunner().invoke(cli.app, ["enrich", str(lib)])
+    assert r.exit_code == 0, r.output
+    _menu_answers(monkeypatch, [str(lib)], [False, False])
+    interactive._menu_enrich(interactive.Settings())
+    assert stamped == [book, book]
+
+
 def test_organize_summary_is_an_error_when_sidecars_fail(tmp_path, monkeypatch, capsys):
     """The CLI printed a ✓ summary and then exited 1; it now says ✗, as the menu did."""
     d = _files(tmp_path, "a.m4b")
