@@ -128,7 +128,7 @@ def clean_item(item: dict) -> dict:
     it expects, or left out: text fields are strings, ``runtime_length_min``
     a finite number, ``authors``/``narrators`` lists of ``{"name": str}``,
     ``series`` a list of ``{"title": str}`` whose ``sequence``, if any, is a
-    string, and ``product_images``, ``rating``, ``editorial_reviews`` and
+    string (a number becomes one, unless it is not finite), and ``product_images``, ``rating``, ``editorial_reviews`` and
     ``category_ladders`` in the shapes their readers take. Library data comes
     from the network or a cache file anyone may have edited, so one bad field
     must not stop a batch."""
@@ -148,7 +148,7 @@ def clean_item(item: dict) -> dict:
         series = [dict(s) for s in _text_list(it["series"], "title")]
         for s in series:
             seq = s.get("sequence")
-            if isinstance(seq, (int, float)) and not isinstance(seq, bool):
+            if isinstance(seq, (int, float)) and not isinstance(seq, bool) and math.isfinite(seq):
                 s["sequence"] = str(seq)
             elif not isinstance(seq, str):
                 s.pop("sequence", None)
