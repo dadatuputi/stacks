@@ -271,8 +271,9 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by
-its default with a warning from `stacks download` and the menu; `stacks doctor`
-lists such values too.
+its default, and a `workers` above 16 by 16, with a warning from
+`stacks download` and the menu; `stacks doctor` lists such values too.
+`stacks download --workers` takes 1 to 16 and refuses anything else.
 
 ### Errors and debugging
 

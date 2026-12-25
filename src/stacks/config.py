@@ -151,6 +151,12 @@ class Quality(StrEnum):
     normal = "normal"
 
 
+#: Most concurrent downloads. Each holds a connection to Audible's CDN, a
+#: partial book on disk and, at the end, an ffmpeg run, so a typo such as
+#: ``--workers 400`` must not start hundreds of them.
+MAX_WORKERS = 16
+
+
 @dataclass
 class Settings:
     """User preferences, read from settings.json (stacks never writes it).
@@ -164,7 +170,7 @@ class Settings:
     # frozen at import (tests and $HOME changes would point at the wrong one).
     download_dir: str = field(default_factory=lambda: str(Path.home() / "Audiobooks"))
     quality: str = Quality.high.value  # a Quality value
-    workers: int = 4  # concurrent downloads
+    workers: int = 4  # concurrent downloads, 1 to MAX_WORKERS
     auto_enrich: bool = True  # stamp metadata right after download
     auto_organize: bool = False  # move into Author/Book folders right after
     fetch_pdfs: bool = True
@@ -207,6 +213,11 @@ class Settings:
         if settings.workers < 1:
             problems.append(f"settings.json: workers must be 1 or more, not {settings.workers!r}; using {cls.workers}")
             settings.workers = cls.workers
+        elif settings.workers > MAX_WORKERS:
+            problems.append(
+                f"settings.json: workers must be at most {MAX_WORKERS}, not {settings.workers!r}; using {MAX_WORKERS}"
+            )
+            settings.workers = MAX_WORKERS
         valid = [q.value for q in Quality]
         if settings.quality not in valid:
             problems.append(

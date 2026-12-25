@@ -422,3 +422,9 @@ def test_auth_import_says_the_source_file_still_holds_the_login(tmp_path, monkey
     out = " ".join(r.output.split())
     assert "still exists" in out and "auth.txt" in out
     assert src.exists()  # warned about, never deleted
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "17", "400"])
+def test_workers_out_of_range_is_refused(value):
+    # 0 used to mean "use settings.json" through a falsy fallback
+    assert CliRunner().invoke(cli.app, ["download", "B000000001", "--workers", value]).exit_code == 2

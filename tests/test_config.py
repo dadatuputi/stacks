@@ -83,3 +83,10 @@ def test_default_download_dir_follows_the_home_folder_at_load_time(tmp_path, mon
     assert config.Settings().download_dir == str(tmp_path / "one" / "Audiobooks")
     monkeypatch.setenv("HOME", str(tmp_path / "two"))
     assert config.Settings.load().download_dir == str(tmp_path / "two" / "Audiobooks")
+
+
+def test_too_many_workers_in_settings_is_capped():
+    config.settings_file().write_text('{"workers": 400}')
+    s = config.Settings.load()
+    assert s.workers == config.MAX_WORKERS
+    assert len(s.warnings) == 1 and "at most" in s.warnings[0]

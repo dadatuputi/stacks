@@ -17,7 +17,7 @@ import typer
 from rich.text import Text
 
 from . import __version__, api, auth as auth_mod, catalog, doctor as doctor_mod, downloader, ops, organizer, tagger
-from .config import HomeDirError, Quality, Settings, auth_file, pdf_cache_dir
+from .config import MAX_WORKERS, HomeDirError, Quality, Settings, auth_file, pdf_cache_dir
 from .session import open_session
 from .ui import (
     console,
@@ -223,7 +223,15 @@ def download(
     all_: bool = typer.Option(False, "--all", help="Download your entire library."),
     out: Path | None = typer.Option(None, "--out", "-o", show_default="settings.json, else ~/Audiobooks"),
     quality: Quality | None = typer.Option(None, case_sensitive=False, show_default="settings.json, else high"),
-    workers: int | None = typer.Option(None, "--workers", "-w", show_default="settings.json, else 4"),
+    workers: int | None = typer.Option(
+        None,
+        "--workers",
+        "-w",
+        min=1,
+        max=MAX_WORKERS,
+        help=f"Concurrent downloads, 1 to {MAX_WORKERS}.",
+        show_default="settings.json, else 4",
+    ),
     enrich: bool | None = typer.Option(
         None, help="Stamp metadata + cover art after downloading.", show_default="settings.json, else on"
     ),
@@ -259,7 +267,7 @@ def download(
         warn(plain(w))
     # unset flags fall back to settings.json, as the README documents
     quality_value = quality.value if quality else settings.quality
-    workers = workers or settings.workers
+    workers = settings.workers if workers is None else workers
     enrich = settings.auto_enrich if enrich is None else enrich
     organize = settings.auto_organize if organize is None else organize
     pdfs = settings.fetch_pdfs if pdfs is None else pdfs
