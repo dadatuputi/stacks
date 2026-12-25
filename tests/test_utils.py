@@ -5,6 +5,7 @@ import time
 import pytest
 
 from stacks import utils
+from stacks.matcher import build_index
 from stacks.utils import human_duration, human_size, norm, same_person, sanitize, strip_audible, strip_html
 
 
@@ -157,6 +158,35 @@ def test_strip_html_is_fast_on_hostile_input(raw):
     start = time.perf_counter()
     strip_html(raw)
     assert time.perf_counter() - start < 2.0
+
+
+_SPACES = " " * 100000
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: sanitize("T" + _SPACES + "x"),
+        lambda: sanitize("T" + " \u200b" * 50000 + "x"),  # a run only once U+200B is gone
+        lambda: sanitize("T" + " ?" * 50000 + ":x"),
+        lambda: strip_audible("T" + _SPACES + "x"),
+        lambda: strip_audible("T" + _SPACES + "- An Audible Original"),
+        lambda: utils.name_parts("Ann" + _SPACES + "B"),
+        lambda: utils.name_parts("Ann ph" + _SPACES + "x"),
+        lambda: build_index([{"asin": "B000000001", "title": "a", "subtitle": "a" + _SPACES + "x"}]),
+    ],
+)
+def test_text_helpers_are_fast_on_long_whitespace(call):
+    # Each took minutes to hours (cubic or quadratic in the run's length)
+    # before whitespace was collapsed first; now well under 0.1 s.
+    start = time.perf_counter()
+    call()
+    assert time.perf_counter() - start < 2.0
+
+
+def test_sanitize_long_whitespace_keeps_the_usual_output():
+    assert sanitize("A" + _SPACES + ":" + _SPACES + "B") == "A - B"
+    assert strip_audible("Feast" + _SPACES + ":  An Audible   Original") == "Feast"
 
 
 def test_atomic_write_keeps_old_file_on_failure_and_leaves_no_temp(tmp_path):

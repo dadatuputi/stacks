@@ -55,13 +55,17 @@ AUDIBLE_BOILERPLATE = re.compile(
     re.I,
 )
 
+# Both patterns are written to stay linear on a long run of whitespace (an
+# author name or alias is untrusted): "\s*(?:\.\s*)?" rather than
+# "\s*\.?\s*", and ROLE_SUFFIX starts a match only where a whitespace run
+# starts (or at a non-space). Same matches as the plain forms.
 HONORIFICS = re.compile(
-    r"\b(ph\s*\.?\s*d|m\s*\.?\s*d|d\s*\.?\s*o|ed\s*\.?\s*d|j\s*\.?\s*d|"
-    r"psy\s*\.?\s*d|dr|prof|professor|sir|dame|rev|md|phd|mba|lcsw|mft|rn)\b\.?",
+    r"\b(ph\s*(?:\.\s*)?d|m\s*(?:\.\s*)?d|d\s*(?:\.\s*)?o|ed\s*(?:\.\s*)?d|j\s*(?:\.\s*)?d|"
+    r"psy\s*(?:\.\s*)?d|dr|prof|professor|sir|dame|rev|md|phd|mba|lcsw|mft|rn)\b\.?",
     re.I,
 )
 ROLE_SUFFIX = re.compile(
-    r"\s*[-–—]\s*(introduction|foreword|afterword|preface|translator|"
+    r"(?<!\s)\s*[-–—]\s*(introduction|foreword|afterword|preface|translator|"
     r"translated\s+by|editor|edited\s+by|narrator|contributor|adapted\s+by)\b.*$",
     re.I,
 )
@@ -92,6 +96,9 @@ def strip_audible(s: str | None) -> str | None:
     """Remove 'An Audible Original[ Drama]' boilerplate. May return ''."""
     if not s:
         return s
+    # One space per run first: the pattern's two \s* around an optional
+    # separator take cubic time on a long run of whitespace.
+    s = re.sub(r"\s+", " ", s)
     out = AUDIBLE_BOILERPLATE.sub(" ", s)
     return re.sub(r"\s+", " ", out).strip(" :–—-")
 
@@ -341,6 +348,9 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     # format (Cf) character: ZWNJ/ZWJ are real spelling in Persian and Indic
     # scripts and in emoji sequences, and a soft hyphen is harmless.
     s = "".join(c for c in s if c not in INVISIBLE and unicodedata.category(c) != "Cc")
+    # One space per run, and no more text than the cut can use, before the
+    # \s*...\s* patterns below: on a long run of whitespace they are quadratic.
+    s = re.sub(r"\s+", " ", s)[: 4 * maxlen]
     s = re.sub(r"\s*:\s*", " - ", s)
     s = re.sub(r"[*<>|]", "-", s)
     s = re.sub(r"\s*-\s*-\s*", " - ", s)
