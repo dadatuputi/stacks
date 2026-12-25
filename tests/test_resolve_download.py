@@ -119,3 +119,16 @@ def test_voucher_key_and_iv_must_be_128_bit_hex(monkeypatch, bad):
     monkeypatch.setattr(api, "decrypt_voucher", lambda auth, lr: bad)
     with pytest.raises(api.ApiError, match="128-bit hex"):
         api.resolve_download(FakeAuth(), FakeClient(_license()), ASIN)
+
+
+def test_denial_message_of_any_type_is_reported():
+    denied = {"content_license": {"status_code": "Denied", "message": {"code": 7}}}
+    with pytest.raises(api.ApiError, match=r"\(Denied\): \{'code': 7\}"):
+        api.resolve_download(FakeAuth(), FakeClient(denied), ASIN)
+
+
+@pytest.mark.parametrize("status", ["Granted", "SomethingNew", None])
+def test_a_license_with_a_url_downloads_whatever_its_status(voucher, status):
+    lr = _license()
+    lr["content_license"]["status_code"] = status
+    assert api.resolve_download(FakeAuth(), FakeClient(lr), ASIN).codec == "AAXC"

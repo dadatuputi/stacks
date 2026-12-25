@@ -275,16 +275,6 @@ def resolve_download(
     metadata = content_license.get("content_metadata") or {}
 
     status = content_license.get("status_code")
-    if status and status != "Granted":
-        # Audible says why in the body (audible-cli reads the same fields).
-        reasons = [
-            " / ".join(str(r[k]) for k in ("message", "rejectionReason", "validationType") if r.get(k))
-            for r in content_license.get("license_denial_reasons") or []
-            if isinstance(r, dict)
-        ]
-        detail = "; ".join(x for x in [content_license.get("message"), *reasons] if x)
-        raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
-
     reported_format = _dig(metadata, ("content_reference", "content_format")) or ""
     url = _dig(
         metadata,
@@ -292,6 +282,18 @@ def resolve_download(
         ("content_reference", "content_url", "offline_url"),
         ("content_reference", "content_url"),
     )
+    if status == "Denied" or (not url and status and status != "Granted"):
+        # A refusal can still carry content_reference; Audible says why in the
+        # body (audible-cli reads the same fields). A status stacks doesn't
+        # know is only an error when it comes without a URL.
+        reasons = [
+            " / ".join(str(r[k]) for k in ("message", "rejectionReason", "validationType") if r.get(k))
+            for r in content_license.get("license_denial_reasons") or []
+            if isinstance(r, dict)
+        ]
+        message = content_license.get("message")
+        detail = "; ".join(str(x) for x in [message, *reasons] if x)
+        raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
     if not url:
         raise ApiError(
             f"couldn't find a download URL in the license response for {asin} "
