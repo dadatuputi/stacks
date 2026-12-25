@@ -153,10 +153,11 @@ def _detect_encryption(path: Path):
     """audible's own probe: False (plain auth JSON), "json" (JSON-wrapped
     encrypted), "bytes" (anything that isn't JSON — an encrypted file, but
     equally a garbage one: the probe can't tell them apart), or None (JSON
-    that is neither an auth file nor an encrypted one). "unknown" if the probe
-    itself can't be imported (it lives in a private ``audible`` module that a
-    future release may move): the file may well be encrypted, so it is not
-    called damaged on that account."""
+    that is neither an auth file nor an encrypted one). The probe is in the
+    public ``audible.aescipher`` module, beside the voucher decrypt that
+    ``crypto.py`` wraps, and audible is capped below 0.14 in pyproject.toml.
+    "unknown" covers a future release that moves it anyway: the file may well
+    be encrypted, so it is not called damaged on that account."""
     try:
         from audible.aescipher import detect_file_encryption
     except ImportError:

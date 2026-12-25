@@ -369,8 +369,10 @@ stacks and its dependencies; upgrade it separately.
 
 The test suite covers the pure logic (title/author matching, filename
 sanitization, alias merging, folder-collision disambiguation, preflight
-checks, and auth-prompt handling) with synthetic data. No network or ffmpeg is
-required to run it.
+checks, and auth-prompt handling) with synthetic data. It needs no network.
+The ffmpeg round-trip tests (decrypt, decode check, chapter injection) need
+`ffmpeg` and `ffprobe` on the PATH and are skipped without them; CI fails on
+any skipped test, so a full, CI-equivalent run needs ffmpeg installed.
 
 ## Acknowledgements
 
