@@ -78,10 +78,11 @@ test account.
 
 ### Fast iteration title
 
-`stacks download "Ponzi Supernova"` (ASIN B06Y4G67WB, free, ~72 MB) is the
-quickest real download to test with. Audible denied it on 2026-12-25, but it
-denied a purchased book the same way, so see the live-audible note below
-before blaming the title.
+`stacks download "Ponzi Supernova"` (ASIN B06Y4G67WB, free, ~72 MB) was the
+quickest real download to test with (2026-08). Audible denied it on
+2026-12-25, but it denied a purchased book the same way, so see the
+live-audible note below before blaming the title; no run since has shown
+whether it downloads again.
 
 ## Running tests
 

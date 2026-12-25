@@ -120,6 +120,8 @@ def test_check_auth_healthy_is_ok(tmp_path):
         ("A2CZJZGLK2JJVM", "0123456789ABCDEF0123456789ABCDEF", "warn"),  # pre-0.13.1 iPhone
         ("A2CZJZGLK2JJVM", "aB3" * 13 + "x", "ok"),  # 40 characters, 0.13.1's profile
         ("A10KISP2GWF0E4", "0123456789ABCDEF0123456789ABCDEF", "ok"),  # another device type
+        ("A2CZJZGLK2JJVM", "Z" * 32, "ok"),  # 32 characters, but not audible's hex serial
+        ("A2CZJZGLK2JJVM", 12345678901234567890123456789012, "ok"),  # not a string
     ],
 )
 def test_check_auth_flags_an_old_iphone_registration(tmp_path, device_type, serial, status):
@@ -133,7 +135,7 @@ def test_check_auth_flags_an_old_iphone_registration(tmp_path, device_type, seri
     assert c.status == status
     assert "Ada Lovelace" in c.detail
     if status == "warn":
-        assert "old-style device registration" in c.detail and "stacks auth login" in c.hint
+        assert "old-style device registration" in c.detail and "stacks auth logout" in c.hint
 
 
 # -------------------------------------------------------------- library cache
