@@ -350,7 +350,9 @@ def _stray(d: Path, dest: Path, asin: str) -> bool:
     other book), and every .m4b in it has no ASIN of its own. Placing the
     book in its ``[ASIN]`` folder instead would make Audiobookshelf show it
     twice. A file with another ASIN means another book, so :func:`_taken`
-    still applies."""
+    still applies. ``--redownload`` (``replace``) into such a folder skips
+    too: a file with no ASIN is never a copy :func:`organized_copies` finds,
+    so there is nothing it may replace."""
     others = [m4b for m4b in m4b_files(d) if m4b != dest]
     sidecars = {_sidecar_asin(d / name) for name in (absmeta.RAW_FILENAME, absmeta.ABS_FILENAME)} - {None}
     return (

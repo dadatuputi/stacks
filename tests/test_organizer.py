@@ -869,7 +869,8 @@ def test_an_unidentified_file_beside_the_book_skips_the_folder_too(tmp_path, mon
     assert not (have.parent / "audible.json").exists() and src.exists()
 
 
-def test_the_same_book_under_another_name_is_skipped_not_filed_twice(tmp_path, monkeypatch):
+@pytest.mark.parametrize("replace", [False, True], ids=["organize", "redownload"])
+def test_the_same_book_under_another_name_is_skipped_not_filed_twice(tmp_path, monkeypatch, replace):
     # review follow-up: the folder's sidecars name this book and its one .m4b
     # has no ASIN, so it is this book already; an [ASIN] copy would show twice
     lib = tmp_path / "lib"
@@ -880,7 +881,7 @@ def test_the_same_book_under_another_name_is_skipped_not_filed_twice(tmp_path, m
     (folder / absmeta.RAW_FILENAME).write_text(json.dumps({"asin": MOSS["asin"]}))
     monkeypatch.setattr(organizer, "file_asin", lambda p: None)
 
-    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False)
+    log = organizer.apply_plan(entries, lib, None, write_cover=False, copy=False, replace=replace)
 
     assert len(log) == 1 and log[0].startswith(f"{organizer.STRAY}{folder}")
     assert log[0] in organizer.problems(log) and organizer.skipped_count(log) == 1
