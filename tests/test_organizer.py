@@ -128,27 +128,25 @@ def test_place_is_atomic_and_leaves_no_part(tmp_path, monkeypatch):
     dest = tmp_path / "out" / "Book.m4b"
     dest.parent.mkdir()
 
-    # cross-drive: rename fails, the copy is interrupted part way
-    monkeypatch.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
-
-    real_copy = utils.shutil.copyfileobj
-
     def broken_copy(a, b, *args):
         b.write(b"bo")
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(utils.shutil, "copyfileobj", broken_copy)
-    with pytest.raises(KeyboardInterrupt):
-        organizer._place(src, dest, copy=False)
-    assert not dest.exists() and src.exists()  # a rerun will place it properly
-    assert not dest.with_name("Book.m4b.part").exists()  # the partial copy is cleaned up
+    # a context, not monkeypatch.undo(): that would also undo conftest's isolation
+    with monkeypatch.context() as m:
+        # cross-drive: rename fails, the copy is interrupted part way
+        m.setattr(organizer.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(18, "EXDEV")))
+        with monkeypatch.context() as copy:
+            copy.setattr(utils.shutil, "copyfileobj", broken_copy)
+            with pytest.raises(KeyboardInterrupt):
+                organizer._place(src, dest, copy=False)
+        assert not dest.exists() and src.exists()  # a rerun will place it properly
+        assert not dest.with_name("Book.m4b.part").exists()  # the partial copy is cleaned up
 
-    monkeypatch.setattr(utils.shutil, "copyfileobj", real_copy)
-    organizer._place(src, dest, copy=False)  # cross-drive path completes
-    assert dest.read_bytes() == b"book" and not src.exists()
-    assert not dest.with_name("Book.m4b.part").exists()
+        organizer._place(src, dest, copy=False)  # cross-drive path completes
+        assert dest.read_bytes() == b"book" and not src.exists()
+        assert not dest.with_name("Book.m4b.part").exists()
 
-    monkeypatch.undo()
     src.write_bytes(b"two")
     dest2 = dest.with_name("Two.m4b")
     organizer._place(src, dest2, copy=False)  # same drive: plain rename

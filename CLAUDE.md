@@ -16,7 +16,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 
 | File | Responsibility |
 |---|---|
-| `config.py` | Paths under `~/.stacks` (or `$STACKS_HOME`), `Settings` dataclass. No network. |
+| `config.py` | Config and cache folders (platformdirs, or `$STACKS_HOME`), the one-time move out of `~/.stacks`, `Settings` dataclass. No network. |
 | `auth.py` | Interactive login wizard, auth-file import, status/logout, the opt-in keyring for the file's password. Wraps `audible.Authenticator`. |
 | `session.py` | One-liner context manager: load auth -> open `audible.Client`. |
 | `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache; `valid_items`/`clean_item` drop items without a valid ASIN and fields of the wrong type, once, at load), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
@@ -233,17 +233,103 @@ when touching `absmeta.py`:
   `[ASIN]` folder, which would make ABS show it twice. `--redownload` into
   such a folder skips too: the untagged file isn't a copy it may replace.
 
-## Things a next pass might reasonably improve
+## Where state lives (2026-12)
 
-- State lives under `~/.stacks` (or `$STACKS_HOME`): auth files, the
-  library cache, settings, all in one 0700 folder. The platform convention
-  would split it across `platformdirs`' `user_config_dir`/`user_cache_dir`
-  (`~/.config/stacks`, `~/.cache/stacks` on Linux, `~/Library/...` on
-  macOS). Moving there is a migration of users' files, credentials
-  included, so it was not done when the unused `platformdirs` dependency
-  was dropped (2026-12). If it is done: move on first run, keep reading
-  the old folder as a fallback, and keep the 0700/0600 modes on the new
-  config folder.
+`config.home_dir()` is the **config** folder: auth files, their
+`.keyring` markers, `keyring-id` and `settings.json`. `config.cache_dir()`
+is the **cache** folder: `library.json`, `profile-<name>/library.json` and
+`pdfs/`. Without `STACKS_HOME` they are platformdirs'
+`user_config_path("stacks", appauthor=False)` and `user_cache_path(...)`
+(`~/.config/stacks` and `~/.cache/stacks` on Linux,
+`~/Library/Application Support/stacks` and `~/Library/Caches/stacks` on
+macOS). With `STACKS_HOME` everything is under it as before (cache in
+`cache/`), and no migration runs; CI's live login relies on that. Both go
+through `_private_dir`: created 0700, a non-folder or another user's folder
+refused (`HomeDirError`), and an existing folder tightened to 0700, except
+a `STACKS_HOME` the user made and the `cache/` folder inside it (both are
+created 0700 when missing). The library cache is account data, so the
+cache folder is 0700 too.
+
+`config._roots()` runs `_migrate` once per process (keyed by the three
+paths, so tests get a fresh one). It moves `~/.stacks` only when
+`STACKS_HOME` is unset and `~/.stacks` is a real folder (checked with
+`lstat`, so never a link) owned by the user and holding an `auth-*.json` or
+`settings.json` (checked first, links followed, so an empty or dangling
+link is ignored, never an error). A `~/.stacks` owned by another user is
+never read or moved: `Migration.warnings` names the owner (nothing when it
+is readable and has no config), and `legacy_auth_files()` skips it. When
+the config folder already holds a login or settings (`_has_config(cfg)`),
+stacks always uses it: that is a move made earlier, with an older stacks
+writing to `~/.stacks` since, and the report only warns that `~/.stacks`
+still holds those files (`Migration.moved` is False), that deleting or
+moving them stops the warning, and that `stacks doctor` shows it. It lists
+`~/.stacks` again first: when another stacks moved it in the meantime,
+only `MOVED.txt` is left and there is no warning. It refuses, and this
+run falls back to `~/.stacks` with `Migration.error` set
+(`config.fallback_reason()`), when the realpath of the config or cache
+folder is `~/.stacks`, lies inside it or contains it (checked before
+`_has_config(cfg)`, which a link to `~/.stacks` would pass), or when the
+config folder holds other files but no config. A `~/.stacks` that is a
+symlink is refused the same way:
+renaming it would move the link, and its target (a Dropbox or shared
+folder) is the user's to place; the warning names `STACKS_HOME=<target>`.
+A config folder that is a symlink (checked with `os.path.islink`, so a
+dangling one too) is refused the same way, naming its path: `rename` of a
+folder onto a link fails with a bare "Not a directory".
+
+The move itself is `os.rename(~/.stacks, config)` after a plain `mkdir` of
+the config folder's parent, then `os.rename(<config>/cache, cache)` when the
+cache folder is missing or empty and neither side is a link. **Why a single
+rename:** it can't half-finish, and nothing is copied or deleted, so there
+is no journal, resume or rollback to get wrong (an earlier per-file version
+of this PR had all three, and a `samefile` check that followed links could
+unlink the only copy). On POSIX `rename` won't replace a non-empty folder; on Windows it won't
+replace any, so there (`config._WINDOWS`) an empty config folder is
+`rmdir`ed first (a non-empty one stays, and the rename fails safely).
+Two stacks running the first move at once: when the rename fails with
+ENOENT, or any refusal or failure finds config in the config folder, the
+other process moved it, and this one uses the config folder without a
+report. Any other `OSError` (EXDEV across filesystems, ENOTEMPTY, EACCES)
+leaves everything in place and falls back for this run ("stacks is using
+`~/.stacks` for this run"); stacks never copies across
+filesystems, and the warning tells the user to move the folder by hand or
+set `STACKS_HOME`. A failed cache rename only warns: the old cache stays in
+`<config>/cache`, `stacks library sync` rebuilds it, and that folder can be
+deleted once its `pdfs/` is moved to the cache folder (or `stacks pdfs` is
+run again: a library sync doesn't bring PDFs back). Both folders are chmod'ed 0700 after the move (an older stacks
+made `~/.stacks` with the umask's mode). Last, `~/.stacks` is recreated
+(0700) holding only `MOVED.txt`; a failure there is a warning, not a failed
+move. A `~/.stacks` with only `MOVED.txt` has no login or settings, so it
+starts no new move. Relative symlinks inside `~/.stacks` that point
+outside it break after the move (the folder is one level deeper or
+elsewhere); stacks doesn't rewrite them. With `STACKS_HOME` set no migration runs,
+`fallback_reason()` is None and `legacy_auth_files()` is empty.
+
+The report is handed out once by `config.migrate()`, which the CLI's root
+callback calls before anything else and prints with `ui.render_migration`:
+the two renames, any warning, and that an older stacks still reads
+`~/.stacks` (upgrade it, or run it with `STACKS_HOME=<config folder>`, in
+which case that older stacks keeps its library cache and PDFs in
+`<config folder>/cache`, apart from the new cache; MOVED.txt, the doctor
+hint and the README say the same). For bare `stacks` the report goes into
+`interactive.run(migration=...)` and is printed after the banner, because
+the menu clears the screen first. `stacks doctor`'s "folders" check shows
+both paths and warns with the reason when this run fell back, or when
+`~/.stacks` holds an `auth-*.json` that stacks doesn't read (compared by
+realpath, so a fallback never counts). A refused folder (`HomeDirError`)
+names both fixes: set `STACKS_HOME`, or fix the folder (chown it back, or
+move a non-folder out of the way). `platformdirs>=4.6` is the floor: the
+first release that honours `XDG_*` on macOS.
+
+Tests never see the real folders: conftest sets `STACKS_HOME`, `HOME` and
+`USERPROFILE` (Windows' `Path.home()`) into `tmp_path`, pins
+`config.legacy_home` there, replaces
+`platformdirs.user_config_path`/`user_cache_path` with `tmp_path` paths,
+and clears the migration state. `tests/test_migration.py` unsets
+`STACKS_HOME` to exercise the move, and monkeypatches `os.rename` to
+simulate a failed rename.
+
+## Things a next pass might reasonably improve
 
 - `doctor.check_auth` relies on audible's `detect_file_encryption`, which
   returns `"bytes"` for *any* file that isn't JSON. So binary garbage reads
@@ -420,7 +506,7 @@ temp file and `os.link`, so it never exists half-written. An empty or
 otherwise malformed `keyring-id` fails the store with a message that says
 to delete it. It is not
 derived from a path, so the entry survives moving the home (or a later move
-of the auth files to platform folders: carry `keyring-id` along), and two
+to the platform folders, which carries `keyring-id` with the auth files), and two
 homes, relative `STACKS_HOME`s included, never share an entry. A copy of the
 home shares its id, and so its entries, with the original; delete
 `keyring-id` in the copy to give it its own. No `keyring-id` means nothing

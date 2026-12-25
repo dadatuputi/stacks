@@ -1,12 +1,18 @@
 """Paths and persistent settings for stacks.
 
-Everything lives under ``~/.stacks`` by default (override with the
-``STACKS_HOME`` environment variable). Nothing here talks to the network —
-it just knows where things go.
+Config files (logins, settings, keyring markers) live in the platform's
+config folder and the library cache in its cache folder, as ``platformdirs``
+names them: ``~/.config/stacks`` and ``~/.cache/stacks`` on Linux,
+``~/Library/Application Support/stacks`` and ``~/Library/Caches/stacks`` on
+macOS. ``STACKS_HOME`` puts everything under one folder instead, as before.
+Versions before that used ``~/.stacks``; the first run renames it to the
+config folder (``migrate``). Nothing here talks to the network.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import re
@@ -15,22 +21,270 @@ from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
 
+import platformdirs
+
+APP_NAME = "stacks"
+#: Left in ``~/.stacks`` after it has moved.
+MOVED_NOTE = "MOVED.txt"
+_WINDOWS = os.name == "nt"
+
 
 class HomeDirError(RuntimeError):
-    """The stacks home folder can't be used safely."""
+    """The stacks config or cache folder can't be used safely."""
 
 
-def home_dir() -> Path:
-    """The stacks home folder, created owner-only (0700) if missing: it holds
-    auth files with account tokens.
+def legacy_home() -> Path:
+    """``~/.stacks``, where versions before the platformdirs layout kept everything."""
+    return Path.home() / ".stacks"
 
-    Only a folder stacks owns is tightened: one it just created, or the
-    default ``~/.stacks`` (older versions created it with the umask's mode).
-    An existing ``STACKS_HOME`` is the user's choice and is left as it is,
-    and one owned by another user is refused outright, since its owner could
-    read or replace the auth files in it."""
+
+@dataclass
+class Migration:
+    """What ``migrate`` did with ``~/.stacks``. ``error`` set means nothing
+    moved and ``~/.stacks`` stays in use for this run. Otherwise ``moved``
+    says whether this run moved it, and ``warnings`` are problems to show
+    either way (after a move, or about a ``~/.stacks`` left alone)."""
+
+    legacy: Path
+    config: Path
+    cache: Path
+    error: str | None = None
+    moved: bool = False
+    cache_moved: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+
+#: (config, cache, fallback reason) by (legacy, new config, new cache): the
+#: migration runs once per process, and a test's other paths get their own entry.
+_resolved: dict[tuple[Path, Path, Path], tuple[Path, Path, str | None]] = {}
+#: A migration report not yet handed to ``migrate``'s caller.
+_pending: list[Migration] = []
+
+
+def _roots() -> tuple[Path, Path, str | None]:
+    """The (config, cache) folders for this run, and why ``~/.stacks`` is
+    still in use if it is, moving ``~/.stacks`` across the first time."""
     override = os.environ.get("STACKS_HOME")
-    root = Path(override).expanduser() if override else Path.home() / ".stacks"
+    if override:
+        root = Path(override).expanduser()
+        return root, root / "cache", None
+    legacy = legacy_home()
+    cfg = platformdirs.user_config_path(APP_NAME, appauthor=False)
+    cache = platformdirs.user_cache_path(APP_NAME, appauthor=False)
+    key = (legacy, cfg, cache)
+    if key not in _resolved:
+        report = _migrate(legacy, cfg, cache)
+        if report is not None:
+            _pending.append(report)
+        if report is not None and report.error:
+            _resolved[key] = (legacy, legacy / "cache", report.error)
+        else:
+            _resolved[key] = (cfg, cache, None)
+    return _resolved[key]
+
+
+def migrate() -> Migration | None:
+    """Run the move from ``~/.stacks`` if it hasn't run yet, and return its
+    report once (None when there was nothing to move or this run already
+    reported)."""
+    _roots()
+    return _pending.pop() if _pending else None
+
+
+def fallback_reason() -> str | None:
+    """Why this run uses ``~/.stacks`` instead of the standard folders, or
+    None when it doesn't."""
+    return _roots()[2]
+
+
+def legacy_auth_files() -> list[Path]:
+    """Logins in ``~/.stacks`` while stacks uses another folder. None with
+    ``STACKS_HOME`` set (then ``~/.stacks`` is simply not in use), or when
+    ``~/.stacks`` belongs to another user: those logins aren't this user's
+    to move."""
+    if os.environ.get("STACKS_HOME"):
+        return []
+    legacy = legacy_home()
+    if os.path.realpath(_roots()[0]) == os.path.realpath(legacy) or _owner(legacy) not in (None, _uid()):
+        return []
+    return [p for p in _config_files(legacy) or [] if p.name != "settings.json"]
+
+
+def _uid() -> int | None:
+    return os.getuid() if hasattr(os, "getuid") else None
+
+
+def _owner(p: Path) -> int | None:
+    """The uid owning ``p`` (links followed), or None where there are no
+    uids or ``p`` can't be read (a dangling link, say)."""
+    if _uid() is None:
+        return None
+    try:
+        return p.stat().st_uid
+    except OSError:
+        return None
+
+
+def _config_files(folder: Path) -> list[Path] | None:
+    """The logins and settings in ``folder``, or None when it can't be listed."""
+    try:
+        return sorted(
+            p
+            for p in folder.iterdir()
+            if p.name == "settings.json" or (p.name.startswith("auth-") and p.suffix == ".json")
+        )
+    except OSError:
+        return None
+
+
+def _has_config(folder: Path) -> bool:
+    """True when ``folder`` holds a login or settings."""
+    return bool(_config_files(folder))
+
+
+def _overlaps(a: Path, b: Path) -> bool:
+    """True when ``a`` and ``b``, links resolved, are the same folder or one
+    lies inside the other."""
+    ra, rb = Path(os.path.realpath(a)), Path(os.path.realpath(b))
+    return ra == rb or ra.is_relative_to(rb) or rb.is_relative_to(ra)
+
+
+def _is_empty_or_missing(d: Path) -> bool:
+    try:
+        return not any(d.iterdir())
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
+    """Move ``~/.stacks`` to the config folder with one ``os.rename``, then
+    its ``cache`` subfolder to the cache folder with another.
+
+    Runs only when ``~/.stacks`` is a real folder (not a link) the user owns
+    and holds a login or settings, and the config folder holds neither. A
+    rename can't half-finish and nothing is copied or deleted: if it fails
+    (another filesystem, a folder in the way, permissions), everything stays
+    where it was and ``error`` says why; this run then uses ``~/.stacks``.
+    A failed cache rename leaves the old cache in ``<config>/cache`` and is
+    only a warning."""
+    try:
+        is_link = stat.S_ISLNK(legacy.lstat().st_mode)
+    except OSError:
+        return None
+    report = Migration(legacy, cfg, cache)
+    found = _config_files(legacy)  # links followed; None when unreadable
+    owner = _owner(legacy)
+    if owner not in (None, _uid()):
+        if found == []:
+            return None
+        report.warnings.append(
+            f"{legacy} belongs to another user (uid {owner}), so stacks doesn't read or move it; it uses {cfg}"
+        )
+        return report
+    if not found:
+        return None  # nothing to move: empty, a dangling link, or only MOVED.txt from an earlier move
+    keep = f"Move it to {cfg} yourself, or set STACKS_HOME={os.path.realpath(legacy)} to keep using it"
+    for new in (cfg, cache):
+        if _overlaps(new, legacy):  # first: a config folder linked to ~/.stacks holds its config
+            report.error = (
+                f"{new} is {legacy}, or inside it, or holds it (through a link), so stacks won't move it. {keep}"
+            )
+            return report
+    if _has_config(cfg):
+        # Moved before; an older stacks has written here since. Keep using cfg.
+        # List again: another stacks may have moved it since the first listing,
+        # leaving only MOVED.txt, and then there is nothing left to warn about.
+        found = _config_files(legacy)
+        if not found:
+            return None
+        report.warnings.append(
+            f"{legacy} still holds {', '.join(p.name for p in found)}, which stacks doesn't read: it uses {cfg}. "
+            f"An older stacks may have written it there: upgrade that one, or run it with STACKS_HOME={cfg}. "
+            f"Deleting or moving {'that file' if len(found) == 1 else 'those files'} out of {legacy} stops this "
+            "warning; `stacks doctor` shows it too"
+        )
+        return report
+
+    def failed(why: str) -> Migration | None:
+        if _has_config(cfg):
+            return None  # another stacks moved it at the same moment, and reports it
+        report.error = why
+        return report
+
+    if is_link:
+        return failed(f"{legacy} is a link, so stacks won't move it. {keep}")
+    if os.path.islink(cfg):
+        return failed(
+            f"{cfg} is a link, so stacks won't move {legacy} onto it. Replace the link with a folder, "
+            f"or set STACKS_HOME={os.path.realpath(legacy)} to keep using {legacy}"
+        )
+    if not _is_empty_or_missing(cfg):
+        return failed(
+            f"{cfg} already exists and holds other files, so stacks won't move {legacy} onto it. "
+            f"Move them out of the way, or set STACKS_HOME={os.path.realpath(legacy)} to keep using it"
+        )
+    try:
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        if _WINDOWS:
+            with contextlib.suppress(OSError):
+                cfg.rmdir()  # Windows' rename won't replace even an empty folder; a non-empty one stays
+        os.rename(legacy, cfg)
+    except OSError as e:
+        if e.errno == errno.ENOENT:
+            return None  # ~/.stacks is gone: another stacks moved it at the same moment
+        return failed(f"{e.strerror or e}. {keep}")
+    report.moved = True
+    with contextlib.suppress(OSError):
+        cfg.chmod(0o700)  # older versions made ~/.stacks with the umask's mode
+
+    old_cache = cfg / "cache"
+    if os.path.lexists(old_cache):
+        why = None
+        if os.path.realpath(old_cache) == os.path.realpath(cache):
+            report.cache_moved = True  # already there (Windows: the cache folder is <config>\\Cache)
+        elif os.path.islink(cache) or os.path.islink(old_cache) or _overlaps(cache, old_cache):
+            why = f"{cache} or {old_cache} is a link, or one lies inside the other"
+        elif not _is_empty_or_missing(cache):
+            why = f"{cache} already holds files"
+        else:
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(old_cache, cache)
+                report.cache_moved = True
+                with contextlib.suppress(OSError):
+                    cache.chmod(0o700)
+            except OSError as e:
+                why = e.strerror or str(e)
+        if why:
+            report.warnings.append(
+                f"the library cache stayed in {old_cache} ({why}). `stacks library sync` rebuilds it in "
+                f"{cache}. {old_cache} also holds downloaded PDFs (pdfs/): move that folder to {cache} "
+                f"first, or run `stacks pdfs` again; then {old_cache} can be deleted"
+            )
+
+    try:
+        legacy.mkdir(mode=0o700)
+        (legacy / MOVED_NOTE).write_text(
+            f"stacks moved its files out of this folder.\n\n"
+            f"Login, settings and keyring files: {cfg}\n"
+            f"Library cache and PDFs: {cache}\n\n"
+            "An older stacks still looks here, so it won't find your login. Upgrade it,\n"
+            f"or run it with STACKS_HOME={cfg}\n"
+            f"(that older stacks then keeps its library cache and PDFs in {cfg / 'cache'},\n"
+            "separate from the new cache).\n",
+            encoding="utf-8",
+        )
+    except OSError as e:
+        report.warnings.append(f"couldn't leave {legacy / MOVED_NOTE} saying where things went ({e.strerror or e})")
+    return report
+
+
+def _private_dir(root: Path, tighten: bool) -> Path:
+    """Create ``root`` owner-only (0700) if missing, and check it: refuse a
+    non-folder or a folder owned by another user, who could read or replace
+    the files in it. An existing folder is tightened to 0700 when ``tighten``."""
     try:
         root.mkdir(mode=0o700, parents=True)
         created = True
@@ -39,21 +293,32 @@ def home_dir() -> Path:
     try:
         st = root.stat()
     except OSError as e:
-        raise HomeDirError(f"can't use {root} as the stacks home folder: {e.strerror}") from None
+        raise HomeDirError(f"can't use {root} as a stacks folder: {e.strerror}") from None
     if not stat.S_ISDIR(st.st_mode):
-        raise HomeDirError(f"{root} isn't a folder — set STACKS_HOME to a folder you own")
+        raise HomeDirError(f"{root} isn't a folder — move it out of the way, or set STACKS_HOME to a folder you own")
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
         raise HomeDirError(
             f"{root} belongs to another user (uid {st.st_uid}), who could read or replace your Audible "
-            "login there — set STACKS_HOME to a folder you own"
+            f"login or library there — make it yours again (chown it to your user), or set STACKS_HOME "
+            "to a folder you own"
         )
-    if (created or not override) and st.st_mode & 0o077:
-        try:
+    if (created or tighten) and st.st_mode & 0o077:
+        with contextlib.suppress(OSError):
             root.chmod(0o700)
-        except OSError:
-            pass
-    if not created:
-        _remove_legacy_key_files(root)
+    return root
+
+
+def home_dir() -> Path:
+    """The stacks config folder (logins, settings, keyring files), created
+    owner-only (0700) if missing: it holds auth files with account tokens.
+
+    Only a folder stacks owns is tightened: one it just created, the
+    platform config folder, or ``~/.stacks`` when the move out of it failed
+    (older versions created it with the umask's mode). An existing
+    ``STACKS_HOME`` is the user's choice and is left as it is, and one owned
+    by another user is refused outright."""
+    root = _private_dir(_roots()[0], tighten=not os.environ.get("STACKS_HOME"))
+    _remove_legacy_key_files(root)
     return root
 
 
@@ -88,9 +353,11 @@ def auth_file(profile: str = "default") -> Path:
 
 
 def cache_dir() -> Path:
-    d = home_dir() / "cache"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """The cache folder (library cache, PDFs): owner-only like the config
+    folder, since the library cache is account data."""
+    home_dir()  # STACKS_HOME's checks; the cache is inside it there
+    # Like home_dir: an existing cache inside STACKS_HOME is the user's to set
+    return _private_dir(_roots()[1], tighten=not os.environ.get("STACKS_HOME"))
 
 
 #: The profile whose per-account files (the library cache)

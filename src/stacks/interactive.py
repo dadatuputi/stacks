@@ -12,7 +12,7 @@ from questionary.prompts.common import InquirerControl
 from rich.text import Text
 
 from . import api, auth as auth_mod, catalog, doctor as doctor_mod, downloader, ops, organizer, tagger
-from .config import Quality, Settings, pdf_cache_dir
+from .config import Migration, Quality, Settings, pdf_cache_dir
 from .session import open_session
 from .ui import (
     THEME,
@@ -34,6 +34,7 @@ from .ui import (
     render_ignored_aliases,
     render_imported,
     render_metadata,
+    render_migration,
     render_organize,
     render_organize_plan,
     render_pdfs,
@@ -167,12 +168,17 @@ MENU_MAIN = [
 ]
 
 
-def run(profile: str = "default") -> None:
+def run(profile: str = "default", migration: Migration | None = None) -> None:
+    """The menu. ``migration`` is the report of a move out of ``~/.stacks``
+    on this run, shown under the banner (the screen is cleared first, so it
+    can't be printed before ``run``)."""
     from . import config as _config
 
     _config.set_profile(profile)
     console.clear()
     banner()
+    if migration is not None:
+        render_migration(migration)
 
     status = auth_mod.status(profile)
     if status.get("locked"):
