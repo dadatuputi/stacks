@@ -461,8 +461,23 @@ def test_doctor_opens_an_encrypted_file_with_the_stored_password(home, ring, mon
     monkeypatch.setattr(doctor, "check_ffmpeg", lambda: doctor.Check("ffmpeg", "ok", ""))
     monkeypatch.setattr(doctor, "check_ffprobe", lambda: doctor.Check("ffprobe", "ok", ""))
     checks = {c.name: c for c in doctor.run_checks("p")}
-    assert checks["auth (p)"].status == "ok" and "Reader" in checks["auth (p)"].detail
+    assert checks["auth (p)"].status == "ok" and checks["auth (p)"].detail == "signed in (us)"
     assert checks["keyring (p)"].status == "ok"
+
+
+@pytest.mark.parametrize("serial", ["S", "0123456789ABCDEF0123456789ABCDEF"])  # ok, and the old-serial warn
+def test_doctor_output_names_no_account(home, monkeypatch, serial):
+    # live-audible runs `stacks doctor --online` in a public repository's log
+    auth = _real_auth()
+    auth.device_info = {"device_type": doctor.IPHONE_DEVICE_TYPE, "device_serial_number": serial}
+    auth.customer_info = {"user_id": "amzn1.account.AEXAMPLE1", "name": "Jane Q. Owner", "home_region": "NA"}
+    auth_mod._save(auth, config.auth_file("default"), None)
+    monkeypatch.setattr(doctor, "check_ffmpeg", lambda: doctor.Check("ffmpeg", "ok", ""))
+    monkeypatch.setattr(doctor, "check_ffprobe", lambda: doctor.Check("ffprobe", "ok", ""))
+    out = CliRunner().invoke(cli.app, ["doctor"]).output
+    assert "signed in (us)" in out
+    for value in ("Jane", "Owner", "amzn1", "AEXAMPLE1"):
+        assert value not in out
 
 
 def test_doctor_does_not_touch_the_keyring_when_off(home, monkeypatch):

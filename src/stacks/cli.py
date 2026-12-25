@@ -398,7 +398,7 @@ def download(
 
 @app.command()
 def enrich(
-    path: Path = typer.Argument(..., **_DIR, help="Folder of .m4b files to match + tag."),
+    path: Path = typer.Argument(..., **_DIR, help="Folder of .m4b files to match + tag, subfolders included."),
     dry_run: bool = typer.Option(False, "--dry-run"),
     force: bool = typer.Option(
         False,
@@ -420,7 +420,7 @@ def enrich(
     if not items:
         error("no cached library — run `stacks library sync` first")
         raise typer.Exit(1)
-    files = m4b_files(path)
+    files = m4b_files(path, recursive=True)
     if not files:
         warn(f"no .m4b files in {plain(path)}")
         raise typer.Exit(1)

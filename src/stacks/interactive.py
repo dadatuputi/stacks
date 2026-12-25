@@ -557,7 +557,7 @@ def run_downloads(
 
 
 def _menu_enrich(settings: Settings) -> None:
-    directory = _text("Folder of .m4b files to enrich:", default=settings.download_dir)
+    directory = _text("Folder of .m4b files to enrich (subfolders included):", default=settings.download_dir)
     if not directory:
         return
     d = Path(directory).expanduser()
@@ -569,7 +569,7 @@ def _menu_enrich(settings: Settings) -> None:
     if not items:
         warn("no cached library — run 'Refresh library cache' first")
         return
-    files = m4b_files(d)
+    files = m4b_files(d, recursive=True)
     if not files:
         warn(f"no .m4b files in {plain(d)}")
         return

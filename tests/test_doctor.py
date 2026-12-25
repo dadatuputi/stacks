@@ -111,7 +111,7 @@ def test_check_auth_healthy_is_ok(tmp_path):
     )
     c = doctor.check_auth("default", lambda _: auth, path)
     assert c.status == "ok"
-    assert "Ada Lovelace" in c.detail and "us" in c.detail
+    assert c.detail == "signed in (us)"
 
 
 @pytest.mark.parametrize(
@@ -133,7 +133,8 @@ def test_check_auth_flags_an_old_iphone_registration(tmp_path, device_type, seri
     )
     c = doctor.check_auth("default", lambda _: auth, path)
     assert c.status == status
-    assert "Ada Lovelace" in c.detail
+    assert c.detail.startswith("signed in (us)")
+    assert not {"Ada", "amzn1", "ABC"} & set((c.detail + " " + (c.hint or "")).replace(".", " ").split())
     if status == "warn":
         assert "old-style device registration" in c.detail and "stacks auth logout" in c.hint
 

@@ -30,7 +30,9 @@ your Audible library, downloaded · decrypted · tagged · shelved
   catalog id of the edition), publisher, and rating as freeform atoms. Nothing
   about your account (such as the purchase date) goes into the file, since
   Audiobookshelf shows embedded tags to every user of a library; enrich
-  removes the `PURCHASE_DATE` atom older versions of stacks wrote. `stacks enrich` also tags files
+  removes the `PURCHASE_DATE` atom older versions of stacks wrote (run
+  `stacks enrich <library>` once over a library they organized; enrich
+  searches subfolders). `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. The album tag is the book's own title, so players
   that group by album keep each book separate; the series goes in the grouping
@@ -67,8 +69,8 @@ is a layer on top.
 
 ## Requirements
 
-- Python 3.11 to 3.14. The `audible` releases stacks supports (0.11 to 0.13)
-  require Python below 3.15.
+- Python 3.11 to 3.14. The `audible` releases stacks supports (0.13.1 and
+  later 0.13 releases) require Python below 3.15.
 - [ffmpeg](https://ffmpeg.org/) on `PATH`, version 4.4 or later. Current
   Audible downloads are AAXC, and ffmpeg can decrypt AAXC only from 4.4 on
   (its `-audible_key`/`-audible_iv` options); a build without them still
@@ -118,7 +120,7 @@ stacks download B002V1O3XG B00ABCXYZ0      # specific ASINs
 stacks download "project hail mary"        # search terms
 stacks download --all -L ~/Library          # skip books already in ~/Library
 
-stacks enrich ~/Audiobooks                 # tag files from any source
+stacks enrich ~/Audiobooks                 # tag files from any source, subfolders too
 stacks organize ~/Audiobooks --out ~/Library --apply   # without --out: ~/Audiobooks/Library
 stacks metadata ~/Library                  # refresh Audiobookshelf sidecars in place
 stacks pdfs
@@ -224,12 +226,14 @@ generated locally and does not depend on email or SMS delivery.
 
 ## Audiobookshelf
 
-`stacks organize` writes two sidecar files into every book folder:
+`stacks organize` writes two sidecar files into every book folder, plus a
+hidden digest of the `metadata.json` it wrote:
 
 | File | Read by | Contents |
 |---|---|---|
 | `metadata.json` | Audiobookshelf (`absMetadata`) | Title, subtitle, authors, narrators, series (`"Redwall #2"`), genres, tags, published year/date, publisher, description, ISBN, ASIN, language, explicit, abridged |
 | `audible.json` | stacks (to recognise the book) | The book's Audible product fields, unmodified: ASIN, title, subtitle, authors, narrators, series, publisher, summaries, release dates, ISBN, language, format, categories |
+| `.stacks-metadata.sha256` | stacks | The sha256 of the `metadata.json` stacks last wrote, in `sha256sum` format. While `metadata.json` still matches it, stacks may replace the file on a later run; a `metadata.json` that Audiobookshelf or a person changed is kept unless you pass `--force`. Audiobookshelf skips dotfiles. |
 
 Audiobookshelf reads a book folder's `metadata.json` as its highest-priority
 metadata source, above folder structure and embedded audio tags, and discards
@@ -241,10 +245,12 @@ is why it lives under a filename ABS ignores.
 The `asin` field is included, so a later Quick Match in Audiobookshelf is an
 exact lookup rather than a title guess.
 
-`audible.json` holds product fields only. Your library cache also has
-account data for each book (order details, price, listening progress, your
-own review), and Audiobookshelf can serve a book folder to every user of the
-server, so none of that is written into the folder. Running `stacks metadata`
+`audible.json` holds product fields only. A library sync asks Audible for
+product data only, but a cache synced by an older stacks also has account
+data for each book (order details, price, listening progress, your own
+review) until the next `stacks library sync`. Audiobookshelf can serve a book
+folder to every user of the server, so none of that is written into the
+folder. Running `stacks metadata`
 over a library written by an older stacks replaces any `audible.json` that
 still holds it.
 
@@ -417,7 +423,10 @@ and account. The voucher holds the AES key and IV that ffmpeg's AAXC demuxer
 needs (`-audible_key`/`-audible_iv`). Legacy AAX files use your account's
 activation bytes instead. After the remux, stacks decodes the first 30
 seconds of the result to check the decryption: a wrong key gives a file that
-still looks valid to `ffprobe` but does not decode. It works only on books
+still looks valid to `ffprobe` but does not decode. It then compares the
+file's length with the book's runtime in your library and refuses a file
+that is clearly shorter (by more than 3 minutes or 5%, whichever is more),
+which catches a download that was cut short. It works only on books
 your signed-in account owns.
 
 Downloading DRM-protected content programmatically may conflict with Audible's

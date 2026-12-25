@@ -287,13 +287,16 @@ def _edit(path, **tags):
 
 
 @needs_ffmpeg
-def test_stale_asin_matched_by_title_is_corrected(book):
+def test_an_asin_not_in_the_library_is_refused_but_stamp_still_replaces_it(book):
+    # A title match would overwrite the file's own identity (another
+    # account, region or edition), so the matcher refuses it ...
     _edit(book, **{"\xa9nam": ["Mossflower"], f"----:{FF}:ASIN": [MP4FreeForm(b"B0STALE000")]})
     by_asin, by_title = build_index([GENRE_ITEM])
     result = matcher.match_file(book, by_asin, by_title)
-    assert result.how == "title" and result.item is GENRE_ITEM
+    assert result.item is None and result.how == "ASIN tag B0STALE000 not in library"
 
-    changed = tagger.stamp(book, result.item, NO_COVERS)
+    # ... and stamping a book chosen on purpose still writes its ASIN.
+    changed = tagger.stamp(book, GENRE_ITEM, NO_COVERS)
     assert _ff(book, "ASIN") == GENRE_ITEM["asin"] and "asin" in changed
 
 
