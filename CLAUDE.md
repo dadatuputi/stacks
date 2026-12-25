@@ -17,7 +17,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | File | Responsibility |
 |---|---|
 | `config.py` | Paths under `~/.stacks` (or `$STACKS_HOME`), `Settings` dataclass. No network. |
-| `auth.py` | Interactive login wizard, auth-file import, status/logout. Wraps `audible.Authenticator`. |
+| `auth.py` | Interactive login wizard, auth-file import, status/logout, the opt-in keyring for the file's password. Wraps `audible.Authenticator`. |
 | `session.py` | One-liner context manager: load auth -> open `audible.Client`. |
 | `api.py` | Library fetch (paginated, cached; `load_cached_library` is the one reader of the cache), chapter fetch, license-request → `DownloadTarget` resolution, companion-PDF fetch (cookie-gated + public fallback). |
 | `crypto.py` | AAXC voucher decrypt: a thin wrapper over `audible.aescipher.decrypt_voucher_from_licenserequest` that types its errors (`VoucherDecryptError`). |
@@ -274,7 +274,9 @@ when touching `absmeta.py`:
   standalone `aax` demuxer ffmpeg lists is CRI's unrelated format; a build
   without it is a `fail`), ffprobe (a `fail` too: `_verify_decodes` needs it,
   and `require_ffmpeg` refuses a batch without it),
-  auth file + the three device-identity fields the voucher key derives from,
+  auth file + the three device-identity fields the voucher key derives from
+  (opening an encrypted file with its keyring password when the profile
+  uses one), whether the keyring is in use and its password still works,
   library-cache freshness, and download-dir writability/free space. `--online`
   adds a live single-item library call to confirm the token isn't expired.
   Exit code is nonzero only on a hard `fail`. It notably catches the gap
@@ -364,11 +366,26 @@ refresh token lasts until the device is deregistered, and every library
 call, license request and voucher decrypt needs it. stacks allows the file
 to be saved unencrypted (declining encryption at login, or
 `stacks auth import --no-encrypt`), protected only by mode 0600 in a 0700
-folder. With a password
-it is encrypted at rest, but the password is asked on every run. Storing
-that password in the OS keyring (the `keyring` package) would give
-encryption at rest without the prompt; it is not done yet. `stacks auth
-logout` deregisters the device, which is the kill switch for a leaked file.
+folder. With a password it is encrypted at rest, and the password is asked
+on every run unless the profile opts in to the OS keyring (since 2026-12):
+`stacks auth keyring on`, or yes to the offer at login/import, stores it
+with the `keyring` package under the service `stacks-cli:<profile>` (the
+username is the auth file's path, so two `STACKS_HOME`s never share one).
+An empty `auth-<profile>.keyring` marker records the opt-in; without it
+stacks never calls the keyring, so a profile that didn't opt in never sees
+an unlock dialog. `auth.load` tries the keyring first and falls back to the
+prompt, with a warning, when it can't be read or the password no longer
+opens the file. Every keyring call is best-effort (a headless Linux box
+usually has no backend) and messages name only the exception type, never
+its text. `keyring` is a required dependency, not an extra: the opt-in
+command then works on any install, it is pure Python (Linux adds
+SecretStorage and jeepney; `cryptography` is already there for `audible`),
+and stacks does nothing with it until a profile turns it on. Tests run on
+keyring's `fail` backend by default (an autouse fixture in conftest) and an
+in-memory backend where they need one. The keyring only moves the password
+from the user's head to the user's keychain: whoever can unlock that can
+open the file. `stacks auth logout` deletes the stored password and
+deregisters the device, which is the kill switch for a leaked file.
 
 ### Known exception: AAXC key on ffmpeg's command line
 

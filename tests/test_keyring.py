@@ -1,0 +1,263 @@
+"""The opt-in keyring for the auth-file password. Every test runs against an
+in-memory backend (or keyring's own fail/null backends): conftest forbids
+the real one."""
+
+import audible
+import keyring
+import pytest
+from keyring.backend import KeyringBackend
+from keyring.backends import fail, null
+from keyring.errors import PasswordDeleteError
+from typer.testing import CliRunner
+
+from stacks import auth as auth_mod, cli, config, doctor
+
+
+class MemoryKeyring(KeyringBackend):
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.store: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, username):
+        return self.store.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.store[(service, username)] = password
+
+    def delete_password(self, service, username):
+        if self.store.pop((service, username), None) is None:
+            raise PasswordDeleteError("not found")
+
+
+class RefusingKeyring(KeyringBackend):
+    """Fails the test on any call: for paths that must not touch the keyring."""
+
+    priority = 1
+
+    def get_password(self, service, username):
+        pytest.fail("the keyring must not be called")
+
+    set_password = delete_password = get_password
+
+
+@pytest.fixture
+def ring():
+    kr = MemoryKeyring()
+    keyring.set_keyring(kr)
+    return kr
+
+
+def _real_auth():
+    a = audible.Authenticator()
+    a._update_attrs(
+        access_token="Atna|x",
+        refresh_token="Atnr|y",
+        expires=9999999999.0,
+        device_info={"device_type": "A", "device_serial_number": "S"},
+        customer_info={"user_id": "u", "name": "Reader"},
+    )
+    a.locale = "us"
+    return a
+
+
+def _encrypted(profile="p", pw="pw"):
+    auth_mod._save(_real_auth(), config.auth_file(profile), pw)
+
+
+def _no_prompt(monkeypatch):
+    monkeypatch.setattr(auth_mod, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": pytest.fail("must not prompt"))
+
+
+def _answers(monkeypatch, pw):
+    asked = []
+    monkeypatch.setattr(auth_mod, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": asked.append(prompt) or pw)
+    return asked
+
+
+# --- storing -------------------------------------------------------------------
+
+
+def test_store_uses_one_service_per_profile(home, ring):
+    assert auth_mod.keyring_store("a", "pw-a") is None
+    assert auth_mod.keyring_store("b", "pw-b") is None
+    assert {svc for svc, _ in ring.store} == {"stacks-cli:a", "stacks-cli:b"}
+    assert auth_mod.keyring_enabled("a") and auth_mod.keyring_enabled("b")
+    assert auth_mod.keyring_get("a") == "pw-a"
+
+
+@pytest.mark.parametrize("backend", [fail.Keyring, null.Keyring], ids=["no-backend", "null"])
+def test_store_without_a_working_keyring_reports_and_stays_off(home, backend):
+    keyring.set_keyring(backend())
+    reason = auth_mod.keyring_store("p", "secret-pw")
+    assert reason and "secret-pw" not in reason
+    assert not auth_mod.keyring_enabled("p")
+
+
+def test_forget_without_a_backend_does_not_raise(home, ring):
+    auth_mod.keyring_store("p", "pw")
+    keyring.set_keyring(fail.Keyring())
+    assert auth_mod.keyring_forget("p") is False
+    assert not auth_mod.keyring_enabled("p")
+
+
+def test_forget_never_calls_the_keyring_for_a_profile_that_did_not_opt_in(home):
+    keyring.set_keyring(RefusingKeyring())
+    assert auth_mod.keyring_forget("p") is False
+
+
+# --- loading -------------------------------------------------------------------
+
+
+def test_load_uses_the_stored_password_without_prompting(home, ring, monkeypatch):
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+    _no_prompt(monkeypatch)
+    assert auth_mod.load("p").refresh_token == "Atnr|y"
+
+
+def test_load_never_calls_the_keyring_unless_turned_on(home, monkeypatch):
+    _encrypted()
+    keyring.set_keyring(RefusingKeyring())
+    asked = _answers(monkeypatch, "pw")
+    assert auth_mod.load("p").refresh_token == "Atnr|y"
+    assert len(asked) == 1
+
+
+def test_wrong_stored_password_says_so_and_falls_back_to_the_prompt(home, ring, monkeypatch, capsys):
+    _encrypted()
+    auth_mod.keyring_store("p", "stale-pw")
+    asked = _answers(monkeypatch, "pw")
+    assert auth_mod.load("p").refresh_token == "Atnr|y"
+    assert len(asked) == 1
+    out = capsys.readouterr().out
+    assert "doesn't open" in out and "stale-pw" not in out
+
+
+def test_unreachable_keyring_falls_back_to_the_prompt(home, ring, monkeypatch, capsys):
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+    keyring.set_keyring(fail.Keyring())
+    asked = _answers(monkeypatch, "pw")
+    assert auth_mod.load("p").refresh_token == "Atnr|y"
+    assert len(asked) == 1
+    assert "couldn't read" in capsys.readouterr().out
+
+
+# --- login / import / enable ---------------------------------------------------------
+
+
+def test_offer_is_not_made_without_a_password(home):
+    keyring.set_keyring(RefusingKeyring())
+    auth_mod.offer_keyring("p", None, lambda q: pytest.fail("must not ask"))
+
+
+def test_offer_declined_stores_nothing(home, ring):
+    auth_mod.offer_keyring("p", "pw", lambda q: False)
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+
+def test_cli_import_with_keyring_stores_the_new_password(home, ring, tmp_path, monkeypatch):
+    src = tmp_path / "auth.txt"
+    _real_auth().to_file(src, password=None, encryption=False)
+    monkeypatch.setattr(auth_mod, "choose_file_password", lambda prompt="": "new-pw")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "import", str(src), "--keyring"])
+    assert r.exit_code == 0, r.output
+    assert auth_mod.keyring_get("p") == "new-pw"
+    assert "new-pw" not in r.output
+
+
+def test_cli_import_refuses_keyring_without_encryption(home, ring, tmp_path):
+    src = tmp_path / "auth.txt"
+    _real_auth().to_file(src, password=None, encryption=False)
+    r = CliRunner().invoke(cli.app, ["auth", "import", str(src), "--no-encrypt", "--keyring"])
+    assert r.exit_code == 1 and "--encrypt" in r.output
+    assert not config.auth_file("default").exists()
+
+
+def test_keyring_on_checks_the_password_first(home, ring, monkeypatch):
+    _encrypted()
+    _answers(monkeypatch, "wrong")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "on"])
+    assert r.exit_code == 1 and "couldn't open" in r.output
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+    _answers(monkeypatch, "pw")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "on"])
+    assert r.exit_code == 0, r.output
+    assert auth_mod.keyring_get("p") == "pw" and auth_mod.keyring_enabled("p")
+
+
+def test_keyring_on_refuses_an_unencrypted_file(home, ring, monkeypatch):
+    auth_mod._save(_real_auth(), config.auth_file("p"), None)
+    _no_prompt(monkeypatch)
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "on"])
+    assert r.exit_code == 1 and "isn't password-protected" in r.output
+
+
+def test_keyring_off_deletes_the_password(home, ring):
+    auth_mod.keyring_store("p", "pw")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "off"])
+    assert r.exit_code == 0, r.output
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "off"])
+    assert r.exit_code == 0 and "no password was stored" in r.output
+
+
+# --- logout --------------------------------------------------------------------
+
+
+def test_logout_deletes_the_stored_password(home, ring, monkeypatch):
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+    removed, note = auth_mod.logout("p", deregister=False)
+    assert removed and "keyring" in note
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+
+def test_logout_that_keeps_the_file_keeps_the_password(home, ring, monkeypatch):
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+
+    def refuse(self, **kw):
+        raise RuntimeError("server said no")
+
+    monkeypatch.setattr(audible.Authenticator, "deregister_device", refuse)
+    removed, _ = auth_mod.logout("p")  # opens the file with the stored password
+    assert not removed
+    assert auth_mod.keyring_get("p") == "pw"
+
+
+# --- doctor --------------------------------------------------------------------
+
+
+def test_doctor_check_keyring_statuses():
+    def opens(pw):
+        return pw == "s3cret"
+
+    assert doctor.check_keyring("p", False, lambda: pytest.fail("must not read"), opens, "").status == "skip"
+    assert doctor.check_keyring("p", True, lambda: None, opens, "B").status == "warn"
+    assert doctor.check_keyring("p", True, lambda: "old", opens, "B").status == "warn"
+    ok = doctor.check_keyring("p", True, lambda: "s3cret", opens, "MemoryKeyring")
+    assert ok.status == "ok" and "MemoryKeyring" in ok.detail and "s3cret" not in ok.detail
+
+
+def test_doctor_opens_an_encrypted_file_with_the_stored_password(home, ring, monkeypatch):
+    config.set_profile("p")
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+    monkeypatch.setattr(doctor, "check_ffmpeg", lambda: doctor.Check("ffmpeg", "ok", ""))
+    monkeypatch.setattr(doctor, "check_ffprobe", lambda: doctor.Check("ffprobe", "ok", ""))
+    checks = {c.name: c for c in doctor.run_checks("p")}
+    assert checks["auth (p)"].status == "ok" and "Reader" in checks["auth (p)"].detail
+    assert checks["keyring (p)"].status == "ok"
+
+
+def test_doctor_does_not_touch_the_keyring_when_off(home, monkeypatch):
+    _encrypted()
+    keyring.set_keyring(RefusingKeyring())
+    checks = {c.name: c for c in doctor.run_checks("p")}
+    assert checks["keyring (p)"].status == "skip"

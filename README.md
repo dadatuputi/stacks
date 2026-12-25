@@ -109,6 +109,7 @@ Scriptable subcommands:
 ```bash
 stacks doctor                              # preflight checks
 stacks auth login                          # one-time sign-in
+stacks auth keyring on                     # optional: keep the auth-file password in the OS keyring
 stacks library sync                        # cache the library (also runs on first use)
 stacks library list --search "sanderson"   # browse the cache
 
@@ -177,6 +178,7 @@ in these cases:
 | `doctor` | a check failed (warnings alone exit 0) |
 | `auth login`, `auth import` | the sign-in or import failed or was cancelled |
 | `auth deregister-all` | the deregistration failed |
+| `auth keyring on` | the password is wrong, the auth file isn't encrypted, or the keyring wouldn't store it |
 
 `enrich`, `organize`, `metadata`, `pdfs` and `library list` also exit 1 when
 there is no cached library yet. Any command exits 1 when its saved login can't
@@ -262,6 +264,7 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 | Path | Contents |
 |---|---|
 | `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
+| `auth-<profile>.keyring` | Empty marker: this profile keeps its auth-file password in the system keyring |
 | `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/pdfs/` | Downloaded companion PDFs |
@@ -284,6 +287,33 @@ STACKS_DEBUG=1 stacks download B002V1O3XG
 The traceback never includes local variables, since they can hold passwords
 and tokens, and terminal control characters are removed from error messages.
 Check it for file paths and book titles before you share it.
+
+### Keeping the auth-file password in the system keyring
+
+An encrypted auth file asks for its password every time stacks opens it.
+To skip the prompt, keep the password in your operating system's credential
+store (macOS Keychain, Windows Credential Locker, or a Secret Service such as
+GNOME Keyring or KWallet on Linux) through the
+[keyring](https://pypi.org/project/keyring/) package. It is off until you
+turn it on, per profile:
+
+```bash
+stacks auth keyring on     # asks for the password once, checks it, saves it
+stacks auth keyring off    # deletes it from the keyring
+```
+
+`stacks auth login` and the menu's import offer the same when you choose
+encryption, and `stacks auth import --keyring` does it non-interactively.
+The entry is stored under the service name `stacks-cli:<profile>`.
+`stacks auth logout` deletes it along with the auth file, and `stacks doctor`
+shows whether a profile uses it and whether the stored password still opens
+the file.
+
+If the keyring can't be read (a headless Linux box often has no backend, or
+the store is locked), or the stored password no longer opens the file, stacks
+says so and asks for the password as before. Anyone who can unlock your
+keyring as you can read the password, so this trades the prompt for the
+keyring's own protection.
 
 ### Multiple accounts
 

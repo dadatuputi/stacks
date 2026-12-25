@@ -244,6 +244,38 @@ def check_auth(
     return Check(f"auth ({profile})", "ok", f"signed in as {name} ({locale})")
 
 
+def check_keyring(
+    profile: str,
+    enabled: bool,
+    get: Callable[[], str | None],
+    opens: Callable[[str], bool],
+    backend: str,
+) -> Check:
+    """Whether ``profile`` keeps its auth-file password in the system
+    keyring, and whether that password still opens the file. ``get`` reads
+    it (None when absent or the keyring can't be reached); it is only called
+    when the profile turned the keyring on."""
+    name = f"keyring ({profile})"
+    if not enabled:
+        return Check(name, "skip", "not used — an encrypted auth file asks for its password each run")
+    password = get()
+    if password is None:
+        return Check(
+            name,
+            "warn",
+            f"turned on, but no password could be read from it ({backend})",
+            hint="stacks will ask for the password instead; `stacks auth keyring on` stores it again",
+        )
+    if not opens(password):
+        return Check(
+            name,
+            "warn",
+            f"the password stored in {backend} doesn't open the auth file",
+            hint="stacks will ask for the password instead; `stacks auth keyring on` replaces it",
+        )
+    return Check(name, "ok", f"auth-file password stored in {backend}")
+
+
 def check_library_cache(
     path: Path, now: float | None = None, loader: Callable[[Path], list | None] | None = None
 ) -> Check:
@@ -344,19 +376,31 @@ def run_checks(profile: str = "default", online: bool = False) -> list[Check]:
     """Run every offline check for `profile`; add the live API probe if asked."""
     import audible
 
+    from . import auth as auth_mod
     from .config import Settings
     from .session import open_session
 
+    enabled = auth_mod.keyring_enabled(profile)
+    stored = auth_mod.keyring_get(profile) if enabled else None
+
     def _load_unlocked(path: Path):
-        # No password argument -> raises on an encrypted file, which check_auth
-        # deliberately catches rather than prompting.
-        return audible.Authenticator.from_file(path)
+        # Never prompts: without a keyring password this raises on an
+        # encrypted file, which check_auth deliberately catches.
+        return audible.Authenticator.from_file(path, password=stored)
+
+    def _opens(password: str) -> bool:
+        try:
+            audible.Authenticator.from_file(config.auth_file(profile), password=password)
+        except Exception:  # noqa: BLE001 — a wrong password raises assorted errors
+            return False
+        return True
 
     settings = Settings.load()
     checks = [
         check_ffmpeg(),
         check_ffprobe(),
         check_auth(profile, _load_unlocked, config.auth_file(profile)),
+        check_keyring(profile, enabled, lambda: stored, _opens, auth_mod.keyring_backend_name() if enabled else ""),
         check_library_cache(config.library_cache_file()),
         check_download_dir(settings.download_dir),
         check_settings(settings.warnings),

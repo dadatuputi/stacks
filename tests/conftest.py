@@ -1,4 +1,6 @@
+import keyring
 import pytest
+from keyring.backends import fail
 
 from stacks import api, config
 
@@ -12,6 +14,14 @@ def _isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("STACKS_DEBUG", raising=False)
     return tmp_path / "h"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_keyring():
+    """No test may reach the machine's real credential store: every test
+    starts with keyring's no-backend backend, which raises on any call. A
+    test that needs a working keyring installs ``MemoryKeyring``."""
+    keyring.set_keyring(fail.Keyring())
 
 
 @pytest.fixture

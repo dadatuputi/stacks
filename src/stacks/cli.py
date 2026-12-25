@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -125,9 +126,15 @@ def auth_import(
         help="Existing audible-format auth file (e.g. auth.txt from audible-cli or another audible-package script).",
     ),
     encrypt: bool = typer.Option(True, help="Password-protect the copy stacks saves."),
+    use_keyring: bool = typer.Option(
+        False, "--keyring", help="Also save that password in the system keyring, so stacks doesn't ask each run."
+    ),
 ):
     """Adopt an existing Audible auth file instead of logging in again."""
     profile = ctx.obj["profile"]
+    if use_keyring and not encrypt:
+        error("--keyring keeps the file's password, so it needs --encrypt")
+        raise typer.Exit(1)
     try:
         dest_password = (
             auth_mod.choose_file_password("Choose a password to protect the imported auth file: ") if encrypt else None
@@ -137,6 +144,29 @@ def auth_import(
         error(plain(e))
         raise typer.Exit(1) from None
     success(imported_message(path, profile))
+    auth_mod.offer_keyring(profile, dest_password, lambda _q: use_keyring)
+
+
+class KeyringState(StrEnum):
+    on = "on"
+    off = "off"
+
+
+@auth_app.command("keyring")
+def auth_keyring(ctx: typer.Context, state: KeyringState = typer.Argument(..., help="on or off")):
+    """Keep the auth-file password in the system keyring (on), or delete it from there (off)."""
+    profile = ctx.obj["profile"]
+    if state is KeyringState.off:
+        if auth_mod.keyring_forget(profile, always=True):
+            success(f"deleted the password for '{plain(profile)}' from the system keyring")
+        else:
+            info("no password was stored in the system keyring for this profile")
+        return
+    try:
+        success(plain(auth_mod.enable_keyring(profile)))
+    except auth_mod.AuthError as e:
+        error(plain(e))
+        raise typer.Exit(1) from None
 
 
 @auth_app.command("status")
