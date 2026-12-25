@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mutagen.mp4 import MP4
+from mutagen.mp4 import MP4, MP4Cover
 
 from . import absmeta
 from .matcher import existing_asin
@@ -30,7 +30,6 @@ from .utils import (
     same_person,
     sanitize,
     valid_asin,
-    write_json,
 )
 
 
@@ -92,11 +91,6 @@ def load_aliases(path: Path) -> tuple[dict[str, str], list[str]]:
         )
     aliases = {k: v for k, v in data.items() if isinstance(v, str) and k.strip() and v.strip()}
     return aliases, [k for k in data if k not in aliases]
-
-
-def write_suggested_aliases(path: Path, suggested: dict) -> Path:
-    """Write :func:`suggest_aliases`' output for review, atomically."""
-    return write_json(path, suggested)
 
 
 def tag_asin(path: Path) -> str | None:
@@ -223,10 +217,6 @@ class PlanEntry:
     def m4b_name(self) -> str:
         return f"{self.book}.m4b"
 
-    @property
-    def pdf_name(self) -> str:
-        return f"{self.book}.pdf"
-
 
 #: Room left in a book name for its ".m4b.part" while being placed.
 _BOOK_BYTES = NAME_BYTES - len(".m4b.part")
@@ -301,7 +291,7 @@ def extract_cover(m4b_path: Path, dest_no_ext: Path) -> Path | None:
     if "covr" not in t:
         return None
     art = t["covr"][0]
-    ext = ".png" if getattr(art, "imageformat", None) == 14 else ".jpg"
+    ext = ".png" if getattr(art, "imageformat", None) == MP4Cover.FORMAT_PNG else ".jpg"
     return atomic_write(dest_no_ext.with_suffix(ext), bytes(art))
 
 
@@ -354,8 +344,27 @@ def _taken(d: Path, dest: Path, asin: str) -> bool:
     return (occupied or held is not None) and held != asin
 
 
+def _stray(d: Path, dest: Path, asin: str) -> bool:
+    """Whether folder ``d`` already holds ``asin``'s book under another file
+    name: ``dest`` isn't there, the folder's sidecars name ``asin`` (and no
+    other book), and every .m4b in it has no ASIN of its own. Placing the
+    book in its ``[ASIN]`` folder instead would make Audiobookshelf show it
+    twice. A file with another ASIN means another book, so :func:`_taken`
+    still applies."""
+    others = [m4b for m4b in m4b_files(d) if m4b != dest]
+    sidecars = {_sidecar_asin(d / name) for name in (absmeta.RAW_FILENAME, absmeta.ABS_FILENAME)} - {None}
+    return (
+        bool(others)
+        and not os.path.lexists(dest)
+        and sidecars == {asin}
+        and all(file_asin(m4b) is None for m4b in others)
+    )
+
+
 #: :func:`apply_plan` log prefixes the CLI and the menu show as warnings.
 SKIPPED = "SKIP (destination holds another book): "
+#: A folder that holds this book already, under another file name (see :func:`_stray`).
+STRAY = "SKIP (book already there under another name): "
 KEPT = "KEPT "
 #: An extra the book was placed without (its companion PDF, cover.jpg).
 WARNED = "WARN "
@@ -388,7 +397,7 @@ def _sidecars(d: Path, item: dict, force: bool, log: list[str]) -> str:
 def problems(log: list[str]) -> list[str]:
     """The :func:`apply_plan` log lines worth a warning: books skipped or not
     placed, sidecars kept or not written, extras that couldn't be written."""
-    return [line for line in log if line.startswith((SKIPPED, KEPT, WARNED, FAILED))]
+    return [line for line in log if line.startswith((SKIPPED, STRAY, KEPT, WARNED, FAILED))]
 
 
 def failures(log: list[str]) -> list[str]:
@@ -400,7 +409,7 @@ def failures(log: list[str]) -> list[str]:
 
 def skipped_count(log: list[str]) -> int:
     """Books :func:`apply_plan` left where they were (not organized)."""
-    return sum(line.startswith((SKIPPED, UNPLACED)) for line in log)
+    return sum(line.startswith((SKIPPED, STRAY, UNPLACED)) for line in log)
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -544,16 +553,19 @@ def _apply_one(
     else:
         d = out_root / e.dir
         dest = d / e.m4b_name
-        if _taken(d, dest, e.asin):
+        if _taken(d, dest, e.asin) and not _stray(d, dest, e.asin):
             # The folder already holds a *different* edition (the plan only
             # sees this batch), or a book that can't be identified: fall to
             # the ASIN rung rather than put this book's sidecars beside it.
             e.book, e.why = book_name(e.base, f" [{e.asin}]"), "asin (folder taken)"
             d = out_root / e.dir
             dest = d / e.m4b_name
-            if _taken(d, dest, e.asin):
+            if _taken(d, dest, e.asin) and not _stray(d, dest, e.asin):
                 log.append(f"{SKIPPED}{dest}")
                 return
+        if _stray(d, dest, e.asin):
+            log.append(f"{STRAY}{d}: its sidecars name {e.asin} and its .m4b has no ASIN; {e.src} not placed")
+            return
         d.mkdir(parents=True, exist_ok=True)
         if os.path.lexists(dest):
             # The same book, already in place. Still refresh the sidecars:

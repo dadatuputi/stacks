@@ -43,7 +43,7 @@ from .ui import (
     ticking,
     warn,
 )
-from .utils import m4b_files, redact_customer_id
+from .utils import m4b_files, redact_customer_id, write_json
 
 QMARK = "?"
 _STYLE = questionary.Style(
@@ -618,7 +618,7 @@ def _menu_organize(settings: Settings) -> None:
     if not aliases and _confirm("No author-alias file yet — suggest one now?", default=True):
         suggested = organizer.suggest_aliases(items)
         suggested_path = src_dir / "author_aliases.suggested.json"
-        organizer.write_suggested_aliases(suggested_path, suggested)
+        write_json(suggested_path, suggested)
         info(
             f"wrote {len(suggested)} proposed merges to {plain(suggested_path)} — review, then rename to author_aliases.json"
         )
