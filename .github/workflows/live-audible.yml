@@ -13,8 +13,9 @@ name: Live Audible download
 #   and main as the only allowed branch) decide whether a run gets it.
 # - The token can read the repository and nothing else. Nothing is uploaded:
 #   no artifact, no cache, no release.
-# - The book is Ponzi Supernova (B06Y4G67WB), free and about 72 MB. The
-#   account must already have it in its library (a $0 order).
+# - The book is the "asin" input: a book the account owns outright. Audible
+#   denies a license for a title that is only in a plan (Plus) or was a
+#   lapsed free offer. The default is 1524779261, a purchased book.
 #
 # Secrets, in Settings > Environments > live-audible:
 #   STACKS_AUTH_CI           the auth file's contents (JSON). Use a device
@@ -25,6 +26,11 @@ name: Live Audible download
 
 on:
   workflow_dispatch:
+    inputs:
+      asin:
+        description: ASIN of a book the CI account owns
+        required: true
+        default: "1524779261"
 
 permissions: {}
 
@@ -37,13 +43,19 @@ jobs:
     name: download and decode one real book
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     environment: live-audible
     permissions:
       contents: read
     env:
-      ASIN: B06Y4G67WB
+      ASIN: ${{ inputs.asin }}
     steps:
+      - name: Check the ASIN
+        run: |
+          if ! [[ "$ASIN" =~ ^(B0[A-Z0-9]{8}|[0-9]{9}[0-9X])$ ]]; then
+            echo "::error title=Live Audible download::not an ASIN: use B0 and 8 letters or digits, or a 10-digit ISBN-style ASIN"
+            exit 1
+          fi
       - name: Work in the runner's temp folder
         run: |
           echo "STACKS_HOME=$RUNNER_TEMP/stacks-home" >> "$GITHUB_ENV"

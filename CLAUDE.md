@@ -238,10 +238,14 @@ when touching `absmeta.py`:
   doctor gives the same warn rather than calling the file damaged.
 
 - The live download path is tested by `.github/workflows/live-audible.yml`,
-  run by hand (workflow_dispatch, main only). It downloads Ponzi Supernova
-  with a CI-only device's auth file held as a `live-audible` environment
+  run by hand (workflow_dispatch, main only). It downloads the book named
+  by its `asin` input (default 1524779261, a purchased book) with a CI-only device's auth file held as a `live-audible` environment
   secret (`STACKS_AUTH_CI`, plus `STACKS_AUTH_CI_PASSWORD` if encrypted),
   then decodes the whole file. CI on pushes and PRs stays offline.
+  Ponzi Supernova no longer works there: on 2026-12-25 Audible denied its
+  license (`RequesterEligibility`/`Membership` and
+  `CustomerThrottled`/`Ownership`), so a free or Plus title is not a
+  reliable test book; use one the account bought.
 - `downloader._inject_chapters` is best-effort and only fires when ffmpeg's
   native chapter parsing comes up empty/untitled. Until 2026-12 it read
   `payload["chapters"]`, but `api.fetch_chapters` returns `content_metadata`,
