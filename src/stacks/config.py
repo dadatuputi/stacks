@@ -12,6 +12,7 @@ config folder (``migrate``). Nothing here talks to the network.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import platformdirs
 APP_NAME = "stacks"
 #: Left in ``~/.stacks`` after it has moved.
 MOVED_NOTE = "MOVED.txt"
+_WINDOWS = os.name == "nt"
 
 
 class HomeDirError(RuntimeError):
@@ -39,13 +41,15 @@ def legacy_home() -> Path:
 @dataclass
 class Migration:
     """What ``migrate`` did with ``~/.stacks``. ``error`` set means nothing
-    moved and ``~/.stacks`` stays in use for this run; ``warnings`` are
-    problems after a move that went through."""
+    moved and ``~/.stacks`` stays in use for this run. Otherwise ``moved``
+    says whether this run moved it, and ``warnings`` are problems to show
+    either way (after a move, or about a ``~/.stacks`` left alone)."""
 
     legacy: Path
     config: Path
     cache: Path
     error: str | None = None
+    moved: bool = False
     cache_moved: bool = False
     warnings: list[str] = field(default_factory=list)
 
@@ -95,26 +99,47 @@ def fallback_reason() -> str | None:
 
 def legacy_auth_files() -> list[Path]:
     """Logins in ``~/.stacks`` while stacks uses another folder. None with
-    ``STACKS_HOME`` set: then ``~/.stacks`` is simply not in use."""
+    ``STACKS_HOME`` set (then ``~/.stacks`` is simply not in use), or when
+    ``~/.stacks`` belongs to another user: those logins aren't this user's
+    to move."""
     if os.environ.get("STACKS_HOME"):
         return []
     legacy = legacy_home()
-    if os.path.realpath(_roots()[0]) == os.path.realpath(legacy):
+    if os.path.realpath(_roots()[0]) == os.path.realpath(legacy) or _owner(legacy) not in (None, _uid()):
         return []
+    return [p for p in _config_files(legacy) or [] if p.name != "settings.json"]
+
+
+def _uid() -> int | None:
+    return os.getuid() if hasattr(os, "getuid") else None
+
+
+def _owner(p: Path) -> int | None:
+    """The uid owning ``p`` (links followed), or None where there are no
+    uids or ``p`` can't be read (a dangling link, say)."""
+    if _uid() is None:
+        return None
     try:
-        return sorted(legacy.glob("auth-*.json"))
+        return p.stat().st_uid
     except OSError:
-        return []
+        return None
+
+
+def _config_files(folder: Path) -> list[Path] | None:
+    """The logins and settings in ``folder``, or None when it can't be listed."""
+    try:
+        return sorted(
+            p
+            for p in folder.iterdir()
+            if p.name == "settings.json" or (p.name.startswith("auth-") and p.suffix == ".json")
+        )
+    except OSError:
+        return None
 
 
 def _has_config(folder: Path) -> bool:
     """True when ``folder`` holds a login or settings."""
-    try:
-        return any(
-            p.name == "settings.json" or (p.name.startswith("auth-") and p.suffix == ".json") for p in folder.iterdir()
-        )
-    except OSError:
-        return False
+    return bool(_config_files(folder))
 
 
 def _overlaps(a: Path, b: Path) -> bool:
@@ -138,43 +163,67 @@ def _migrate(legacy: Path, cfg: Path, cache: Path) -> Migration | None:
     its ``cache`` subfolder to the cache folder with another.
 
     Runs only when ``~/.stacks`` is a real folder (not a link) the user owns
-    and holds a login or settings. A rename can't half-finish and nothing is
-    copied or deleted: if it fails (another filesystem, a folder in the way,
-    permissions), everything stays where it was and ``error`` says why; this
-    run then uses ``~/.stacks``. A failed cache rename leaves the old cache
-    in ``<config>/cache`` and is only a warning."""
+    and holds a login or settings, and the config folder holds neither. A
+    rename can't half-finish and nothing is copied or deleted: if it fails
+    (another filesystem, a folder in the way, permissions), everything stays
+    where it was and ``error`` says why; this run then uses ``~/.stacks``.
+    A failed cache rename leaves the old cache in ``<config>/cache`` and is
+    only a warning."""
     try:
-        st = legacy.lstat()
+        is_link = stat.S_ISLNK(legacy.lstat().st_mode)
     except OSError:
         return None
     report = Migration(legacy, cfg, cache)
-    keep = f"Move it to {cfg} yourself, or set STACKS_HOME={os.path.realpath(legacy)} to keep using it"
-    if stat.S_ISLNK(st.st_mode):
-        report.error = f"{legacy} is a link, so stacks won't move it. {keep}"
+    found = _config_files(legacy)  # links followed; None when unreadable
+    owner = _owner(legacy)
+    if owner not in (None, _uid()):
+        if found == []:
+            return None
+        report.warnings.append(
+            f"{legacy} belongs to another user (uid {owner}), so stacks doesn't read or move it; it uses {cfg}"
+        )
         return report
-    if not stat.S_ISDIR(st.st_mode) or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
-        return None  # not ours to move; home_dir would have refused it too
-    if not _has_config(legacy):
-        return None  # nothing to move, or only MOVED.txt from an earlier move
+    if not found:
+        return None  # nothing to move: empty, a dangling link, or only MOVED.txt from an earlier move
+    keep = f"Move it to {cfg} yourself, or set STACKS_HOME={os.path.realpath(legacy)} to keep using it"
     for new in (cfg, cache):
-        if _overlaps(new, legacy):
+        if _overlaps(new, legacy):  # first: a config folder linked to ~/.stacks holds its config
             report.error = (
                 f"{new} is {legacy}, or inside it, or holds it (through a link), so stacks won't move it. {keep}"
             )
             return report
-    if not _is_empty_or_missing(cfg):
-        report.error = (
-            f"{cfg} already exists and isn't an empty folder, so stacks won't move {legacy} onto it. "
-            "If both hold a login, decide which to keep: move or delete the other folder, or set "
-            "STACKS_HOME to the one you want"
+    if _has_config(cfg):
+        # Moved before; an older stacks has written here since. Keep using cfg.
+        report.warnings.append(
+            f"{legacy} still holds {', '.join(p.name for p in found)}, which stacks doesn't read: it uses {cfg}. "
+            f"An older stacks may have written it there: upgrade that one, or run it with STACKS_HOME={cfg}"
         )
         return report
+
+    def failed(why: str) -> Migration | None:
+        if _has_config(cfg):
+            return None  # another stacks moved it at the same moment, and reports it
+        report.error = why
+        return report
+
+    if is_link:
+        return failed(f"{legacy} is a link, so stacks won't move it. {keep}")
+    if not _is_empty_or_missing(cfg):
+        return failed(
+            f"{cfg} already exists and holds other files, so stacks won't move {legacy} onto it. "
+            f"Move them out of the way, or set STACKS_HOME={os.path.realpath(legacy)} to keep using it"
+        )
     try:
         cfg.parent.mkdir(parents=True, exist_ok=True)
+        if _WINDOWS:
+            with contextlib.suppress(OSError):
+                cfg.rmdir()  # Windows' rename won't replace even an empty folder; a non-empty one stays
         os.rename(legacy, cfg)
     except OSError as e:
-        report.error = f"{e.strerror or e}. {keep}"
-        return report
+        if e.errno == errno.ENOENT:
+            return None  # ~/.stacks is gone: another stacks moved it at the same moment
+        return failed(f"{e.strerror or e}. {keep}")
+    report.moved = True
     with contextlib.suppress(OSError):
         cfg.chmod(0o700)  # older versions made ~/.stacks with the umask's mode
 

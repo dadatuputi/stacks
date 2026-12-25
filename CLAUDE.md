@@ -251,11 +251,20 @@ cache folder is 0700 too.
 paths, so tests get a fresh one). It moves `~/.stacks` only when
 `STACKS_HOME` is unset and `~/.stacks` is a real folder (checked with
 `lstat`, so never a link) owned by the user and holding an `auth-*.json` or
-`settings.json`. It refuses, and this run falls back to `~/.stacks` with
-`Migration.error` set (`config.fallback_reason()`), when the realpath of
-the config or cache folder is `~/.stacks`, lies inside it or contains it,
-or when the config folder exists and isn't empty (two logins: the user
-decides). A `~/.stacks` that is a symlink is refused the same way:
+`settings.json` (checked first, links followed, so an empty or dangling
+link is ignored, never an error). A `~/.stacks` owned by another user is
+never read or moved: `Migration.warnings` names the owner (nothing when it
+is readable and has no config), and `legacy_auth_files()` skips it. When
+the config folder already holds a login or settings (`_has_config(cfg)`),
+stacks always uses it: that is a move made earlier, with an older stacks
+writing to `~/.stacks` since, and the report only warns that `~/.stacks`
+still holds those files (`Migration.moved` is False). It refuses, and this
+run falls back to `~/.stacks` with `Migration.error` set
+(`config.fallback_reason()`), when the realpath of the config or cache
+folder is `~/.stacks`, lies inside it or contains it (checked before
+`_has_config(cfg)`, which a link to `~/.stacks` would pass), or when the
+config folder holds other files but no config. A `~/.stacks` that is a
+symlink is refused the same way:
 renaming it would move the link, and its target (a Dropbox or shared
 folder) is the user's to place; the warning names `STACKS_HOME=<target>`.
 
@@ -265,9 +274,15 @@ cache folder is missing or empty and neither side is a link. **Why a single
 rename:** it can't half-finish, and nothing is copied or deleted, so there
 is no journal, resume or rollback to get wrong (an earlier per-file version
 of this PR had all three, and a `samefile` check that followed links could
-unlink the only copy). On POSIX `rename` won't replace a non-empty folder.
-Any `OSError` (EXDEV across filesystems, ENOTEMPTY, EACCES) leaves
-everything in place and falls back for this run; stacks never copies across
+unlink the only copy). On POSIX `rename` won't replace a non-empty folder; on Windows it won't
+replace any, so there (`config._WINDOWS`) an empty config folder is
+`rmdir`ed first (a non-empty one stays, and the rename fails safely).
+Two stacks running the first move at once: when the rename fails with
+ENOENT, or any refusal or failure finds config in the config folder, the
+other process moved it, and this one uses the config folder without a
+report. Any other `OSError` (EXDEV across filesystems, ENOTEMPTY, EACCES)
+leaves everything in place and falls back for this run ("stacks is using
+`~/.stacks` for this run"); stacks never copies across
 filesystems, and the warning tells the user to move the folder by hand or
 set `STACKS_HOME`. A failed cache rename only warns: the old cache stays in
 `<config>/cache`, `stacks library sync` rebuilds it, and that folder can be
@@ -275,7 +290,9 @@ deleted. Both folders are chmod'ed 0700 after the move (an older stacks
 made `~/.stacks` with the umask's mode). Last, `~/.stacks` is recreated
 (0700) holding only `MOVED.txt`; a failure there is a warning, not a failed
 move. A `~/.stacks` with only `MOVED.txt` has no login or settings, so it
-starts no new move. With `STACKS_HOME` set no migration runs,
+starts no new move. Relative symlinks inside `~/.stacks` that point
+outside it break after the move (the folder is one level deeper or
+elsewhere); stacks doesn't rewrite them. With `STACKS_HOME` set no migration runs,
 `fallback_reason()` is None and `legacy_auth_files()` is empty.
 
 The report is handed out once by `config.migrate()`, which the CLI's root

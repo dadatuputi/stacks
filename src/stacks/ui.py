@@ -349,8 +349,12 @@ def render_migration(m) -> None:
     if m.error:
         warn(
             f"couldn't move {plain(m.legacy)} to {plain(m.config)}: {plain(m.error)}. "
-            f"Nothing was moved, and stacks uses {plain(m.legacy)} for this run"
+            f"stacks is using {plain(m.legacy)} for this run"
         )
+        return
+    if not m.moved:
+        for w in m.warnings:
+            warn(plain(w))
         return
     info("stacks moved its files to the standard folders:")
     console.print(Text.assemble("  ", literal(m.legacy), " → ", literal(m.config)))
