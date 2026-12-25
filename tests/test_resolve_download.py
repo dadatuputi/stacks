@@ -175,6 +175,12 @@ def test_denial_text_masks_the_customer_id():
         ("customer_id=abc", "customer_id=abc"),  # not an id's shape
         ("customers: AUDIBLE_PLUS", "customers: AUDIBLE_PLUS"),
         ("amzn1.ask.account.X", "amzn1.ask.account.X"),
+        ("customer_id: 'A1B2C3D4E5F6G7'", "customer_id: '[customer]'"),
+        ("customer-id A1B2C3D4E5F6G7", "customer-id [customer]"),
+        ("?customer_id%3DA1B2C3D4E5F6G7%26x", "?customer_id%3D[customer]%26x"),
+        ("a=customer_id%3dA1B2C3D4E5F6G7", "a=customer_id%3d[customer]"),
+        ("customer-AUDIBLE_PLUS", "customer-AUDIBLE_PLUS"),
+        ("owner amzn1.account." + "A" * 80 + " x", "owner amzn1.account.[customer] x"),
     ],
 )
 def test_redact_masks_customer_ids_only(text, want):
@@ -187,6 +193,8 @@ def test_redact_is_linear_on_hostile_input():
     t = time.perf_counter()
     utils.redact_customer_id("customer[" * 50_000)
     utils.redact_customer_id("customer id " * 50_000)
+    utils.redact_customer_id("customer_id%3D" * 50_000)
+    utils.redact_customer_id("amzn1.account." + "A" * 500_000)
     assert time.perf_counter() - t < 1
 
 
