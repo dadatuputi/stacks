@@ -155,7 +155,7 @@ def download_progress() -> Progress:
     )
 
 
-def step_progress(description: str) -> Progress:
+def step_progress() -> Progress:
     """A simple indeterminate/step progress bar for non-download work
     (tagging, moving files, probing audio, ...)."""
     return Progress(
@@ -172,7 +172,7 @@ def step_progress(description: str) -> Progress:
 def ticking(task: str, total: int) -> Iterator[Callable[[], None]]:
     """A :func:`step_progress` bar with one task of ``total`` steps; yields
     the function that advances it one step."""
-    with step_progress(task) as p:
+    with step_progress() as p:
         t = p.add_task(task, total=total)
         yield lambda: p.advance(t)
 

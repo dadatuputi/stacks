@@ -37,13 +37,12 @@ from .ui import (
     render_organize_plan,
     render_pdfs,
     render_unmatched_files,
-    step_progress,
     strip_control,
     success,
     ticking,
     warn,
 )
-from .utils import redact_customer_id
+from .utils import m4b_files, redact_customer_id
 
 QMARK = "?"
 _STYLE = questionary.Style(
@@ -483,8 +482,7 @@ def run_downloads(
 
     if do_enrich and downloaded:
         tag_failed = []
-        with step_progress("Stamping metadata") as p:
-            t = p.add_task("tag", total=len(downloaded))
+        with ticking("Stamping metadata", len(downloaded)) as tick:
             # A fresh download carries whatever ffmpeg copied from Audible's
             # container, so it is stamped with force. A file that was already
             # on disk may hold the user's own edits: stamp it without force.
@@ -494,7 +492,7 @@ def run_downloads(
                     tagger.stamp(path, item, existing if r.existing else fresh)
                 except Exception as e:  # noqa: BLE001 — one bad file mustn't stop the run
                     tag_failed.append((r.title, str(e)))
-                p.advance(t)
+                tick()
         if tag_failed:
             error(
                 f"metadata stamped on {len(downloaded) - len(tag_failed)}/{len(downloaded)}; {len(tag_failed)} failed:"
@@ -564,7 +562,7 @@ def _menu_enrich(settings: Settings) -> None:
     if not items:
         warn("no cached library — run 'Refresh library cache' first")
         return
-    files = ops.m4b_files(d)
+    files = m4b_files(d)
     if not files:
         warn(f"no .m4b files in {plain(d)}")
         return
@@ -612,7 +610,7 @@ def _menu_organize(settings: Settings) -> None:
             f"wrote {len(suggested)} proposed merges to {plain(suggested_path)} — review, then rename to author_aliases.json"
         )
 
-    planned = ops.plan_organize(ops.m4b_files(src_dir), items, aliases)
+    planned = ops.plan_organize(m4b_files(src_dir), items, aliases)
     render_unmatched_files(planned.unmatched, "run 'Enrich' first")
     if not planned.entries:
         error("nothing to organize")

@@ -43,7 +43,7 @@ from .ui import (
     ticking,
     warn,
 )
-from .utils import norm, redact_customer_id
+from .utils import m4b_files, norm, redact_customer_id
 
 # Typer's own traceback printer is off: it would print the exception text as
 # is, and that text can quote a book title, a path or ffmpeg's output. main()
@@ -377,7 +377,7 @@ def enrich(
     if not items:
         error("no cached library — run `stacks library sync` first")
         raise typer.Exit(1)
-    files = ops.m4b_files(path)
+    files = m4b_files(path)
     if not files:
         warn(f"no .m4b files in {plain(path)}")
         raise typer.Exit(1)
@@ -427,7 +427,7 @@ def organize(
         return
 
     aliases = organizer.load_aliases(aliases_file or (path / "author_aliases.json"))
-    planned = ops.plan_organize(ops.m4b_files(path), items, aliases)
+    planned = ops.plan_organize(m4b_files(path), items, aliases)
     render_unmatched_files(planned.unmatched, "run `stacks enrich` first")
     if not planned.entries:
         error("nothing to organize")
