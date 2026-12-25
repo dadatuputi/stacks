@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import needs_symlinks
 from typer.testing import CliRunner
 
 from stacks import absmeta, api, auth as auth_mod, catalog, cli, config, interactive, matcher, organizer, tagger
@@ -197,6 +198,31 @@ def test_cli_organize_shows_skipped_books_and_does_not_count_them(tmp_path, monk
     assert r.exit_code == 0, r.output
     assert "destination holds another book" in r.output
     assert "organized 0 book(s)" in r.output
+
+
+@needs_symlinks
+def test_cli_organize_skips_a_symlinked_book_and_says_so(tmp_path, monkeypatch):
+    """organize moved the link itself, so a relative one dangled in the
+    library while the run counted the book as organized."""
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "h"))
+    other = {"asin": "B000000009", "title": "Other", "authors": [{"name": "A"}]}
+    monkeypatch.setattr(catalog, "load_cached_items", lambda: [MOSS_WITH_SUMMARY, other])
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "d.m4b").write_bytes(b"x")
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    link = inbox / f"Mossflower_{MOSS_WITH_SUMMARY['asin']}.m4b"
+    link.symlink_to(Path("..") / "store" / "d.m4b")
+    (inbox / f"Other_{other['asin']}.m4b").write_bytes(b"x")
+    r = CliRunner().invoke(cli.app, ["organize", str(inbox), "--out", str(tmp_path / "lib"), "--apply"])
+    assert r.exit_code == 0, r.output
+    text = " ".join(r.output.split())
+    assert f"1 skipped: {link.name}: symlink, not followed: organize the folder holding the file it points to" in text
+    assert "organized 1 book(s)" in text
+    assert link.is_symlink() and (store / "d.m4b").exists()
+    placed = sorted(p.relative_to(tmp_path / "lib").as_posix() for p in (tmp_path / "lib").rglob("*.m4b"))
+    assert placed == ["A/A - Other/A - Other.m4b"]
 
 
 EVIL = "Evil [/i] [bold]Book\x1b[2J\x9b31m"

@@ -40,6 +40,7 @@ from .ui import (
     render_organize,
     render_organize_plan,
     render_pdfs,
+    render_skipped_files,
     render_unmatched_files,
     strip_control,
     success,
@@ -483,6 +484,7 @@ def organize(
     render_ignored_aliases(ignored)
     planned = ops.plan_organize(m4b_files(path), items, aliases)
     render_unmatched_files(planned.unmatched, "run `stacks enrich` first")
+    render_skipped_files(planned.skipped, path)
     if not planned.entries:
         error("nothing to organize")
         raise typer.Exit(1)

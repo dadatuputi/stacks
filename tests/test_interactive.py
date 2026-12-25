@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import needs_symlinks
 from mutagen.mp4 import MP4
 
 from stacks import api, auth as auth_mod, catalog, config, doctor, downloader, interactive, tagger, ui
@@ -431,3 +432,24 @@ def test_redownload_with_organize_replaces_the_organized_copy(tmp_path, monkeypa
     )
     assert run.ok, run.step_failures
     assert organized.read_bytes() == b"fresh" and not fresh.exists()
+
+
+@needs_ffmpeg
+@needs_symlinks
+def test_download_does_not_take_a_symlink_at_the_output_name_as_the_book(tmp_path, monkeypatch, capsys):
+    """A link named like the book counted as "already downloaded", and the
+    follow-up stamp tagged its target, a file outside the folder."""
+    victim = _ffmpeg_book(tmp_path / "mine.m4b", "title=My Own Book")
+    dest = tmp_path / "Downloads"
+    dest.mkdir()
+    (dest / "Brian Jacques - Mossflower.m4b").symlink_to(victim)
+    monkeypatch.setattr(downloader, "require_ffmpeg", lambda: None)
+    monkeypatch.setattr(api, "resolve_download", lambda *a, **k: pytest.fail("nothing should be fetched"))
+
+    run = interactive.run_downloads(None, None, [GENRE_ITEM], dest, "high", 1, True, False, False)
+
+    [r] = run.results
+    assert not r.ok and not r.existing and "symlink, not followed" in r.error
+    t = MP4(victim).tags
+    assert t["\xa9nam"] == ["My Own Book"] and "----:com.apple.iTunes:ASIN" not in t
+    assert "0/1 downloaded" in " ".join(capsys.readouterr().out.split())

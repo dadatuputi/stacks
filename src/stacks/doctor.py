@@ -392,13 +392,15 @@ def check_folders(
         )
     old_cache = config_dir / "cache"
     if os.path.lexists(old_cache) and not config.same_folder(old_cache, cache_dir):
-        # The move's cache rename failed: the report said so once, and
-        # organize looks for PDFs only in the new cache folder.
-        notes.append(f"{old_cache} is left from the move out of {legacy}")
-        hints.append(
-            f"the library cache from before the move is still in {old_cache}. "
-            f"{config.leftover_cache_note(old_cache, cache_dir)}"
+        # Either the move's cache rename failed (the report said so once, and
+        # organize looks for PDFs only in the new cache folder), or an older
+        # stacks run with STACKS_HOME=<config> keeps its cache there. Doctor
+        # can't tell which, so it names both.
+        notes.append(
+            f"{old_cache} is left from the move out of {legacy}, or used by an older stacks run with "
+            f"STACKS_HOME={config_dir}; delete it only if neither"
         )
+        hints.append(f"If it is left from the move: {config.leftover_cache_note(old_cache, cache_dir)}")
     if notes:
         return Check("folders", "warn", "; ".join([detail, *notes]), hint=". ".join(hints))
     return Check("folders", "ok", detail)

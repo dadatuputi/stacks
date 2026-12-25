@@ -141,7 +141,9 @@ and the tags it would change, and writes nothing.
 pass `--out`; the menu's Organize entry offers the same default. Organizing as
 part of a download (`stacks download --organize`, or the menu's "Move into
 Author/Title folders" question) is different: it files books into
-`Author/Title/` folders directly inside the download folder.
+`Author/Title/` folders directly inside the download folder. Organize
+leaves a symlinked `.m4b` where it is and lists it as skipped: moving the
+link would leave it pointing nowhere if it is relative.
 
 Organize puts each book's companion PDF beside it when it finds one in the
 stacks cache folder, where `stacks pdfs` saves them by default. For PDFs
@@ -174,6 +176,8 @@ or filename names the book. A copy is left alone, with a `WARN` line, and
 the fresh download stays in the download folder, when only a sidecar vouches
 for it, when its folder also holds another book (another book's `.m4b` or
 sidecars, or a subfolder), or when the book is filed more than once.
+A symlink named like the book in the download folder is not taken as the
+download: that book fails with an error until the link is moved away.
 
 `stacks auth login` won't replace an existing login for a profile, since that
 would leave the old device registered with Amazon. Run `stacks auth logout`
@@ -212,7 +216,7 @@ be opened (for example, a mistyped auth-file password), when the stacks config o
 cache folder can't be used safely (for example, it belongs to another user), or when
 an unexpected error occurs. Some things are reported without changing the exit
 status: books skipped because they are already on disk, files that `enrich`
-couldn't match to a book, symlinked `.m4b` files that `enrich` skipped,
+couldn't match to a book, symlinked `.m4b` files that `enrich` or `organize` skipped,
 files that `organize` or `metadata` couldn't match
 while others did match, books `organize` left in place because their
 destination holds another book or already holds the book under another name
@@ -342,10 +346,12 @@ may empty; `stacks pdfs` fetches them again.
 > place. That subfolder also holds your downloaded PDFs (`pdfs/`): move
 > them to the new cache folder first, or run `stacks pdfs` again; then the
 > old one can be deleted. `MOVED.txt` then says the cache is still there,
-> and `stacks doctor` warns until that subfolder is gone.
+> and `stacks doctor` warns while that subfolder exists. Doctor can't tell
+> it from the cache of an older stacks run with `STACKS_HOME` set to the
+> config folder (see below), so delete it only if it is neither.
 >
 > **An older stacks still looks in `~/.stacks`**, so after the move it no
-> longer finds your login. If you have more than one install (say, two
+> longer finds the login and settings that moved. If you have more than one install (say, two
 > environments on one machine), upgrade them all, or run the older one with
 > `STACKS_HOME` set to the new config folder, for example
 > `STACKS_HOME="$HOME/Library/Application Support/stacks" stacks` on macOS.
@@ -360,7 +366,8 @@ may empty; `stacks pdfs` fetches them again.
 > rather than moving it into the config folder, where it could replace the
 > login already there.
 >
-> stacks prints this advice itself, after the move, in `MOVED.txt` and in
+> stacks prints this advice itself: after the move, in `MOVED.txt`, in the
+> warning each run while `~/.stacks` holds a login or settings again, and in
 > `stacks doctor`.
 
 Settings that are missing take their defaults. A value of the wrong type in

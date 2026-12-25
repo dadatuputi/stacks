@@ -532,6 +532,16 @@ def download_one(
         # downloaded earlier under the plain name, before a colliding edition
         # joined the batch: don't fetch it a second time under the _ASIN name
         out_path = plain
+    if out_path.is_symlink():
+        # Not this download's own file: a link could point at any file the
+        # user can write, and the follow-up stamp would tag it as this book.
+        return DownloadResult(
+            asin=asin,
+            title=title,
+            path=None,
+            ok=False,
+            error=f"{out_path.name} is a symlink, not followed: move it away to download here",
+        )
     if not force and out_path.exists() and out_path.stat().st_size > 0:
         return DownloadResult(asin=asin, title=title, path=out_path, ok=True, error="already downloaded", existing=True)
 

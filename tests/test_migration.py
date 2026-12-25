@@ -449,6 +449,18 @@ def test_doctor_reports_a_leftover_login_and_a_leftover_cache_together(tmp_path)
     assert check.status == "warn"
     assert "still holds auth-x.json" in check.detail and f"{cfg / 'cache'} is left from the move" in check.detail
     assert "another profile name" in check.hint and "stacks library sync" in check.hint
+    # each joined hint starts a sentence
+    assert ". If it is left from the move: `stacks library sync`" in check.hint
+
+
+def test_doctor_allows_that_an_older_stacks_may_use_the_config_cache(tmp_path):
+    """An older stacks run with STACKS_HOME=<config> keeps its cache in
+    <config>/cache, so doctor must not call that folder a leftover to delete."""
+    cfg = tmp_path / "c"
+    (cfg / "cache").mkdir(parents=True)
+    check = doctor.check_folders(cfg, tmp_path / "k", tmp_path / ".stacks", [])
+    assert check.status == "warn"
+    assert f"used by an older stacks run with STACKS_HOME={cfg}; delete it only if neither" in check.detail
 
 
 def test_older_stacks_note_variants(tmp_path, monkeypatch):
@@ -477,6 +489,31 @@ def test_cli_prints_what_moved_and_how_to_keep_an_older_stacks_working(dirs, mon
     assert f"{legacy} → {cfg}" in out and f"{cfg / 'cache'} → {cache}" in out
     assert "older stacks" in out and f"STACKS_HOME={cfg}" in out
     assert (f"library cache and PDFs in {cfg / 'cache'}" in out) is not config._WINDOWS
+    assert "won't find your login" in out and "won't find your login" in (legacy / config.MOVED_NOTE).read_text()
+
+
+def test_a_move_of_settings_alone_does_not_say_the_login_moved(dirs, monkeypatch, capsys):
+    from stacks import cli
+
+    legacy, cfg, _cache = dirs
+    _write(legacy / "settings.json", '{"workers": 2}', 0o644)
+    monkeypatch.setattr(sys, "argv", ["stacks", "auth", "status"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    out = capsys.readouterr().out
+    assert f"{legacy} → {cfg}" in out and f"STACKS_HOME={cfg}" in out
+    assert "won't find your login" not in out
+    assert "won't find your login" not in (legacy / config.MOVED_NOTE).read_text()
+
+
+def test_the_report_skips_the_cache_line_when_the_old_cache_is_the_cache_folder(dirs, capsys):
+    """On Windows <config>\\cache is the cache folder <config>\\Cache, so
+    "cache → Cache" named one folder twice."""
+    legacy, cfg, _cache = dirs
+    (cfg / "cache").mkdir(parents=True)
+    ui.render_migration(config.Migration(legacy, cfg, cfg / "cache", moved=True, cache_moved=True, login_moved=True))
+    out = capsys.readouterr().out
+    assert f"{legacy} → {cfg}" in out and "cache →" not in out
 
 
 def test_tests_never_see_the_real_home_on_any_platform(tmp_path):

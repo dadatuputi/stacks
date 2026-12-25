@@ -240,6 +240,14 @@ def render_unmatched_files(unmatched, hint: str) -> None:
         warn(f"{len(unmatched)} file(s) have no ASIN match ({hint}): {_names(p.name for p in unmatched)}")
 
 
+def render_skipped_files(skipped: list[tuple[Path, str]], root: Path | None) -> None:
+    """Files an organize left in place (symlinks), each with its reason."""
+    if skipped:
+        warn(f"{len(skipped)} skipped:")
+        for path, why in skipped:
+            console.print(detail_line(_shown_path(path, root, width=None), why))
+
+
 def render_ignored_aliases(ignored: list[str]) -> None:
     """Entries of the author alias file that aren't a name mapped to a name."""
     if ignored:
@@ -380,11 +388,12 @@ def render_migration(m) -> None:
         return
     info("stacks moved its files to the standard folders:")
     console.print(Text.assemble("  ", literal(m.legacy), " → ", literal(m.config)))
-    if m.cache_moved:
+    if m.cache_moved and not config.same_folder(m.config / "cache", m.cache):
+        # On Windows <config>\cache is the cache folder <config>\Cache: nothing moved.
         console.print(Text.assemble("  ", literal(m.config / "cache"), " → ", literal(m.cache)))
     for w in m.warnings:
         warn(plain(w))
-    info(plain(config.older_stacks_note(m.legacy, m.config)))
+    info(plain(config.older_stacks_note(m.legacy, m.config, login_moved=m.login_moved)))
 
 
 _TAGLINES = [
