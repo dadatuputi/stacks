@@ -169,6 +169,7 @@ _SPACES = " " * 100000
         lambda: sanitize("T" + _SPACES + "x"),
         lambda: sanitize("T" + " \u200b" * 50000 + "x"),  # a run only once U+200B is gone
         lambda: sanitize("T" + " ?" * 50000 + ":x"),
+        lambda: sanitize(". " * 100000 + "x"),
         lambda: strip_audible("T" + _SPACES + "x"),
         lambda: strip_audible("T" + _SPACES + "- An Audible Original"),
         lambda: utils.name_parts("Ann" + _SPACES + "B"),
@@ -182,6 +183,13 @@ def test_text_helpers_are_fast_on_long_whitespace(call):
     start = time.perf_counter()
     call()
     assert time.perf_counter() - start < 2.0
+
+
+@pytest.mark.parametrize("lead", [". ", "-", ": ", "*", "<>|", " . - "])
+def test_sanitize_strips_leading_punctuation_before_the_length_cap(lead):
+    """The cap ran first, so a long run of leading punctuation filled it and
+    the strip then left nothing: the name came out "Unknown"."""
+    assert sanitize(lead * 200 + "Real Title") == "Real Title"
 
 
 def test_sanitize_long_whitespace_keeps_the_usual_output():

@@ -350,7 +350,10 @@ def sanitize(s: str | None, maxlen: int = 90) -> str:
     s = "".join(c for c in s if c not in INVISIBLE and unicodedata.category(c) != "Cc")
     # One space per run, and no more text than the cut can use, before the
     # \s*...\s* patterns below: on a long run of whitespace they are quadratic.
-    s = re.sub(r"\s+", " ", s)[: 4 * maxlen]
+    # Leading characters that end up stripped below (as themselves or as the
+    # " - " / "-" they become) go first, so they can't fill the cut and leave
+    # no title (". " * 200 + "Title" gave "Unknown"). lstrip is linear.
+    s = re.sub(r"\s+", " ", s).lstrip(" .-:*<>|")[: 4 * maxlen]
     s = re.sub(r"\s*:\s*", " - ", s)
     s = re.sub(r"[*<>|]", "-", s)
     s = re.sub(r"\s*-\s*-\s*", " - ", s)

@@ -530,6 +530,26 @@ def _old_copy(e: PlanEntry, out_root: Path, copies: list[Path], log: list[str]) 
     return None, True
 
 
+#: What a book folder stacks laid out holds besides the .m4b.
+_LEFTOVERS = {absmeta.ABS_FILENAME, absmeta.RAW_FILENAME, absmeta.DIGEST_FILENAME, "cover.jpg", "cover.png"}
+
+
+def _sidecars_only(folder: Path, asin: str) -> bool:
+    """``folder`` holds nothing but stacks' sidecars (and cover) for ``asin``:
+    a book folder whose .m4b just moved out, as when a newer stacks names
+    the book's folder differently. Reported, never deleted."""
+    try:
+        names = {p.name for p in folder.iterdir()}
+    except OSError:
+        return False
+    return (
+        absmeta.RAW_FILENAME in names
+        and names <= _LEFTOVERS
+        and _sidecar_asin(folder / absmeta.RAW_FILENAME) == asin
+        and not any((folder / n).is_symlink() or (folder / n).is_dir() for n in names)
+    )
+
+
 def _apply_one(
     e: PlanEntry,
     out_root: Path,
@@ -588,6 +608,11 @@ def _apply_one(
     left = _place(e.src, dest, copy)
     if left:
         log.append(f"{WARNED}{e.src}: placed at {dest}, but the original couldn't be removed ({left})")
+    elif not copy and _sidecars_only(e.src.parent, e.asin) and not _same_file(e.src.parent, d):
+        log.append(
+            f"{WARNED}{e.src.parent}: now holds only stacks' sidecars for {e.asin} "
+            f"(the book moved to {e.dir}); delete the folder if you don't need it"
+        )
 
     if pdf_dir:
         pdf = pdf_dir / f"{e.asin}.pdf"

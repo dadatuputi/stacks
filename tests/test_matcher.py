@@ -41,7 +41,7 @@ def test_an_asin_tag_not_in_the_library_is_not_matched_by_title():
     tags = {"----:com.apple.iTunes:ASIN": [b"B0OTHER001"], "\xa9nam": ["Dracula"]}
     result = match(Path("Dracula_B000000001.m4b"), tags, 600, by_asin, by_title)
     assert result.item is None
-    assert result.how == "ASIN tag B0OTHER001 not in library"
+    assert result.how == "ASIN tag B0OTHER001 not in library (run `stacks library sync` if you bought it recently)"
 
 
 def test_match_by_unambiguous_title():

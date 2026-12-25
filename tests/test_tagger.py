@@ -293,7 +293,10 @@ def test_an_asin_not_in_the_library_is_refused_but_stamp_still_replaces_it(book)
     _edit(book, **{"\xa9nam": ["Mossflower"], f"----:{FF}:ASIN": [MP4FreeForm(b"B0STALE000")]})
     by_asin, by_title = build_index([GENRE_ITEM])
     result = matcher.match_file(book, by_asin, by_title)
-    assert result.item is None and result.how == "ASIN tag B0STALE000 not in library"
+    assert (
+        result.item is None
+        and result.how == "ASIN tag B0STALE000 not in library (run `stacks library sync` if you bought it recently)"
+    )
 
     # ... and stamping a book chosen on purpose still writes its ASIN.
     changed = tagger.stamp(book, GENRE_ITEM, NO_COVERS)

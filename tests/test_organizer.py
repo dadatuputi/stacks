@@ -925,3 +925,46 @@ def test_load_aliases_refuses_a_symlink(tmp_path):
     (tmp_path / "author_aliases.json").symlink_to(real)
     with pytest.raises(organizer.AliasFileError):
         organizer.load_aliases(tmp_path / "author_aliases.json")
+
+
+def test_apply_plan_reports_a_folder_left_with_only_sidecars(tmp_path):
+    """A newer sanitize can name a book's folder differently (a trailing "."
+    is now stripped): the .m4b moves to the new folder and the old one keeps
+    only its sidecars. Report that folder; never delete it."""
+    from stacks.organizer import apply_plan
+
+    item = _item("B000000001", "Dracula")
+    out = tmp_path / "out"
+    old = out / "Bram Stoker" / "Bram Stoker - Dracula."
+    old.mkdir(parents=True)
+    src = old / "Bram Stoker - Dracula..m4b"
+    src.write_bytes(b"not really an m4b")
+    absmeta.write_sidecars(old, item)
+    (old / "cover.jpg").write_bytes(b"jpg")
+    entries = plan({"B000000001": item}, {src: "B000000001"}, {})
+    assert entries[0].book == "Bram Stoker - Dracula"
+
+    log = apply_plan(entries, out, pdf_dir=None, write_cover=False, copy=False)
+
+    leftover = [line for line in log if line.startswith(organizer.WARNED) and str(old) in line]
+    assert len(leftover) == 1 and "only stacks' sidecars" in leftover[0]
+    assert leftover[0] in organizer.problems(log) and not organizer.failures(log)
+    assert (old / absmeta.RAW_FILENAME).is_file()  # reported, not deleted
+
+
+def test_apply_plan_does_not_report_a_source_folder_with_other_files(tmp_path):
+    from stacks.organizer import apply_plan
+
+    item = _item("B000000001", "Dracula")
+    out = tmp_path / "out"
+    old = out / "Bram Stoker" / "Bram Stoker - Dracula."
+    old.mkdir(parents=True)
+    src = old / "d.m4b"
+    src.write_bytes(b"x")
+    absmeta.write_sidecars(old, item)
+    (old / "notes.txt").write_text("mine")
+    entries = plan({"B000000001": item}, {src: "B000000001"}, {})
+
+    log = apply_plan(entries, out, pdf_dir=None, write_cover=False, copy=False)
+
+    assert not [line for line in log if str(old) in line and line.startswith(organizer.WARNED)]

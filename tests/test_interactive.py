@@ -74,7 +74,9 @@ def _cached(monkeypatch, tmp_path, n=1):
 def test_cancelling_an_enrich_prompt_writes_nothing(monkeypatch, tmp_path, answers):
     _cached(monkeypatch, tmp_path)
     runs = []
-    monkeypatch.setattr(interactive, "_run_enrich", lambda files, items, dry_run, force=False: runs.append(dry_run))
+    monkeypatch.setattr(
+        interactive, "_run_enrich", lambda files, items, dry_run, force=False, root=None: runs.append(dry_run)
+    )
     _answers(monkeypatch, *[str(tmp_path) if a == "DIR" else a for a in answers])
     with pytest.raises(KeyboardInterrupt):
         interactive._menu_enrich(config.Settings())
