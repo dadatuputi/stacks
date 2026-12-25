@@ -32,7 +32,8 @@ your Audible library, downloaded · decrypted · tagged · shelved
   Audiobookshelf shows embedded tags to every user of a library; enrich
   removes the `PURCHASE_DATE` atom older versions of stacks wrote (run
   `stacks enrich <library>` once over a library they organized; enrich
-  searches subfolders). `stacks enrich` also tags files
+  searches subfolders, but skips a symlinked `.m4b` and lists it as
+  skipped, since it edits files in place). `stacks enrich` also tags files
   obtained elsewhere by matching them to your library on ASIN, filename,
   title, or title+runtime. A file whose ASIN tag names a book that isn't in
   your library (another account or region, or a book bought since the last

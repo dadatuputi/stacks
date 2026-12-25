@@ -33,13 +33,15 @@ def _tick(on_item: Tick) -> None:
 @dataclass
 class EnrichRow:
     """One file of an enrich run. ``item`` is None when it matched no book;
-    ``how`` is then the reason. ``error`` is set when tagging failed."""
+    ``how`` is then the reason. ``error`` is set when tagging failed;
+    ``skipped`` when the file wasn't looked at (a symlink)."""
 
     file: Path
     how: str
     item: dict | None = None
     changes: list[str] = field(default_factory=list)
     error: str | None = None
+    skipped: bool = False
 
 
 @dataclass
@@ -52,7 +54,11 @@ class EnrichResult:
 
     @property
     def unmatched(self) -> list[EnrichRow]:
-        return [r for r in self.rows if r.item is None]
+        return [r for r in self.rows if r.item is None and not r.skipped]
+
+    @property
+    def skipped(self) -> list[EnrichRow]:
+        return [r for r in self.rows if r.skipped]
 
     @property
     def failed(self) -> list[EnrichRow]:
@@ -61,10 +67,19 @@ class EnrichResult:
 
 def enrich(files: list[Path], items: list[dict], opts: tagger.TagOptions, on_item: Tick = None) -> EnrichResult:
     """Match each file to a library item and stamp its tags. One file that
-    can't be tagged (read-only, disk full) doesn't stop the run."""
+    can't be tagged (read-only, disk full) doesn't stop the run.
+
+    A symlinked file is skipped, not followed: enrich writes in place, and a
+    link in a shared library folder could point at any file the user can
+    write, inside the folder or not. ``utils.m4b_files`` still lists links,
+    since the read-only callers and organize's on-disk checks want them."""
     by_asin, by_title = matcher.build_index(items)
     result = EnrichResult()
     for f in files:
+        if f.is_symlink():
+            result.rows.append(EnrichRow(file=f, how="symlink, not followed", skipped=True))
+            _tick(on_item)
+            continue
         match = matcher.match_file(f, by_asin, by_title)
         row = EnrichRow(file=f, how=match.how, item=match.item)
         if match.item is not None:
