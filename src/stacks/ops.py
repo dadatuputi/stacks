@@ -77,7 +77,9 @@ def enrich(files: list[Path], items: list[dict], opts: tagger.TagOptions, on_ite
     result = EnrichResult()
     for f in files:
         if f.is_symlink():
-            result.rows.append(EnrichRow(file=f, how="symlink, not followed", skipped=True))
+            result.rows.append(
+                EnrichRow(file=f, how="symlink, not followed: run enrich on the folder it points to", skipped=True)
+            )
             _tick(on_item)
             continue
         match = matcher.match_file(f, by_asin, by_title)

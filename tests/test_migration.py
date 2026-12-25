@@ -76,7 +76,8 @@ def test_first_run_moves_the_folder_and_its_cache(dirs):
     assert [p.name for p in legacy.iterdir()] == [config.MOVED_NOTE]
     note = (legacy / config.MOVED_NOTE).read_text()
     assert str(cfg) in note and str(cache) in note and f"STACKS_HOME={cfg}" in note
-    assert f"library cache and PDFs in {cfg / 'cache'}" in note  # an older stacks' cache stays apart
+    # an older stacks' cache stays apart (on Windows it is the new cache)
+    assert (f"library cache and PDFs in {cfg / 'cache'}" in note) is not config._WINDOWS
 
     report = config.migrate()
     assert report is not None and report.error is None and report.cache_moved and not report.warnings
@@ -163,6 +164,9 @@ def test_a_config_folder_holding_a_login_is_used_and_stacks_left_alone(dirs):
     assert (cfg / "auth-default.json").read_text() == "new"
     report = config.migrate()
     assert report.error is None and "still holds auth-default.json, settings.json" in report.warnings[0]
+    # the shared advice, in the variant for a login still in ~/.stacks
+    assert config.older_stacks_note(legacy, cfg, login_moved=False) in report.warnings[0]
+    assert "won't find your login" not in report.warnings[0]
     check = doctor.check_folders(cfg, _cache, legacy, config.legacy_auth_files(), config.fallback_reason())
     assert check.status == "warn" and "still holds auth-default.json" in check.detail
 
@@ -434,6 +438,31 @@ def test_doctor_shows_the_folders(tmp_path):
     # moving it in could replace the login already there
     assert "Move the login into" not in left.hint and "another profile name" in left.hint
     assert "--profile <name> auth import" in left.hint and "delete it" in left.hint
+    # the login is still in ~/.stacks, where an older stacks does find it
+    assert "won't find your login" not in left.hint
+
+
+def test_doctor_reports_a_leftover_login_and_a_leftover_cache_together(tmp_path):
+    cfg, legacy = tmp_path / "c", tmp_path / ".stacks"
+    (cfg / "cache").mkdir(parents=True)
+    check = doctor.check_folders(cfg, tmp_path / "k", legacy, [legacy / "auth-x.json"])
+    assert check.status == "warn"
+    assert "still holds auth-x.json" in check.detail and f"{cfg / 'cache'} is left from the move" in check.detail
+    assert "another profile name" in check.hint and "stacks library sync" in check.hint
+
+
+def test_older_stacks_note_variants(tmp_path, monkeypatch):
+    legacy, cfg = tmp_path / ".stacks", tmp_path / "c"
+    monkeypatch.setattr(config, "_WINDOWS", False)
+    moved = config.older_stacks_note(legacy, cfg)
+    assert "won't find your login" in moved and f"STACKS_HOME={cfg}" in moved
+    assert f"in {cfg / 'cache'}, separate from the new cache" in moved
+    kept = config.older_stacks_note(legacy, cfg, login_moved=False)
+    assert "won't find your login" not in kept and f"STACKS_HOME={cfg}" in kept
+    # Windows' new cache folder is <config>\Cache, the old cache folder itself
+    monkeypatch.setattr(config, "_WINDOWS", True)
+    for note in (config.older_stacks_note(legacy, cfg), config.older_stacks_note(legacy, cfg, login_moved=False)):
+        assert "separate from the new cache" not in note and "library cache" not in note
 
 
 def test_cli_prints_what_moved_and_how_to_keep_an_older_stacks_working(dirs, monkeypatch, capsys):
@@ -447,7 +476,7 @@ def test_cli_prints_what_moved_and_how_to_keep_an_older_stacks_working(dirs, mon
     out = capsys.readouterr().out
     assert f"{legacy} → {cfg}" in out and f"{cfg / 'cache'} → {cache}" in out
     assert "older stacks" in out and f"STACKS_HOME={cfg}" in out
-    assert f"library cache and PDFs in {cfg / 'cache'}" in out
+    assert (f"library cache and PDFs in {cfg / 'cache'}" in out) is not config._WINDOWS
 
 
 def test_tests_never_see_the_real_home_on_any_platform(tmp_path):

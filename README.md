@@ -212,7 +212,8 @@ be opened (for example, a mistyped auth-file password), when the stacks config o
 cache folder can't be used safely (for example, it belongs to another user), or when
 an unexpected error occurs. Some things are reported without changing the exit
 status: books skipped because they are already on disk, files that `enrich`
-couldn't match to a book, files that `organize` or `metadata` couldn't match
+couldn't match to a book, symlinked `.m4b` files that `enrich` skipped,
+files that `organize` or `metadata` couldn't match
 while others did match, books `organize` left in place because their
 destination holds another book or already holds the book under another name
 (`SKIP` lines), a `metadata.json` kept because
@@ -349,7 +350,8 @@ may empty; `stacks pdfs` fetches them again.
 > `STACKS_HOME` set to the new config folder, for example
 > `STACKS_HOME="$HOME/Library/Application Support/stacks" stacks` on macOS.
 > That older stacks then keeps its library cache and PDFs in the config
-> folder's `cache/` subfolder, separate from the new cache folder.
+> folder's `cache/` subfolder, separate from the new cache folder (on
+> Windows that subfolder is the new cache folder).
 > If an older stacks writes a login or settings into `~/.stacks` afterwards,
 > stacks keeps using the config folder, and warns each run (as does
 > `stacks doctor`) that `~/.stacks` still holds those files, until you delete
@@ -359,8 +361,7 @@ may empty; `stacks pdfs` fetches them again.
 > login already there.
 >
 > stacks prints this advice itself, after the move, in `MOVED.txt` and in
-> `stacks doctor`. Its one copy in the code is `older_stacks_note` and
-> `leftover_cache_note` in `src/stacks/config.py`; change it there.
+> `stacks doctor`.
 
 Settings that are missing take their defaults. A value of the wrong type in
 `settings.json` (say `"workers": "4"`), or a `workers` below 1, is replaced by

@@ -12,9 +12,10 @@ from stacks import api, config
 pytest_plugins = ["pytester"]
 
 # Tests that can't run on some platform. Every reason starts with
-# PLATFORM_SKIP: CI's Windows and macOS job (.github/workflows/ci.yml,
-# "migration on Windows and macOS") allows skips with that prefix and fails
-# on any other, and the Linux job allows none.
+# PLATFORM_SKIP: CI's `platform-folders` job (.github/workflows/ci.yml,
+# "migration on windows-latest" / "migration on macos-26-intel") allows
+# skips with that prefix on Windows and fails on any other; on macOS, and
+# in the Linux `test` job, it allows none.
 PLATFORM_SKIP = "platform:"
 
 
