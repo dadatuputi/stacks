@@ -104,15 +104,18 @@ the command in README.md ("Development"), from Python 3.11.
 CI's `platform-folders` job runs only `tests/test_migration.py`,
 `tests/test_home_dir.py` and `tests/test_config.py` on Windows and Intel
 macOS, so the move's platform branches run for real. There a skip fails
-the job unless its reason starts with `platform:` (`PLATFORM_SKIP` in
-`tests/conftest.py`, used by the `posix_modes`, `posix_uids` and
-`needs_symlinks` markers there): use one of those markers for a test that
-can't run on an OS, never a bare `skipif`. The lock is compiled on Linux,
+the job unless it is on Windows and its reason starts with `platform:`
+(`PLATFORM_SKIP` in `tests/conftest.py`, used by the `posix_modes`,
+`posix_uids` and `needs_symlinks` markers there): use one of those markers
+for a test that can't run on an OS, never a bare `skipif`. All three are
+Windows-only, so macOS allows no skip; a marker for a macOS-only gap would
+need the job's check changed too. The lock is compiled on Linux,
 so Windows also installs `.github/ci-tools/windows.txt` (colorama,
 pywin32-ctypes); regenerate it with `pip-compile --no-header
 --generate-hashes` in that folder if the lock gains a Windows-only
 dependency. cryptography has no Intel macOS wheel, so that runner builds it
-from the locked sdist.
+from the locked sdist, with unpinned build tools (see "Known exception:
+unpinned build tools for cryptography on Intel macOS" below).
 
 Typing notes: mypy type-checks calls into `audible`. Its `Client.get`/`post`
 annotate `**kwargs` as `dict[str, Any]`, so each query-parameter keyword line
@@ -336,6 +339,16 @@ and clears the migration state. `tests/test_migration.py` unsets
 `STACKS_HOME` to exercise the move, and monkeypatches `os.rename` to
 simulate a failed rename.
 
+## Moving from ~/.stacks: the advice text
+
+The advice stacks prints about an older stacks that still reads
+`~/.stacks`, and about a cache the move left in `<config>/cache`, has one
+copy each in the code: `config.older_stacks_note` and
+`config.leftover_cache_note`. `MOVED.txt`, the move's report, the warning
+about files left in `~/.stacks` and `stacks doctor` all build from them;
+change the wording there. README's "Moving from ~/.stacks" says the same
+in prose and needs the same change by hand.
+
 ## Things a next pass might reasonably improve
 
 - `doctor.check_auth` relies on audible's `detect_file_encryption`, which
@@ -546,6 +559,19 @@ in a warning and still exit 0, since the auth file was removed.
 hand-deleted auth file's password never carries over to the next one.
 `keyring_store` touches the marker only after the entry reads back, and
 deletes the entry again if the marker can't be written.
+
+### Known exception: unpinned build tools for cryptography on Intel macOS
+
+CI's `platform-folders` job runs on `macos-26-intel`, where cryptography
+ships no wheel, so pip builds it from the locked sdist. The sdist itself is
+hash-checked, but pip fetches its build backend (maturin, setuptools, cffi)
+into an isolated build environment that `--require-hashes` doesn't cover, so
+those arrive at whatever versions PyPI serves that day. Pinning them would
+mean a hash-locked build-deps file plus `--no-build-isolation`, which could
+not be tested on macOS when this was written. The gap affects only that CI
+job, which uses no secrets, has a read-only token and publishes nothing.
+Revisit if cryptography ships an Intel macOS wheel again (then the gap
+closes) or the job moves to arm64.
 
 ### Known exception: AAXC key on ffmpeg's command line
 

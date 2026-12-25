@@ -152,8 +152,11 @@ jobs:
       # The same hash-checked lock as the test job. It is compiled on Linux,
       # so Windows adds the few packages only Windows needs, hash-pinned in
       # .github/ci-tools/windows.txt. cryptography ships no Intel macOS
-      # wheel, so there pip builds it from the locked sdist (Rust and
-      # Homebrew's OpenSSL are on the runner image).
+      # wheel, so there pip builds it from the locked, hash-checked sdist
+      # (Rust and Homebrew's OpenSSL are on the runner image). The build
+      # tools pip fetches into the sdist's isolated build environment
+      # (maturin, setuptools, cffi) are NOT hash-checked: --require-hashes
+      # doesn't reach that environment. Known exception, see CLAUDE.md.
       - name: Install the locked dependencies
         run: |
           extra=()
@@ -166,26 +169,28 @@ jobs:
           fi
           python -m pip install --require-hashes -r requirements-dev.txt "${extra[@]}"
           python -m pip install --no-deps --no-build-isolation -e .
-      # A skip fails the job, as in the test job, except one whose reason
-      # starts with "platform:" (tests/conftest.py, PLATFORM_SKIP): a test
-      # that can't run on this OS, such as a POSIX mode or uid check on
-      # Windows. Those are listed in the log.
+      # A skip fails the job, as in the test job, except on Windows one
+      # whose reason starts with "platform:" (tests/conftest.py,
+      # PLATFORM_SKIP): a POSIX mode, uid or symlink test that can't run
+      # there. Those are listed in the log. Every platform skip is
+      # Windows-only, so macOS allows none.
       - name: pytest (only platform skips allowed)
         run: |
           pytest -q -rs tests/test_migration.py tests/test_home_dir.py tests/test_config.py \
             --junitxml="$RUNNER_TEMP/junit.xml"
           python - "$RUNNER_TEMP/junit.xml" <<'EOF'
-          import sys, xml.etree.ElementTree as ET
+          import os, sys, xml.etree.ElementTree as ET
+          allow_platform = os.environ["RUNNER_OS"] == "Windows"
           bad = 0
           for case in ET.parse(sys.argv[1]).getroot().iter("testcase"):
               for skip in case.iter("skipped"):
                   name = f"{case.get('classname')}::{case.get('name')}"
                   reason = skip.get("message", "")
-                  if reason.startswith("platform:"):
+                  if allow_platform and reason.startswith("platform:"):
                       print(f"allowed: {name} skipped ({reason})")
                   else:
                       bad += 1
-                      print(f"::error title=pytest::{name} skipped ({reason}); only platform skips are allowed")
+                      print(f"::error title=pytest::{name} skipped ({reason}); only platform skips on Windows are allowed")
           sys.exit(1 if bad else 0)
           EOF
 
