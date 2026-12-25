@@ -155,3 +155,36 @@ def test_denial_text_masks_the_customer_id():
     assert "A1B2C3D4E5F6G7" not in msg
     assert f"customer [customer] for asin [{ASIN}]" in msg
     assert "Customer id [customer] being throttled / CustomerThrottled / Ownership" in msg
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("customer [A1B2C3D4E5F6G7] x", "customer [customer] x"),
+        ("Customer id [A1B2C3D4E5F6G7]", "Customer id [customer]"),
+        ("customerId [A1B2C3D4E5F6G7]", "customerId [customer]"),
+        ("customer_id: [A1B2C3D4E5F6G7]", "customer_id: [customer]"),
+        ("Customer ID: A1B2C3D4E5F6G7.", "Customer ID: [customer]."),
+        ("Customer is not part of any plans", "Customer is not part of any plans"),
+        ("customer Administrator", "customer Administrator"),
+        (f"for asin [{ASIN}]", f"for asin [{ASIN}]"),
+    ],
+)
+def test_redact_masks_customer_ids_only(text, want):
+    assert api._redact(text) == want
+
+
+def test_redact_is_linear_on_hostile_input():
+    import time
+
+    t = time.perf_counter()
+    api._redact("customer[" * 50_000)
+    api._redact("customer id " * 50_000)
+    assert time.perf_counter() - t < 1
+
+
+def test_a_failed_license_request_masks_the_customer_id():
+    err = RuntimeError("403: License not granted to customer [A1B2C3D4E5F6G7]")
+    with pytest.raises(api.ApiError) as e:
+        api.resolve_download(FakeAuth(), FakeClient(exc=err), ASIN)
+    assert "A1B2C3D4E5F6G7" not in str(e.value)

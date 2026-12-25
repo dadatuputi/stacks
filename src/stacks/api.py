@@ -237,6 +237,17 @@ class DownloadTarget:
     activation_bytes: str | None = None  # AAX only
 
 
+# Audible's denial text names the account ("customer [A3...]", "Customer id
+# [A3...]"). Errors end up in logs, CI's included, so the id is masked.
+_CUSTOMER_ID = re.compile(
+    r"(customer(?:[ _]?id)?\s{0,3}:?\s{0,3})(?:\[[^\]\s]{1,64}\]|\b(?-i:A[0-9A-Z]{9,20})\b)", re.IGNORECASE
+)
+
+
+def _redact(text: str) -> str:
+    return _CUSTOMER_ID.sub(r"\1[customer]", text)
+
+
 def get_license(client: audible.Client, asin: str, quality: str = "high") -> dict:
     require_asin(asin)
     body = {
@@ -248,7 +259,7 @@ def get_license(client: audible.Client, asin: str, quality: str = "high") -> dic
     try:
         return client.post(f"content/{asin}/licenserequest", body=body)
     except Exception as e:
-        raise ApiError(f"license request failed for {asin}: {e}") from e
+        raise ApiError(_redact(f"license request failed for {asin}: {e}")) from e
 
 
 def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
@@ -263,11 +274,6 @@ def _dig(d: dict, *paths: tuple[str, ...]) -> Any:
         except (KeyError, TypeError):
             continue
     return None
-
-
-# Audible's denial text names the account ("customer [A3...]", "Customer id
-# [A3...]"). Errors end up in logs, CI's included, so the id is masked.
-_CUSTOMER_ID = re.compile(r"(customer(?: id)?\s*)\[[^\]]*\]", re.IGNORECASE)
 
 
 def resolve_download(
@@ -297,7 +303,7 @@ def resolve_download(
             if isinstance(r, dict)
         ]
         message = content_license.get("message")
-        detail = _CUSTOMER_ID.sub(r"\1[customer]", "; ".join(str(x) for x in [message, *reasons] if x))
+        detail = _redact("; ".join(str(x) for x in [message, *reasons] if x))
         raise ApiError(f"Audible refused the license for {asin} ({status}){': ' + detail if detail else ''}")
     if not url:
         raise ApiError(
