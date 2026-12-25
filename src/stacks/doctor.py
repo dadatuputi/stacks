@@ -162,6 +162,14 @@ def _detect_encryption(path: Path):
     return detect_file_encryption(path)
 
 
+# audible registers as this iPhone device type. Before 0.13.1 its serial was
+# 32 hex digits; 0.13.1 moved new registrations to a 40-character serial and a
+# newer app profile, after Audible started denying licenses to the old one
+# (mkb79/Audible issue 909, Oct 2026).
+IPHONE_DEVICE_TYPE = "A2CZJZGLK2JJVM"
+OLD_SERIAL_LENGTH = 32
+
+
 def check_auth(
     profile: str, loader: Callable[[Path], object], path: Path, detect: Callable[[Path], object] = _detect_encryption
 ) -> Check:
@@ -219,6 +227,17 @@ def check_auth(
 
     name = customer_info.get("name") or customer_info.get("user_id") or "unknown"
     locale = getattr(getattr(auth, "locale", None), "country_code", "?")
+    if have["device_type"] == IPHONE_DEVICE_TYPE and len(str(have["device_serial_number"])) == OLD_SERIAL_LENGTH:
+        return Check(
+            f"auth ({profile})",
+            "warn",
+            f"signed in as {name} ({locale}), but on an old-style device registration",
+            hint=(
+                "Audible has denied licenses (CustomerThrottled, 'not part of any plans') to iPhone "
+                "registrations made before audible 0.13.1; with audible 0.13.1 or newer, run "
+                "`stacks auth login` again (it replaces this device) if downloads are refused"
+            ),
+        )
     return Check(f"auth ({profile})", "ok", f"signed in as {name} ({locale})")
 
 

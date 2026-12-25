@@ -114,6 +114,28 @@ def test_check_auth_healthy_is_ok(tmp_path):
     assert "Ada Lovelace" in c.detail and "us" in c.detail
 
 
+@pytest.mark.parametrize(
+    "device_type, serial, status",
+    [
+        ("A2CZJZGLK2JJVM", "0123456789ABCDEF0123456789ABCDEF", "warn"),  # pre-0.13.1 iPhone
+        ("A2CZJZGLK2JJVM", "aB3" * 13 + "x", "ok"),  # 40 characters, 0.13.1's profile
+        ("A10KISP2GWF0E4", "0123456789ABCDEF0123456789ABCDEF", "ok"),  # another device type
+    ],
+)
+def test_check_auth_flags_an_old_iphone_registration(tmp_path, device_type, serial, status):
+    path = tmp_path / "auth.json"
+    path.write_text("{}")
+    auth = _FakeAuth(
+        device={"device_type": device_type, "device_serial_number": serial},
+        customer={"user_id": "amzn1.account.ABC", "name": "Ada Lovelace"},
+    )
+    c = doctor.check_auth("default", lambda _: auth, path)
+    assert c.status == status
+    assert "Ada Lovelace" in c.detail
+    if status == "warn":
+        assert "old-style device registration" in c.detail and "stacks auth login" in c.hint
+
+
 # -------------------------------------------------------------- library cache
 
 

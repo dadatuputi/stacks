@@ -78,10 +78,10 @@ test account.
 
 ### Fast iteration title
 
-`stacks download "Ponzi Supernova"` (ASIN B06Y4G67WB, free, ~72 MB) was the
-quickest real download to test with, until Audible started denying its
-license (2026-12-25, see the live-audible note below). Use a short book the
-account bought instead.
+`stacks download "Ponzi Supernova"` (ASIN B06Y4G67WB, free, ~72 MB) is the
+quickest real download to test with. Audible denied it on 2026-12-25, but it
+denied a purchased book the same way, so see the live-audible note below
+before blaming the title.
 
 ## Running tests
 
@@ -245,10 +245,12 @@ when touching `absmeta.py`:
   CI-only device's auth file held as a `live-audible` environment secret
   (`STACKS_AUTH_CI`, plus `STACKS_AUTH_CI_PASSWORD` if encrypted), then
   decodes the whole file. CI on pushes and PRs stays offline.
-  Ponzi Supernova no longer works there: on 2026-12-25 Audible denied its
-  license (`RequesterEligibility`/`Membership` and
-  `CustomerThrottled`/`Ownership`), so a free or Plus title is not a
-  reliable test book; use one the account bought.
+  On 2026-12-25 its first runs were denied for every title, free and
+  purchased alike (`RequesterEligibility`/`Membership` and
+  `CustomerThrottled`/`Ownership`). That matches mkb79/Audible issue 909:
+  Audible denies licenses to iPhone registrations made before audible
+  0.13.1 (32-hex-digit serial, old app profile), and a fresh registration
+  cleared it there. `doctor.check_auth` warns about such a registration.
 - `downloader._inject_chapters` is best-effort and only fires when ffmpeg's
   native chapter parsing comes up empty/untitled. Until 2026-12 it read
   `payload["chapters"]`, but `api.fetch_chapters` returns `content_metadata`,
