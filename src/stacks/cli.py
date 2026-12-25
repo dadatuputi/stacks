@@ -36,6 +36,7 @@ from .ui import (
     render_ignored_aliases,
     render_imported,
     render_metadata,
+    render_migration,
     render_organize,
     render_organize_plan,
     render_pdfs,
@@ -91,15 +92,21 @@ def root(
     ctx.obj = {"profile": profile}
     from . import config as _config
 
+    moved = _config.migrate()
     try:
         _config.set_profile(profile)
     except ValueError as e:
+        if moved:
+            render_migration(moved)
         raise typer.BadParameter(str(e), param_hint="--profile") from e
     if ctx.invoked_subcommand is None:
         from . import interactive
 
-        interactive.run(profile=profile)
+        # The menu clears the screen first; it shows the report after its banner.
+        interactive.run(profile=profile, migration=moved)
         raise typer.Exit()
+    if moved:
+        render_migration(moved)
 
 
 # --------------------------------------------------------------------- auth

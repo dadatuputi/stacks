@@ -363,6 +363,35 @@ def check_online(session_factory: Callable[[], AbstractContextManager[tuple[Any,
     return Check("audible api", "ok", "library request succeeded — auth token is live")
 
 
+def check_folders(
+    config_dir: Path, cache_dir: Path, legacy: Path, legacy_auth: list[Path], fallback: str | None = None
+) -> Check:
+    """Where stacks keeps its files, why it still uses ``~/.stacks``
+    (``fallback``), and logins in ``~/.stacks`` it doesn't read."""
+    detail = f"config {config_dir}; cache {cache_dir}"
+    if fallback:
+        return Check(
+            "folders",
+            "warn",
+            detail,
+            hint=f"stacks didn't move {legacy} to the standard folders ({fallback}); "
+            "it keeps using it until the move succeeds",
+        )
+    if legacy_auth:
+        names = ", ".join(p.name for p in legacy_auth)
+        return Check(
+            "folders",
+            "warn",
+            f"{detail}; {legacy} still holds {names}",
+            hint=f"stacks doesn't read {legacy}. An older stacks may have written it there: upgrade that one, or "
+            f"run it with STACKS_HOME={config_dir}, which keeps its library cache and PDFs in "
+            f"{config_dir / 'cache'}, separate from the new cache. To use that login here, import it under "
+            f"another profile name (`stacks --profile <name> auth import <file>`), since moving it into "
+            f"{config_dir} could replace the login there; otherwise delete it",
+        )
+    return Check("folders", "ok", detail)
+
+
 def check_settings(problems: list) -> Check:
     """Report settings.json values that ``Settings.load`` replaced with defaults."""
     if not problems:
@@ -407,6 +436,13 @@ def run_checks(profile: str = "default", online: bool = False) -> list[Check]:
         check_library_cache(config.library_cache_file()),
         check_download_dir(settings.download_dir),
         check_settings(settings.warnings),
+        check_folders(
+            config.home_dir(),
+            config.cache_dir(),
+            config.legacy_home(),
+            config.legacy_auth_files(),
+            fallback=config.fallback_reason(),
+        ),
     ]
     if online:
         checks.append(check_online(lambda: open_session(profile)))
