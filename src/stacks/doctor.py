@@ -228,14 +228,15 @@ def check_auth(
             hint="AAXC decryption derives its key from these — re-run `stacks auth login` to refresh the file",
         )
 
-    name = customer_info.get("name") or customer_info.get("user_id") or "unknown"
+    # No name or user id: doctor runs in CI (live-audible) whose logs are
+    # public. `stacks auth status` shows which account it is.
     locale = getattr(getattr(auth, "locale", None), "country_code", "?")
     serial = have["device_serial_number"]
     if have["device_type"] == IPHONE_DEVICE_TYPE and isinstance(serial, str) and OLD_SERIAL.fullmatch(serial):
         return Check(
             f"auth ({profile})",
             "warn",
-            f"signed in as {name} ({locale}), but on an old-style device registration",
+            f"signed in ({locale}), but on an old-style device registration",
             hint=(
                 "Audible has denied licenses (CustomerThrottled, 'not part of any plans') to iPhone "
                 "registrations made before audible 0.13.1; if downloads are refused, run "
@@ -243,7 +244,7 @@ def check_auth(
                 "with audible 0.13.1 or newer"
             ),
         )
-    return Check(f"auth ({profile})", "ok", f"signed in as {name} ({locale})")
+    return Check(f"auth ({profile})", "ok", f"signed in ({locale})")
 
 
 def check_keyring(

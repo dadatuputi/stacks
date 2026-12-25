@@ -87,6 +87,9 @@ def match(path: Path, tags, minutes: float | None, by_asin: dict, by_title: dict
     if a := existing_asin(tags):
         if a in by_asin:
             return MatchResult(by_asin[a], "asin-tag")
+        # The file says which book it is (another account, region or
+        # edition): a title guess would overwrite that, as for the filename.
+        return MatchResult(None, f"ASIN tag {a} not in library")
 
     if m := ASIN_IN_NAME.search(path.name):
         if m.group(1) in by_asin:

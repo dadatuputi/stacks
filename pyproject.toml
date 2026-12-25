@@ -38,8 +38,9 @@ dependencies = [
     "mutagen>=1.47.0",
     "pillow>=12.3",
     "pyfiglet>=1.0.0",
-    # interactive.py subclasses questionary's InquirerControl, which is not
-    # public API: stay within the major version it was written against.
+    # interactive._key_select finds questionary's InquirerControl (not
+    # public API) in a select prompt and sets its pointer/answer state:
+    # stay within the major version it was written against.
     "questionary>=2.0,<3",
     "rich>=13.7.0",
     "typer>=0.12.0",

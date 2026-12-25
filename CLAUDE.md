@@ -23,7 +23,7 @@ interactive menu (`stacks` with no args) and scriptable subcommands.
 | `crypto.py` | AAXC voucher decrypt: a thin wrapper over `audible.aescipher.decrypt_voucher_from_licenserequest` that types its errors (`VoucherDecryptError`). |
 | `downloader.py` | Stream-download the encrypted file, ffmpeg decrypt+remux to `.m4b`, best-effort chapter injection, concurrent batch orchestration. `ffprobe()` is the one ffprobe call (audit uses it too). |
 | `tagger.py` | Stamps an Audible library `item` dict onto an `.m4b`'s MP4 atoms + cover art. Pure — no matching, no network beyond cover image fetch. |
-| `matcher.py` | Fuzzy-matches an arbitrary local `.m4b` back to a library item (ASIN tag → filename → title → title+duration → tokens/prefix+duration). Used by `enrich` for files that didn't come from `stacks download`. |
+| `matcher.py` | Fuzzy-matches an arbitrary local `.m4b` back to a library item (ASIN tag → filename → title → title+duration → tokens/prefix+duration; an ASIN in the tag or name that the library lacks is refused, not guessed past). Used by `enrich` for files that didn't come from `stacks download`. |
 | `organizer.py` | Folder-layout planning with narrator→year→ASIN disambiguation, author-alias clustering/suggestion. Writes the per-book sidecars via `absmeta`. |
 | `absmeta.py` | Maps an Audible product dict onto Audiobookshelf's `metadata.json` schema, and writes it plus the raw dump as `audible.json`. Pure, no network. `names` and `series` are the one reader of an item's authors/narrators and of its series; every module goes through them. |
 | `audit.py` | Read-only ffprobe/mutagen report on a folder of `.m4b`s. |
@@ -122,9 +122,11 @@ Reported against a real 261-book library.
 Now: the product fields go to `audible.json` (a name ABS ignores) and
 `absmeta.py` builds a real ABS-schema `metadata.json` alongside it. Since
 2026-12 `audible.json` holds only the keys in `absmeta.RAW_KEYS`, not the
-whole library item: the item also carries account data (order details,
-price, listening status, the user's own review) and ABS serves book folders
-to every user of the server. A key `build_metadata` or an ASIN reader starts
+whole library item: ABS serves book folders to every user of the server,
+and an item can carry account data. A sync requests only
+`api.LIBRARY_GROUPS`, which leaves out the account groups (order details,
+price, listening status, the user's own review), but a cache synced by an
+older stacks still holds them until the next sync. A key `build_metadata` or an ASIN reader starts
 using must be added to `RAW_KEYS`, or it will be missing from `audible.json`. Things to keep in mind
 when touching `absmeta.py`:
 
@@ -370,13 +372,35 @@ because:
 Only product data goes into the `.m4b`. Embedded tags are served by ABS to
 every user of a library, so account data stays out: until 2026-12 the
 tagger wrote a `----:com.apple.iTunes:PURCHASE_DATE` atom, and `stamp` now
-removes it from any file that carries stacks' ASIN atom. The `SKU` atom
+removes it from any file that carries stacks' ASIN atom (`enrich` lists
+books recursively, like `audit` and `metadata`, so one run covers an
+organized library). The `SKU` atom
 stays: it is the catalog's id for the edition (`BK_RECO_000123`-style), the
 same for every buyer, not an order or account value.
 
 Not verified here: whether Quick Match would produce the same series,
 narrator and genre values as `absmeta.build_metadata` for a real library,
 and how ABS's prober reads a freeform `----:com.apple.iTunes:ASIN` atom.
+
+### Known exception: questionary internals in the menu
+
+`interactive._key_select` makes a menu shortcut key select and submit in
+one press. questionary's documented `use_shortcuts` only moves the pointer
+(Enter then submits), so the function imports
+`questionary.prompts.common.InquirerControl`, finds it in the prompt's
+layout, and adds key bindings that set its `pointed_at`/`is_answered` and
+exit the application. None of that is public API; it was written against
+questionary 2.1.1 (the locked version), and pyproject's `<3` bound is the
+only guard. If a questionary release breaks it, fall back to plain
+`use_shortcuts=True` (one extra Enter) rather than patching deeper.
+`tests/test_key_menu.py` drives `_key_select` through a pipe input, so a
+break shows up there.
+
+The menu's `_new_file_password` and `auth.choose_file_password` both ask
+for a new auth-file password twice but are not duplicates: the menu's uses
+questionary (Ctrl-C cancels, a mismatch aborts) and the CLI's uses
+typer.prompt (re-asks on an empty entry or a mismatch). Both refuse an
+empty password.
 
 ### Known exception: long-lived Audible credentials on disk
 
