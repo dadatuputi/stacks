@@ -144,7 +144,8 @@ def auth_import(
         error(plain(e))
         raise typer.Exit(1) from None
     success(imported_message(path, profile))
-    auth_mod.offer_keyring(profile, dest_password, lambda _q: use_keyring)
+    if not auth_mod.offer_keyring(profile, dest_password, lambda _q: use_keyring) and use_keyring:
+        raise typer.Exit(1)  # the file is imported, but not what --keyring asked for
 
 
 class KeyringState(StrEnum):
@@ -157,10 +158,14 @@ def auth_keyring(ctx: typer.Context, state: KeyringState = typer.Argument(..., h
     """Keep the auth-file password in the system keyring (on), or delete it from there (off)."""
     profile = ctx.obj["profile"]
     if state is KeyringState.off:
-        if auth_mod.keyring_forget(profile, always=True):
+        result = auth_mod.keyring_forget(profile, always=True)
+        if result is True:
             success(f"deleted the password for '{plain(profile)}' from the system keyring")
-        else:
+        elif result is False:
             info("no password was stored in the system keyring for this profile")
+        else:
+            error(f"the password for '{plain(profile)}': {auth_mod.keyring_forget_failed(result)}")
+            raise typer.Exit(1)
         return
     try:
         success(plain(auth_mod.enable_keyring(profile)))

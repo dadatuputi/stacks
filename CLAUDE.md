@@ -369,8 +369,15 @@ to be saved unencrypted (declining encryption at login, or
 folder. With a password it is encrypted at rest, and the password is asked
 on every run unless the profile opts in to the OS keyring (since 2026-12):
 `stacks auth keyring on`, or yes to the offer at login/import, stores it
-with the `keyring` package under the service `stacks-cli:<profile>` (the
-username is the auth file's path, so two `STACKS_HOME`s never share one).
+with the `keyring` package under the service `stacks-cli` and the username
+`<profile>@<home id>`. The home id is 32 random hex characters written once,
+on the first store, to `keyring-id` in the stacks home (0600). It is not
+derived from a path, so the entry survives moving the home (or a later move
+of the auth files to platform folders: carry `keyring-id` along), and two
+homes, relative `STACKS_HOME`s included, never share an entry. A copy of the
+home shares its id, and so its entries, with the original; delete
+`keyring-id` in the copy to give it its own. No `keyring-id` means nothing
+was ever stored from that home, and stacks doesn't call the keyring.
 An empty `auth-<profile>.keyring` marker records the opt-in; without it
 stacks never calls the keyring, so a profile that didn't opt in never sees
 an unlock dialog. `auth.load` tries the keyring first and falls back to the
@@ -386,6 +393,15 @@ in-memory backend where they need one. The keyring only moves the password
 from the user's head to the user's keychain: whoever can unlock that can
 open the file. `stacks auth logout` deletes the stored password and
 deregisters the device, which is the kill switch for a leaked file.
+`auth.keyring_forget` returns True (deleted), False (nothing stored: no
+marker, no home id, or keyring's `PasswordDeleteError`) or the exception's
+type name when the keyring couldn't delete it. Only the first two remove the
+marker; a failure keeps both the marker and the entry, and `auth keyring
+off` (exit 1), `logout` and `deregister-all` say it is still there.
+`login` and `import` forget a leftover marker and entry before saving, so a
+hand-deleted auth file's password never carries over to the next one.
+`keyring_store` touches the marker only after the entry reads back, and
+deletes the entry again if the marker can't be written.
 
 ### Known exception: AAXC key on ffmpeg's command line
 

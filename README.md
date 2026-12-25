@@ -176,9 +176,10 @@ in these cases:
 | `pdfs` | a companion PDF failed to download |
 | `audit` | the folder has no `.m4b` files |
 | `doctor` | a check failed (warnings alone exit 0) |
-| `auth login`, `auth import` | the sign-in or import failed or was cancelled |
+| `auth login`, `auth import` | the sign-in or import failed or was cancelled; with `import --keyring`, also when the keyring wouldn't store the password (the file is still imported) |
 | `auth deregister-all` | the deregistration failed |
 | `auth keyring on` | the password is wrong, the auth file isn't encrypted, or the keyring wouldn't store it |
+| `auth keyring off` | the keyring couldn't delete the stored password (it is still there) |
 
 `enrich`, `organize`, `metadata`, `pdfs` and `library list` also exit 1 when
 there is no cached library yet. Any command exits 1 when its saved login can't
@@ -265,6 +266,7 @@ Files live under `~/.stacks` (override with `STACKS_HOME`):
 |---|---|
 | `auth-<profile>.json` | Saved login, optionally password-encrypted at rest |
 | `auth-<profile>.keyring` | Empty marker: this profile keeps its auth-file password in the system keyring |
+| `keyring-id` | Random id that names this stacks folder's entries in the system keyring |
 | `settings.json` | Defaults: `download_dir`, `quality` (`high` or `normal`), `workers`, `auto_enrich`, `auto_organize`, `fetch_pdfs` |
 | `cache/library.json` | Library metadata, refreshed by `stacks library sync` |
 | `cache/pdfs/` | Downloaded companion PDFs |
@@ -304,7 +306,10 @@ stacks auth keyring off    # deletes it from the keyring
 
 `stacks auth login` and the menu's import offer the same when you choose
 encryption, and `stacks auth import --keyring` does it non-interactively.
-The entry is stored under the service name `stacks-cli:<profile>`.
+The entry is stored under the service name `stacks-cli`, as
+`<profile>@<id>`, where the id is a random value stacks keeps in the
+`keyring-id` file in its home folder (so the entry follows the folder if you
+move it).
 `stacks auth logout` deletes it along with the auth file, and `stacks doctor`
 shows whether a profile uses it and whether the stored password still opens
 the file.

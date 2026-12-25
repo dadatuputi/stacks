@@ -7,7 +7,7 @@ import keyring
 import pytest
 from keyring.backend import KeyringBackend
 from keyring.backends import fail, null
-from keyring.errors import PasswordDeleteError
+from keyring.errors import KeyringError, PasswordDeleteError
 from typer.testing import CliRunner
 
 from stacks import auth as auth_mod, cli, config, doctor
@@ -40,6 +40,13 @@ class RefusingKeyring(KeyringBackend):
         pytest.fail("the keyring must not be called")
 
     set_password = delete_password = get_password
+
+
+class StuckKeyring(MemoryKeyring):
+    """Keeps what it stores, and can't delete it (a locked store, say)."""
+
+    def delete_password(self, service, username):
+        raise KeyringError("locked")
 
 
 @pytest.fixture
@@ -81,12 +88,48 @@ def _answers(monkeypatch, pw):
 # --- storing -------------------------------------------------------------------
 
 
-def test_store_uses_one_service_per_profile(home, ring):
+def test_store_keys_entries_by_profile_and_home_id(home, ring):
     assert auth_mod.keyring_store("a", "pw-a") is None
     assert auth_mod.keyring_store("b", "pw-b") is None
-    assert {svc for svc, _ in ring.store} == {"stacks-cli:a", "stacks-cli:b"}
+    home_id = (home / "keyring-id").read_text().strip()
+    assert len(home_id) == 32
+    assert set(ring.store) == {("stacks-cli", f"a@{home_id}"), ("stacks-cli", f"b@{home_id}")}
     assert auth_mod.keyring_enabled("a") and auth_mod.keyring_enabled("b")
     assert auth_mod.keyring_get("a") == "pw-a"
+
+
+def test_the_entry_moves_with_the_home_and_other_homes_get_their_own(home, ring, tmp_path, monkeypatch):
+    auth_mod.keyring_store("p", "pw")
+    moved = tmp_path / "moved"
+    home.rename(moved)
+    monkeypatch.setenv("STACKS_HOME", str(moved))
+    assert auth_mod.keyring_get("p") == "pw"
+
+    monkeypatch.setenv("STACKS_HOME", str(tmp_path / "other"))
+    assert auth_mod.keyring_get("p") is None
+    auth_mod.keyring_store("p", "pw-2")
+    assert len(ring.store) == 2
+
+
+def test_a_relative_stacks_home_is_keyed_by_its_id_not_its_path(home, ring, tmp_path, monkeypatch):
+    (tmp_path / "x").mkdir()
+    (tmp_path / "y").mkdir()
+    monkeypatch.setenv("STACKS_HOME", "h")
+    monkeypatch.chdir(tmp_path / "x")
+    auth_mod.keyring_store("p", "pw-x")
+    monkeypatch.chdir(tmp_path / "y")
+    assert auth_mod.keyring_get("p") is None
+
+
+def test_store_backend_name_is_keyrings_own(home, ring):
+    assert auth_mod.keyring_backend_name() == ring.name
+
+
+def test_store_that_cannot_write_the_marker_takes_the_entry_back(home, ring, tmp_path, monkeypatch):
+    monkeypatch.setattr(auth_mod, "keyring_marker", lambda profile: tmp_path / "missing" / "m.keyring")
+    reason = auth_mod.keyring_store("p", "pw")
+    assert reason and "FileNotFoundError" in reason and "pw" not in reason.split("(")[1]
+    assert ring.store == {}
 
 
 @pytest.mark.parametrize("backend", [fail.Keyring, null.Keyring], ids=["no-backend", "null"])
@@ -97,11 +140,55 @@ def test_store_without_a_working_keyring_reports_and_stays_off(home, backend):
     assert not auth_mod.keyring_enabled("p")
 
 
-def test_forget_without_a_backend_does_not_raise(home, ring):
+def test_forget_without_a_backend_reports_it_and_keeps_the_marker(home, ring):
     auth_mod.keyring_store("p", "pw")
     keyring.set_keyring(fail.Keyring())
+    assert auth_mod.keyring_forget("p") == "NoKeyringError"
+    assert auth_mod.keyring_enabled("p")
+
+
+def test_forget_with_nothing_stored_turns_it_off(home, ring):
+    auth_mod.keyring_store("p", "pw")
+    ring.store.clear()  # PasswordDeleteError from the backend
     assert auth_mod.keyring_forget("p") is False
     assert not auth_mod.keyring_enabled("p")
+
+
+def test_forget_that_cannot_delete_keeps_the_entry_and_the_marker(home):
+    kr = StuckKeyring()
+    keyring.set_keyring(kr)
+    auth_mod.keyring_store("p", "pw")
+    assert auth_mod.keyring_forget("p") == "KeyringError"
+    assert auth_mod.keyring_enabled("p") and auth_mod.keyring_get("p") == "pw"
+
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "keyring", "off"])
+    assert r.exit_code == 1
+    out = " ".join(r.output.split())
+    assert "couldn't delete it from the system keyring (KeyringError)" in out
+    assert "retry `stacks auth keyring off`" in out and "no password was stored" not in out
+
+
+def test_logout_and_deregister_all_report_a_failed_delete(home, monkeypatch):
+    keyring.set_keyring(StuckKeyring())
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+    removed, note = auth_mod.logout("p", deregister=False)
+    assert removed and "couldn't delete it from the system keyring (KeyringError)" in note
+    assert "retry `stacks auth keyring off`" in note
+    assert auth_mod.keyring_enabled("p")
+
+    _encrypted()
+    monkeypatch.setattr(audible.Authenticator, "deregister_device", lambda self, **kw: None)
+    note = auth_mod.deregister_all("p")
+    assert "couldn't delete it from the system keyring (KeyringError)" in note
+
+
+def test_deregister_all_reports_the_deleted_password(home, ring, monkeypatch):
+    _encrypted()
+    auth_mod.keyring_store("p", "pw")
+    monkeypatch.setattr(audible.Authenticator, "deregister_device", lambda self, **kw: None)
+    assert "password from the system keyring" in auth_mod.deregister_all("p")
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
 
 
 def test_forget_never_calls_the_keyring_for_a_profile_that_did_not_opt_in(home):
@@ -170,6 +257,41 @@ def test_cli_import_with_keyring_stores_the_new_password(home, ring, tmp_path, m
     assert "new-pw" not in r.output
 
 
+def test_cli_import_with_keyring_fails_when_the_keyring_refuses(home, tmp_path, monkeypatch):
+    src = tmp_path / "auth.txt"
+    _real_auth().to_file(src, password=None, encryption=False)
+    monkeypatch.setattr(auth_mod, "choose_file_password", lambda prompt="": "new-pw")
+    r = CliRunner().invoke(cli.app, ["--profile", "p", "auth", "import", str(src), "--keyring"])
+    assert r.exit_code == 1 and "not saved" in r.output
+    assert not auth_mod.keyring_enabled("p")
+
+
+class _Ask:
+    def __init__(self, value):
+        self.value = value
+
+    def ask(self):
+        return self.value
+
+
+def test_import_drops_a_deleted_files_keyring_password(home, ring, tmp_path):
+    auth_mod.keyring_store("p", "old-pw")  # its auth file was deleted by hand
+    src = tmp_path / "auth.txt"
+    _real_auth().to_file(src, password=None, encryption=False)
+    auth_mod.import_file(src, "p", dest_password="new-pw")
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+
+def test_login_drops_a_deleted_files_keyring_password(home, ring, monkeypatch):
+    auth_mod.keyring_store("p", "old-pw")  # its auth file was deleted by hand
+    monkeypatch.setattr(auth_mod.questionary, "text", lambda *a, **k: _Ask("me@example.com"))
+    monkeypatch.setattr(auth_mod.questionary, "confirm", lambda *a, **k: _Ask(False))
+    monkeypatch.setattr(auth_mod.getpass, "getpass", lambda prompt="": "pw")
+    monkeypatch.setattr(auth_mod.audible.Authenticator, "from_login", classmethod(lambda cls, *a, **k: _real_auth()))
+    auth_mod.login("p", locale="us")
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+
 def test_cli_import_refuses_keyring_without_encryption(home, ring, tmp_path):
     src = tmp_path / "auth.txt"
     _real_auth().to_file(src, password=None, encryption=False)
@@ -215,6 +337,13 @@ def test_logout_deletes_the_stored_password(home, ring, monkeypatch):
     auth_mod.keyring_store("p", "pw")
     removed, note = auth_mod.logout("p", deregister=False)
     assert removed and "keyring" in note
+    assert ring.store == {} and not auth_mod.keyring_enabled("p")
+
+
+def test_logout_without_a_file_still_drops_a_leftover_password(home, ring):
+    auth_mod.keyring_store("p", "pw")
+    removed, note = auth_mod.logout("p")
+    assert not removed and "leftover password" in note
     assert ring.store == {} and not auth_mod.keyring_enabled("p")
 
 
